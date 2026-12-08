@@ -14,7 +14,37 @@ function startDirector(){
  conductor={beat:'roam',clock:0,next:12,still:0,travel:0,pressure:0,rest:0,quiet:0,
   rng:(record.seed^0x371f218d)>>>0,home:hopper,guest:null,memory,
   knock:null,listenUntil:0,away:false,returned:false,crouchRange:0,feint:null,trace:[]};
+ conductor.aqueducts=new Set(Object.keys(record.survey).filter(id=>record.survey[id].bearingVisit));
+ conductor.bearingCheck=0;
+ // Spawning at a latch does not count as arriving from another visit.
+ for(const {wet,latch} of passages){
+  const pattern=memory.knocks?.[wet?'wood':'sand'];
+  if(pattern?.departed&&Math.hypot(hero.position.x-latch.x,hero.position.z-latch.z)<=8){
+   pattern.departed=false;saveBasin();
+  }
+ }
  for(const spot of memory.mapSpots)if(spot.built)buildSeat(spot);
+}
+function recordAqueductVisit(site){
+ const entry=record.survey[site.id]??={name:site.name,x:site.x,z:site.z};
+ entry.aqueductYaw=site.angle;
+ if(!entry.bearingShift&&!entry.bearingVisit){
+  entry.bearingVisit=true;conductor?.aqueducts.add(site.id);saveBasin();
+ }
+ return entry;
+}
+function settleAqueductVisits(d,p,dt){
+ d.bearingCheck-=dt;if(d.bearingCheck>0)return;d.bearingCheck=1;
+ for(const id of d.aqueducts){
+  const entry=record.survey[id];
+  if(Math.hypot(p.x-entry.x,p.z-entry.z)<145)continue;
+  // Spend at most one opportunity per excursion, even if the tile reloads.
+  // A recovery beat or another recent answer leaves this bearing alone.
+  const calm=d.rest<=0&&d.beat!=='recover'&&d.clock>=d.quiet;
+  const chance=(entry.bearingTaken?.78:.36)*(d.beat==='stir'?.65:1);
+  if(calm&&directorRoll(d)<chance){entry.bearingShift=1;d.quiet=d.clock+40}
+  delete entry.bearingVisit;d.aqueducts.delete(id);saveBasin();
+ }
 }
 function knockAtDoor(){
  const d=conductor;if(!d||phase!=='desert'||doorOpen)return;
@@ -22,18 +52,56 @@ function knockAtDoor(){
  if(!entry)return;
  const id=entry.wet?'wood':'sand',now=d.clock,previous=d.knock;
  tone(113,.08,'triangle');noise(.055,.019);
- const patterns=d.memory.knocks??={};
+ if(d.pendingListen){d.pendingListen=null;d.listenUntil=0}
  if(previous?.id===id){
   const gap=now-previous.time;
   if(gap>=.32&&gap<=1.6){
-   const known=patterns[id];
-   if(known&&previous.returning&&Math.abs(known.gap-gap)<.22)d.pendingListen={id,time:now};
-   if(!known)patterns[id]={gap};
-   saveBasin();d.knock=null;return;
+   const patterns=d.memory.knocks??={},known=patterns[id];
+   if(!known){patterns[id]={gap,departed:false};saveBasin()}
+   else if(known.departed){
+    known.departed=false;saveBasin();
+    if(Math.abs(known.gap-gap)<.22){
+     d.pendingListen={entry,gap:known.gap,due:now+.45,taps:0};
+     d.listenUntil=d.pendingListen.due+known.gap+.32;
+    }
+   }
+   d.knock=null;return;
   }
  }
- d.knock={id,time:now,returning:d.lastDoorVisit!==id};
- d.lastDoorVisit=id;
+ d.knock={id,time:now};
+}
+function updateDoorAnswer(d,p,step,combat){
+ for(const entry of passages){
+  const id=entry.wet?'wood':'sand',pattern=d.memory.knocks?.[id];
+  if((pattern&&!pattern.departed||d.knock?.id===id)&&Math.hypot(p.x-entry.latch.x,p.z-entry.latch.z)>8){
+   if(d.knock?.id===id)d.knock=null;
+   if(pattern&&!pattern.departed){pattern.departed=true;saveBasin()}
+  }
+ }
+ const answer=d.pendingListen;
+ if(doorOpen)d.knock=null;
+ if(combat||doorOpen||(answer&&(step>.001||Math.hypot(p.x-answer.entry.latch.x,p.z-answer.entry.latch.z)>=2.5))){
+  d.pendingListen=null;d.listenUntil=0;return;
+ }
+ if(!answer||d.clock<answer.due)return;
+ playDoorTap(answer.entry.latch,p);
+ if(answer.taps===0){
+  answer.taps=1;answer.due=d.clock+answer.gap;d.listenUntil=answer.due+.32;
+ }else d.pendingListen=null;
+}
+function playDoorTap(latch,p){
+ if(!audio||!soundOn)return;
+ const dx=latch.x-p.x,dz=latch.z-p.z,dist=Math.hypot(dx,dz)||1;
+ camera.getWorldDirection(directorSight);
+ const balance=(dz*directorSight.x-dx*directorSight.z)/dist;
+ const tap=audio.createOscillator(),level=audio.createGain(),pan=audio.createStereoPanner(),now=audio.currentTime;
+ pan.pan.value=THREE.MathUtils.clamp(balance*.6,-.55,.55);
+ tap.type='triangle';
+ tap.frequency.setValueAtTime(212,now);tap.frequency.exponentialRampToValueAtTime(106,now+.085);
+ level.gain.setValueAtTime(.027,now);level.gain.exponentialRampToValueAtTime(.0001,now+.1);
+ tap.connect(level).connect(pan).connect(audio.destination);
+ tap.onended=()=>{tap.disconnect();level.disconnect();pan.disconnect()};
+ tap.start(now);tap.stop(now+.1);
 }
 function directorRoll(d){
  d.rng=window.fieldKernels?.random(d.rng)??((Math.imul(d.rng,1664525)+1013904223)>>>0);
@@ -125,13 +193,9 @@ function observeLookout(d,dt,step){
 function tickDirector(dt,oldX,oldZ){
  const d=conductor,p=hero.position;
  const step=Math.hypot(p.x-oldX,p.z-oldZ);
+ settleAqueductVisits(d,p,dt);
  observeGroundChoice(d,step);observeLookout(d,dt,step);
  d.clock+=dt;d.still=step>.001?0:d.still+dt;if(step<1)d.travel+=step;
-  if(d.lastDoorVisit&&!passages.some(({latch})=>Math.hypot(p.x-latch.x,p.z-latch.z)<8))d.lastDoorVisit=null;
- if(d.pendingListen){
-  if(step>.01||d.clock-d.pendingListen.time>2)d.pendingListen=null;
-  else if(d.clock-d.pendingListen.time>.45){d.listenUntil=d.clock+7;d.pendingListen=null}
- }
  const homeDist=Math.hypot(p.x+5,p.z-7);
  if(homeDist>22){d.away=true;d.returned=false}
  if(homeDist<10&&d.away){d.returned=true;d.away=false}
@@ -145,6 +209,7 @@ function tickDirector(dt,oldX,oldZ){
  d.pressure=Math.min(1,d.pressure+dt*.24);
  d.rest=Math.max(d.rest,15);d.beat='recover';
  }else{d.pressure=Math.max(0,d.pressure-dt*.035);d.rest=Math.max(0,d.rest-dt)}
+ updateDoorAnswer(d,p,step,combat||(d.beat==='recover'&&d.rest>0));
  for(const s of d.memory.mapSpots)if(!s.departed&&Math.hypot(p.x-s.x,p.z-s.z)>8)s.departed=true;
  if(d.feint){
  const f=d.feint;f.t+=dt;
@@ -153,7 +218,7 @@ function tickDirector(dt,oldX,oldZ){
  const h=d.home;h.root.position.x=f.x+f.dx*.55*f.amount;h.root.position.z=f.z+f.dz*.55*f.amount;
  if(f.back&&f.amount===0)d.feint=null;
  }
- if(d.clock<d.next||d.clock<d.listenUntil)return;
+ if(d.clock<d.next||d.pendingListen||d.clock<d.listenUntil)return;
  const calm=!combat&&d.rest===0&&d.pressure<.46,seat=d.memory.mapSpots.find(s=>s.count>=3&&s.departed&&!s.built&&Math.hypot(p.x-s.x,p.z-s.z)>24&&behindCamera(s.x,s.z)&&seatClear(s));
  const canFeint=d.returned&&!d.memory.feinted&&d.memory.retreats>=2&&homeDist>5.2&&homeDist<9&&d.still>=2&&!guarding()&&d.home.state==='wait';
  const weights=beatWeights[beats.indexOf(d.beat)].slice();

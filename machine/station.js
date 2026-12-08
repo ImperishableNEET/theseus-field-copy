@@ -97,11 +97,13 @@ async function startFieldStation(){
  const save=new FieldSave(hostStorage);
  Object.defineProperty(win,'localStorage',{configurable:true,value:save});
  const queue=[],callbacks=new Map();let callbackId=0,portAddress=0,nextBlank=0,now=0,running=true;
- const keyNames=['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','w','s','a','d','e',' ','f','Escape','Enter','Shift','q','r','m','c','F8'];
+ const keyNames=['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','w','s','a','d','e',' ','f','Escape','Enter','Shift','q','r','m','c','F8','z','x'];
+ const keyboard=new window.FieldKeyboard();
  let dispatched=false;
  function capture(event){
   if(dispatched)return;
-  const key=event.key.length===1?event.key.toLowerCase():event.key,code=keyNames.indexOf(key);
+  const key=keyboard.edge(event,event.type==='keydown'),code=keyNames.indexOf(key);
+  if(key===null&&keyNames.includes(event.key)){event.preventDefault();event.stopImmediatePropagation();return}
   if(code<0)return;
   event.preventDefault();event.stopImmediatePropagation();
   const down=event.type==='keydown';
@@ -115,7 +117,7 @@ async function startFieldStation(){
   target.addEventListener('keydown',unlock,{once:true,capture:true});
   target.addEventListener('keydown',capture,true);target.addEventListener('keyup',capture,true);
  }
- function release(){queue.length=0;devices.clearKeys()}
+ function release(){queue.length=0;keyboard.clear();devices.clearKeys()}
  win.addEventListener('blur',release);
  win.requestAnimationFrame=fn=>{callbacks.set(++callbackId,fn);return callbackId};
  win.cancelAnimationFrame=id=>callbacks.delete(id);

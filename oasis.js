@@ -21,17 +21,22 @@ function createHopper(x,z){
  return {root,frame,vanes,shadow,state:'wait',clock:0,homeX:x,homeZ:z,ux:0,uz:1,touched:false};
 }
 function skimState(h,state){h.clock=0;h.state=state}
-function cutHopper(){
- const h=hopper;if(!h||phase!=='desert'||h.state==='fallen')return;
- const r=h.root.position,p=hero.position,dx=r.x-p.x,dz=r.z-p.z,d=Math.hypot(dx,dz);
- if(d>2.15||(-Math.sin(hero.rotation.y)*dx-Math.cos(hero.rotation.y)*dz)<d*.26)return;
- skimState(h,'stun');tone(264,.14,'triangle');noise(.07,.022);
+function encounterGuardTarget(){
+ return phase==='desert'&&hopper?.state!=='fallen'?hopper?.root.position:null;
+}
+function encounterSwordTarget(){
+ const h=hopper;
+ if(!h||phase!=='desert'||!['wind','wait','glide','stun'].includes(h.state))return null;
+ const {x,y,z}=h.root.position;
+ return {x,y:y+.62,z,radius:.60,hard:true,hit(){
+  skimState(h,'stun');tone(264,.14,'triangle');noise(.07,.022);
+ }};
 }
 function updateHopper(dt){
  const h=hopper;if(!h)return;
  const r=h.root.position,p=hero.position,dx=p.x-r.x,dz=p.z-r.z,dist=Math.hypot(dx,dz);
  h.clock+=dt;
- if(h.state==='wait'&&dist<4.35&&!conductor.feint){skimState(h,'wind');h.trainedRange=dist;tone(379,.28,'sine')}
+ if(h.state==='wait'&&dist<4.35&&!conductor.feint&&!fieldConditionProtected()&&!ferry?.passenger){skimState(h,'wind');h.trainedRange=dist;tone(379,.28,'sine')}
  if(h.state==='wind'){
   r.y=sandHeight(r.x,r.z);h.root.rotation.y=Math.atan2(-dx,-dz);
   if(dist>5.1&&dist-h.trainedRange>1){
@@ -45,10 +50,10 @@ function updateHopper(dt){
   const step=6.7*dt,x=r.x+h.ux*step,z=r.z+h.uz*step;
   if(canWalk(x,z)){r.x=x;r.z=z}else skimState(h,'recoil');
   const contact=Math.hypot(p.x-r.x,p.z-r.z);
-  if(!h.touched&&contact<1.03){
+  if(h.state==='glide'&&!h.touched&&contact<1.03&&!ferry?.passenger){
    h.touched=true;
-   if(guarding()&&guardBlend>.42&&Math.sin(hero.rotation.y)*h.ux+Math.cos(hero.rotation.y)*h.uz>.38){
-    shieldKick=1;skimState(h,'recoil');tone(651,.17,'triangle');
+   if(guardIsSet(-h.ux,-h.uz)){
+    shieldKick=1;flashShieldEdge();skimState(h,'recoil');tone(651,.17,'triangle');
    }else{
     // A runner skims past the boots. Its crossbar knocks the surveyor sideways.
     const side=(p.x-r.x)*h.uz-(p.z-r.z)*h.ux<0?-1:1;
@@ -57,6 +62,9 @@ function updateHopper(dt){
      if(!canWalk(nx,nz))break;p.x=nx;p.z=nz;
     }
     p.y=sandHeight(p.x,p.z);noise(.1,.032);
+    if(bruiseFieldCondition()){
+     retreatFieldCondition(r);skimState(h,'recoil');
+    }
    }
   }
   if(h.clock>1.02)skimState(h,'recoil');
@@ -78,5 +86,5 @@ function updateHopper(dt){
 }
 function combatHint(){
  if(!hopper||phase!=='desert')return '';
- return hopper.state==='wind'||hopper.state==='glide'?'Face the runners · Hold F to brace':'';
+ return hopper.state==='wind'||hopper.state==='glide'?'Z · Face a runner   Hold F · Shield':'';
 }

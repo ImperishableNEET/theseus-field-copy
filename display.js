@@ -21,6 +21,19 @@ try{widePicture=localStorage.getItem(formatKey)==='wide'}catch{}
 const formatButton=document.createElement('button');
 formatButton.type='button';formatButton.id='picture-format';formatButton.hidden=true;
 document.getElementById('level-select').after(formatButton);
+let followHeading=true;
+try{followHeading=localStorage.getItem('theseus-camera-follow')!=='off'}catch{}
+const cameraButton=document.createElement('button');
+cameraButton.type='button';cameraButton.hidden=true;formatButton.after(cameraButton);
+function syncCameraFollow(){
+ cameraButton.textContent='Camera follow · '+(followHeading?'On':'Off');
+ cameraButton.setAttribute('aria-pressed',String(followHeading));
+}
+cameraButton.onclick=()=>{
+ followHeading=!followHeading;resetOrbit();syncCameraFollow();
+ try{localStorage.setItem('theseus-camera-follow',followHeading?'on':'off')}catch{}
+};
+syncCameraFollow();
 function syncPictureFormat(){
  document.documentElement.classList.toggle('wide-picture',widePicture);
  formatButton.textContent='Screen format · '+(widePicture?'Widescreen':'4:3');
@@ -81,7 +94,8 @@ function updateScreenInk(){
  displayMaterial.uniforms.inkSpan.value=active/w;
  displayMaterial.uniforms.titleMatte.value=overlay==='title'?1:0;
  inkContext.setTransform(width/active,0,0,height/h,-left*width/active,0);inkContext.clearRect(left,0,active,h);
- paintMenuPlane(inkContext,w,h);paintHudPlane(inkContext,w,h);paintEvaluation(inkContext,w,h);
+ if(overlay==='intake-photo')paintIntakePhoto(inkContext,w,h);
+ else {paintMenuPlane(inkContext,w,h);paintHudPlane(inkContext,w,h);if(phase!=='intake')paintEvaluation(inkContext,w,h)}
  inkTexture.needsUpdate=true;lastInkKey=key;
 }
 const displayMaterial=new THREE.ShaderMaterial({
@@ -159,7 +173,7 @@ function drawCartridge(){
  if(!document.documentElement.classList.contains('signal-ready'))document.documentElement.classList.add('signal-ready');
 }
 let flameFrames;
-function flameSprite(){
+function wickFrames(){
  if(!flameFrames)flameFrames=Array.from({length:4},(_,f)=>{
  const c=document.createElement('canvas');c.width=16;c.height=24;const ctx=c.getContext('2d');
  for(let y=1;y<23;y++){
@@ -171,5 +185,36 @@ function flameSprite(){
  const tex=new THREE.CanvasTexture(c);tex.magFilter=THREE.NearestFilter;tex.colorSpace=THREE.SRGBColorSpace;
  return new THREE.SpriteMaterial({map:tex,transparent:true,alphaTest:.45,depthWrite:false});
  });
- const f=new THREE.Sprite(flameFrames[0]);f.scale.set(.73,1.12,1);return f;
+ return flameFrames;
+}
+function flameSprite(){
+ const f=new THREE.Sprite(wickFrames()[0]);f.scale.set(.73,1.12,1);return f;
+}
+
+// Axial flipbooks stand upright on the wick as the camera circles the pool.
+let poolFlameFrames,poolGlintMaterial;
+function poolFlame(){
+ poolFlameFrames??=wickFrames().map(frame=>new THREE.MeshBasicMaterial({
+  map:frame.map,side:THREE.DoubleSide,alphaTest:.45
+ }));
+ const card=geo('wick card',()=>new THREE.PlaneGeometry(.79,1.04).translate(0,.52,0));
+ return new THREE.Mesh(card,poolFlameFrames[0]);
+}
+function facePoolFlames(){
+ for(const tile of loadedTiles.values()){
+  const lamps=tile.parts?.lamps;if(!lamps)continue;
+  const site=tile.site;
+  if(Math.hypot(camera.position.x-site.x,camera.position.z-site.z)>camera.far+8)continue;
+  const c=Math.cos(site.angle),s=Math.sin(site.angle);
+  for(let i=0;i<lamps.length;i++){
+   const lamp=lamps[i],glint=tile.parts.glints[i];
+   glint.visible=lamp.visible;if(!lamp.visible)continue;
+   glint.scale.x=.78+.29*Math.sin(elapsed*5+i*2);
+   glint.rotation.y=Math.atan2(camera.position.x-site.x,camera.position.z-site.z)-site.angle;
+   const x=site.x+site.scale*(lamp.position.x*c+lamp.position.z*s);
+   const z=site.z+site.scale*(lamp.position.z*c-lamp.position.x*s);
+   lamp.rotation.y=Math.atan2(camera.position.x-x,camera.position.z-z)-site.angle;
+   lamp.material=poolFlameFrames[(Math.floor(elapsed*(7+i%3))+i)%4];
+  }
+ }
 }

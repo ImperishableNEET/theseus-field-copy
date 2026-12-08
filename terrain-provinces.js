@@ -9,7 +9,19 @@ function frontierMix(x,z){
  const field=Math.sin(x*.0037+z*.0029+.64*Math.sin(z*.005+(record.seed%37)*.09));
  return edge*Math.sign(field)*blendAt(Math.abs(field),.38,.82);
 }
+// Two further climates form coherent patches while the approach to the tower,
+// the survey basin, and the crossing to chalk retain their established grades.
+function uplandMix(x,z){
+ const edge=blendAt(Math.max(Math.abs(x)-292,z-220,-z-945),0,115);
+ if(!edge)return 0;
+ const field=climateNoise(x/365,z/365,431);
+ return edge*(blendAt(field,.58,.76)-blendAt(1-field,.58,.76));
+}
 function groundBiome(x,z){
+ const upland=uplandMix(x,z);if(upland>.5)return 'copper';if(upland<-.5)return 'frost';
+ return baseGroundBiome(x,z);
+}
+function baseGroundBiome(x,z){
  const mix=frontierMix(x,z);if(mix>.5)return 'basalt';if(mix<-.5)return 'orchard';
  const v=latitude(x,z);return v>655?'chalk':v>360?'wood':'sand';
 }
@@ -106,12 +118,26 @@ function observeGroundChoice(d,step){
  habits[biome]=Math.max(-12,Math.min(12,(habits[biome]||0)*.94+(relative>.75?1:relative<.25?-1:0)));
 }
 function provinceRelief(x,z,wet,chalk,ordinary){
+ const upland=uplandMix(x,z);
  const mix=frontierMix(x,z);
  if(mix){
   const f=x*.053+z*.031+1.1*Math.sin(z*.024);
   const ridge=.5+.5*Math.cos(f);
   const local=mix>0?.8+2*blendAt(ridge,.24,.46)+3.6*blendAt(ridge,.63,.82):.65+2*ridge+.6*Math.sin(x*.07-z*.043);
   ordinary=THREE.MathUtils.lerp(ordinary,local,Math.abs(mix));
+ }
+ if(upland){
+  const phase=x*.027+z*.032+1.12*Math.sin(z*.018-x*.006);
+  const shoulder=.5+.5*Math.cos(phase);
+  if(upland>0){
+   const ribs=.5+.5*Math.sin(x*.081-z*.049+phase);
+   const benches=1.1+3.5*blendAt(shoulder,.24,.53)+4.6*blendAt(shoulder,.60,.91);
+   ordinary=THREE.MathUtils.lerp(ordinary,benches-.95*ribs*shoulder,upland);
+  }else{
+   const swell=.5+.5*Math.cos(x*.051-z*.036+.9*Math.sin(phase));
+   const hollow=.48+6.1*(swell*shoulder)**1.35;
+   ordinary=THREE.MathUtils.lerp(ordinary,hollow,-upland);
+  }
  }
  const a=provinceAt(x),b=provinceAt(z),choice=record.terrain?.provinces[a+','+b];
  if(!choice||Math.abs(mix)>.99)return ordinary;
@@ -142,5 +168,5 @@ function provinceRelief(x,z,wet,chalk,ordinary){
   stone*=.18+.82*blendAt(Math.abs(fold),2,11);
  }
  const local=THREE.MathUtils.lerp(THREE.MathUtils.lerp(sand,wood,wet),stone,chalk);
- return THREE.MathUtils.lerp(ordinary,local,edge*(1-Math.abs(mix)));
+ return THREE.MathUtils.lerp(ordinary,local,edge*(1-Math.abs(mix))*(1-Math.abs(upland)));
 }

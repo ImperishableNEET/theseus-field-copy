@@ -283,11 +283,14 @@ function wetGround(x,z){
  if(Math.abs(x+6)<7&&Math.abs(z-8.4)<4)surfaces.push(oasisSurface);
  const tile=loadedTiles.get(Math.floor(x/tileSize+.5)+','+Math.floor(z/tileSize+.5));
  if(tile?.root.userData.water)surfaces.push(tile.root.userData.water);
+ if(tile?.parts?.poolWater)surfaces.push(tile.parts.poolWater);
+ if(tile?.streamWater)surfaces.push(...tile.streamWater);
  if(!surfaces.length)return false;
- waterProbe.set(bootPoint.clone().set(x,12,z),waterDown);
+ const ground=sandHeight(x,z);
+ waterProbe.set(bootPoint.clone().set(x,Math.max(12,ground+3),z),waterDown);
  for(const mesh of surfaces){
  mesh.updateWorldMatrix(true,false);const hit=waterProbe.intersectObject(mesh,false)[0];
- if(hit&&hit.point.y>sandHeight(x,z)-.07)return true;
+ if(hit&&hit.point.y>ground+(mesh===tile?.parts?.poolWater||tile?.streamWater?.includes(mesh) ? .002:-.07))return true;
  }
  return false;
 }

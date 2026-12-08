@@ -11,7 +11,7 @@
  for (const [bit, keys] of [
   [0, ['arrowup', 'w']], [1, ['arrowdown', 's']], [2, ['arrowleft', 'a']], [3, ['arrowright', 'd']],
   [4, ['e']], [5, [' ', 'space']], [6, ['f']], [7, ['enter', 'escape']], [8, ['shift', 'shiftleft', 'shiftright']],
-  [9, ['q']], [10, ['r']], [11, ['m']]
+  [9, ['q']], [10, ['r']], [11, ['m']], [12, ['z']], [13, ['x']]
  ]) {
   for (const key of keys) buttons.set(key, 1 << bit);
  }

@@ -1,7 +1,11 @@
 // Geography is a pure function of the cartridge seed and signed tile coordinates.
 const tileSize=96, loadedTiles=new Map();
 let tileX,tileZ,currentLandmark, chartSelection='shore';
-const landKinds=['Aqueduct','Whale Fall','Wind Organ','Lamp Pool','Sun Dial','Clinker Kiln','Seed Loft'];
+const landKinds=['Aqueduct','Whale Fall','Wind Organ','Lamp Pool','Sun Dial','Clinker Kiln','Seed Loft',
+ 'Salt Lens','Reed Weir','Lime Sieve','Cinder Winch','Fruit Press','Copper Winch','Ice Weir','Sand Martin Bank','Shell Bed','Sounding Well'];
+const newLandKinds={sand:7,wood:8,chalk:9,basalt:10,orchard:11,copper:12,frost:13};
+const landDirections=['N','NE','E','SE','S','SW','W','NW'];
+function mechanismKind(s){return s.kind===12?10:s.kind===13?8:s.kind}
 const epithets=['Ash','Tallow','Flint','Ivory','Saffron','Cinder','Umber','Ochre','Marrow','Copper','Glass','Chalk','Hollow','Sable','Mercury','Amber'];
 function tileNoise(x,z,salt){
  let n=(record.seed^Math.imul(x,1597334677)^Math.imul(z,3812015801)^Math.imul(salt,2246822519))>>>0;
@@ -9,6 +13,7 @@ function tileNoise(x,z,salt){
 }
 function resetExpanse(){
  loadedTiles.clear();tileX=tileZ=lastGroundCellX=lastGroundCellZ=null;currentLandmark=null;
+ weirRoutes.clear();weirRouteTiles.clear();
  record.survey??={};record.survey.shore??={name:'The far shore',x:0,z:16};
 }
 function remoteSite(i,j){
@@ -21,11 +26,16 @@ function remoteSite(i,j){
  if(oldKind>=0)kind=oldKind;
  else if(Math.abs(mix)>.68&&tileNoise(i,j,210)<.69)kind=mix>0?5:6;
  else if(Math.hypot(x,z)>220){
-  const climate=groundBiome(x,z);
+  const climate=baseGroundBiome(x,z);
   if(climate==='wood')kind=roll<.52?3:roll<.83?2:0;
   if(climate==='chalk')kind=roll<.53?1:roll<.77?2:4;
  }
- return {id:'sand/'+i+'/'+j,x,z,kind,name:epithets[Math.floor(tileNoise(i,j,4)*epithets.length)]+' '+landKinds[kind],scale:.83+tileNoise(i,j,5)*.49,count:4+Math.floor(tileNoise(i,j,6)*4),angle:tileNoise(i,j,7)*Math.PI*2};
+ // Keep the inner survey route and discovered sites seated in their original tiles.
+ if(oldKind<0&&Math.hypot(x,z)>232&&tileNoise(i,j,1301)<.4)kind=newLandKinds[groundBiome(x,z)]??kind;
+ if(oldKind<0&&kind!==8&&kind!==13&&Math.hypot(x,z)>232&&tileNoise(i,j,1709)<.44)
+  kind=dealFieldFind(i,j,groundBiome(x,z));
+ return {id:'sand/'+i+'/'+j,x,z,kind,name:epithets[Math.floor(tileNoise(i,j,4)*epithets.length)]+' '+landKinds[kind],scale:.83+tileNoise(i,j,5)*.49,count:4+Math.floor(tileNoise(i,j,6)*4),angle:kind===0&&(!prior||Number.isFinite(record.survey['sand/'+i+'/'+j]?.aqueductYaw))?
+ (record.survey['sand/'+i+'/'+j]?.aqueductYaw??Math.atan2(peak.x-x,peak.z-z)+(tileNoise(i,j,7)-.5)*.72):tileNoise(i,j,7)*Math.PI*2};
 }
 const drySaltTint=new THREE.Color(0xdcd0b0),wetPeatTint=new THREE.Color(0x424d47),chalkBedTint=new THREE.Color(0x857c86);
 // The survey grid is authoritative for boots and props. Rendering picks samples
@@ -40,7 +50,8 @@ function sampleTerrain(t){
  const color=new THREE.Color();
  for(let iz=0;iz<side;iz++)for(let ix=0;ix<side;ix++){
  const x=(t.i-.5)*tileSize+ix*groundPitch,z=(t.j-.5)*tileSize+iz*groundPitch;
- const v=iz*side+ix,y=terrainVertex(x,z,t.site);t.heights[v]=y;
+ const stream=groundWeir(x,z,t.weirRoutes);
+ const v=iz*side+ix,y=terrainVertex(x,z,t.site,t.weirRoutes,stream);t.heights[v]=y;
  const climate=latitude(x,z),wet=blendAt(climate,300,405),chalk=blendAt(climate,595,710);
  color.copy(sandColor).lerp(peatColor,wet).lerp(chalkColor,chalk);
  // The pan floor dries pale; peat darkens at the waterline; chalk exposes darker beds.
@@ -52,11 +63,17 @@ function sampleTerrain(t){
  color.lerp(chalkBedTint,bed*.36);
  const mix=frontierMix(x,z);
  if(mix)color.lerp(mix>0?basaltTint:orchardTint,Math.abs(mix)*(.83+.08*Math.sin(y*.97)));
+ const upland=uplandMix(x,z);
+ if(upland)color.lerp(upland>0?copperTint:frostTint,Math.abs(upland)*(.87+.08*Math.cos(y*1.42)));
+ if(stream){
+  const bed=stream.influence*(1-blendAt(stream.r,stream.halfWidth,stream.halfWidth+3.0));
+  color.lerp(wetPeatTint,bed*.74);
+ }
  shadeRuinGround(color,x,z);
  const k=.95+.05*Math.sin(z*.22+x*.095+.8*Math.sin(x*.07));
  t.tint[v*3]=Math.round(color.r*k*255);t.tint[v*3+1]=Math.round(color.g*k*255);t.tint[v*3+2]=Math.round(color.b*k*255);
  const shore=lakeDistance(x,z);
- t.protectedGround[v]=(shore>.70&&shore<1.30)||evaluationPathClearance(x,z)||sites.some(s=>Math.abs(x-s.x)<15&&Math.abs(z-s.z)<15);
+ t.protectedGround[v]=stream?2:Number((shore>.70&&shore<1.30)||evaluationPathClearance(x,z)||freightGroundWeight(x,z)>.18||!!quarryBed(x,z)||sites.some(s=>Math.abs(x-s.x)<15&&Math.abs(z-s.z)<15));
  }
  const mat=new THREE.MeshLambertMaterial({vertexColors:true,map:rippleTexture(),flatShading:true});
  t.ground=new THREE.Mesh(new THREE.BufferGeometry(),mat);
@@ -88,7 +105,7 @@ function terrainDetail(t,cx,cz){
     const k=a+j*side+i,u=i/size,v=j/size;
     const predicted=u+v<=1?heights[a]*(1-u-v)+heights[b]*u+heights[c]*v:
      heights[d]*(u+v-1)+heights[b]*(1-v)+heights[c]*(1-u);
-    if(Math.abs(predicted-heights[k])>limit||(size>2&&t.protectedGround[k])){split=true;break}
+    if(Math.abs(predicted-heights[k])>limit||t.protectedGround[k]===2||(size>2&&t.protectedGround[k])){split=true;break}
    }
   }
   if(split){
@@ -130,6 +147,207 @@ function terrainDetail(t,cx,cz){
  g.setAttribute('color',new THREE.Uint8BufferAttribute(colors,3,true));
  g.computeVertexNormals();g.computeBoundingSphere();t.ground.geometry.dispose();t.ground.geometry=g;
 }
+const streamMaterials=new Map();
+function streamMaterial(frost){
+ if(streamMaterials.has(frost))return streamMaterials.get(frost);
+ const mat=rippleMaterial(new THREE.MeshBasicMaterial({color:frost?0x619699:0x4c8378,transparent:true,opacity:.87,depthWrite:false}));
+ const ripple=mat.onBeforeCompile;
+ mat.onBeforeCompile=shader=>{
+  ripple(shader);
+  shader.vertexShader='attribute vec3 current; varying vec3 stream;\n'+shader.vertexShader
+   .replace('#include <begin_vertex>','#include <begin_vertex>\nstream=current;');
+  shader.fragmentShader='varying vec3 stream; uniform float bootClock;\n'+shader.fragmentShader
+   .replace('#include <opaque_fragment>',`
+    float run=stream.x-bootClock*2.5;
+    float drift=sin(stream.y*2.6+run*.42)*.37+sin(stream.y*3.9-run*.55)*.19;
+    float ripple=pow(.5+.5*sin(run*4.15+drift*2.8),15.);
+    float broken=smoothstep(.03,.82,sin(stream.y*3.5+run*.66)*sin(stream.y*1.44-run*.76));
+    float glass=.72+.16*sin(stream.y*1.2+run*.47)+.16*sin(run*1.32-stream.y*.89);
+    float shore=1.-smoothstep(.0,.085,stream.z);
+    float pale=ripple*broken*(.34+.34*smoothstep(.14,.52,stream.z));
+    outgoingLight*=glass+.17;
+    outgoingLight+=vec3(.22,.32,.31)*(pale+shore*.39);
+    diffuseColor.a*=mix(.80,1.,smoothstep(0.,.22,stream.z));
+    #include <opaque_fragment>`);
+ };
+ mat.customProgramCacheKey=()=> 'running water and boot wakes';
+ streamMaterials.set(frost,mat);
+ return mat;
+}
+function buildWeirWater(t){
+ const side=groundGrid+1,originX=(t.i-.5)*tileSize,originZ=(t.j-.5)*tileSize;
+ t.streamWater=[];
+ for(const route of t.weirRoutes){
+  const positions=[],currents=[],samples=[];
+  for(let j=0;j<side;j++)for(let i=0;i<side;i++){
+   const x=originX+i*groundPitch,z=originZ+j*groundPitch,d=(z-route.site.z)*route.direction;
+   const p=weirPoint(route,d),u=(x-p.x)*Math.abs(Math.cos(p.yaw)),depth=p.y-t.heights[j*side+i];
+   // Clip against the bed and the banks on the actual walking triangles.
+   const reach=Math.min(d-route.start,route.end-d);
+   const limit=Math.min(p.halfWidth+.1-Math.abs(u),reach*.48);
+   samples.push([x,z,p.y,d,u,Math.min(depth-.008,limit*.21)]);
+  }
+  function clip(a,b,c){
+   const face=[samples[a],samples[b],samples[c]],wet=[];
+   for(let k=0;k<3;k++){
+    const p=face[k],q=face[(k+1)%3],pWet=p[5]>0,qWet=q[5]>0;
+    if(pWet)wet.push(p);
+    if(pWet!==qWet){
+     const at=p[5]/(p[5]-q[5]);
+     wet.push(p.map((v,n)=>THREE.MathUtils.lerp(v,q[n],at)));
+    }
+   }
+   for(let n=1;n+1<wet.length;n++)for(const [x,z,y,d,u,depth] of [wet[0],wet[n],wet[n+1]]){
+    positions.push(x-t.i*tileSize,y,z-t.j*tileSize);
+    currents.push(d,u,depth);
+   }
+  }
+  for(let j=0;j<groundGrid;j++)for(let i=0;i<groundGrid;i++){
+   const a=j*side+i,b=a+1,c=a+side,d=c+1;
+   clip(a,c,b);clip(b,c,d);
+  }
+  if(!positions.length)continue;
+  const shape=new THREE.BufferGeometry();
+  shape.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+  shape.setAttribute('current',new THREE.Float32BufferAttribute(currents,3));
+  const water=new THREE.Mesh(shape,streamMaterial(route.site.kind===13));
+  water.position.set(t.i*tileSize,0,t.j*tileSize);
+  water.renderOrder=1;
+  water.userData.waterSurface=true;t.root.add(water);t.streamWater.push(water);
+ }
+}
+// A survey nail fixes the observer, not the bearing of the distant tower.
+let aqueductView=null;
+function aqueductCamera(){
+ const view=aqueductView;if(!view)return false;
+ if(view.actor!==hero||view.world!==world||overlay||Math.hypot(hero.position.x-view.x,hero.position.z-view.z)>.20){
+  view.actor.visible=true;aqueductView=null;fieldCamera.actor=null;return false;
+ }
+ const m=view.mark;hero.visible=false;camera.position.set(m.x,m.y,m.z);
+ camera.lookAt(m.archX,m.y+.5,m.archZ);camera.updateMatrixWorld();return true;
+}
+function makeAqueductMark(s,g){
+ const bay=(Math.max(0,Math.floor(s.count/2)-2)+.5-s.count/2)*3.2;
+ const arch=passagePoint(g,bay*s.scale,0);
+ const length=Math.hypot(peak.x-arch.x,peak.z-arch.z);
+ const range=12*s.scale,x=arch.x+(arch.x-peak.x)/length*range,z=arch.z+(arch.z-peak.z)/length*range;
+ const floor=sandHeight(x,z);
+ const tag=box(x,floor+.045,z,.68,.09,.43,0x968970,g.parent);
+ tag.rotation.y=s.angle;
+ box(x,floor+.12,z,.13,.09,.13,0xbda679,g.parent);
+ return {x,z,y:floor+1.65,archX:arch.x,archZ:arch.z,range};
+}
+function nearestWeirBearing(s){
+ const [,i,j]=s.id.split('/').map(Number);
+ let range=tileSize*3.5,bearing=null;
+ for(let di=-3;di<=3;di++)for(let dj=-3;dj<=3;dj++){
+  const other=remoteSite(i+di,j+dj);
+  if(other?.kind!==8&&other?.kind!==13)continue;
+  const distance=Math.hypot(other.x-s.x,other.z-s.z);
+  if(distance<range){range=distance;bearing=Math.atan2(other.x-s.x,other.z-s.z)}
+ }
+ return bearing;
+}
+function lensBearing(s){
+ const [,i,j]=s.id.split('/').map(Number);
+ const steps=[[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1],[0,-1],[1,-1]];
+ const start=Math.floor(tileNoise(i,j,1302)*steps.length);
+ for(let n=0;n<steps.length;n++){
+  const [di,dj]=steps[(start+n)%steps.length],site=remoteSite(i+di,j+dj);
+  if(site)return Math.atan2(site.x-s.x,site.z-s.z);
+ }
+ return Math.atan2(peak.x-s.x,peak.z-s.z);
+}
+function buildSitePool(s,parts,width,length,tint){
+ // The bank clips this level sheet. Keep the stakes at the original bank height.
+ const g=parts.g;g.position.y=lampBankHeight(s,reedGate())-.12;
+ const surface=new THREE.CircleGeometry(1,16);surface.rotateX(-Math.PI/2);
+ const water=new THREE.Mesh(surface,rippleMaterial(new THREE.MeshBasicMaterial({color:tint,transparent:true,opacity:.69,depthWrite:false})));
+ water.scale.set(width,1,length);water.position.y=-.13/s.scale;
+ water.userData.temporary=true;parts.poolWater=water;g.add(water);
+}
+function buildOuterDiscovery(s,parts,block){
+ const {g}=parts,kind=mechanismKind(s),frost=s.kind===13,copper=s.kind===12;
+ const iron=copper?0x73574c:0x52535a,wood=frost?0x65727c:0x655b47,brass=copper?0xad755e:0xb28047,pale=0xc8bbb0;
+ if(s.kind===7){
+  block(0,.54,0,2.6,1.29,2.3,0xb8a48b);
+  block(0,1.63,0,.52,1.27,.58,0x8f7a65);
+  parts.lens=group(0,2.55,0,g);parts.bearing=lensBearing(s);parts.waterBearing=nearestWeirBearing(s);
+  if(parts.waterBearing!==null){
+   box(0,1.35,-.76,.86,.08,.86,0x557878,g);
+   box(0,1.46,-1.02,.12,.18,.44,0xb1c4b8,g);
+  }
+  const rim=geo('survey ring',()=>new THREE.TorusGeometry(.91,.10,4,12));
+  mesh(rim,brass,0,.71,0,parts.lens);
+  mesh(geo('survey glass',()=>new THREE.CylinderGeometry(.81,.81,.17,10)),0x86a6a0,0,.71,0,parts.lens).rotation.x=Math.PI/2;
+  box(0,0,.47,.13,.25,1.74,brass,parts.lens);
+  const arrow=cone(0,0,1.46,.22,.55,0xe4bf7f,4,parts.lens);arrow.rotation.x=Math.PI/2;
+ }else if(kind===8){
+  const p=weirPoint(weirRoute(s),0);
+  g.position.y=p.y-.53*s.scale;
+  for(const side of [-1,1]){
+   block(side*1.62,1.78,0,.69,3.76,1.02,wood);
+   block(side*3.62,.45,0,3.7,1.14,1.55,frost?0x9eafb8:0x788175);
+   box(side*1.62,3.28,0,.75,.15,1.08,brass,g);
+  }
+  block(0,3.72,0,3.86,.24,.8,wood);
+  parts.grate=group(0,0,0,g);
+  for(let n=0;n<5;n++)box((n-2)*.43,.87,0,.32,1.4,.24,frost?0x687c88:0x6c7b66,parts.grate);
+  box(0,1.41,0,2.46,.18,.28,wood,parts.grate);
+  parts.flow=box(0,.56,.83,1.37,.016,.25,frost?0xa6c6ce:0x8eaf9c,g);
+ }else if(s.kind===9){
+  for(const side of [-1,1]){
+   block(side*1.92,.82,0,.76,1.85,3.35,0x8c818a);
+   box(side*1.45,1.83,0,.27,.33,3.35,pale,g);
+   box(side*1.2,2.41,-1.4,.25,2.0,1.06,pale,g).rotation.z=-side*.33;
+  }
+  box(0,3.52,-1.39,3.04,.17,1.1,0xa99c8b,g);
+  box(0,2.2,-1.39,1.31,.49,.91,0x6d6256,g);
+  parts.sieve=group(0,1.71,.14,g);
+  for(let n=0;n<5;n++)box((n-2)*.52,0,0,.14,.12,2.45,0x9a8267,parts.sieve);
+  for(const z of [-1.25,1.25])box(0,.06,z,2.67,.29,.18,wood,parts.sieve);
+  parts.rubble=group(0,.16,0,parts.sieve);
+  parts.grit=group(0,.1,0,g);
+  for(let n=0;n<3;n++){
+   rock((n-1)*.52,.12,-.63+(n%2)*.56,.3,.26,.27,pale,parts.rubble);
+   rock((n-1)*.49,.12,-.07+Math.sin(n*2)*.49,.39,.16,.46,0xe0d1be,parts.grit);
+  }
+  box(0,.07,2.06,.15,.18,1.5,brass,parts.sieve);
+ }else if(kind===10){
+  block(0,.48,-.58,3.99,1.2,2.66,iron);
+  for(const side of [-1,1]){
+   block(side*1.26,2.57,-.6,.38,5.36,.62,copper?0x847164:0x6e6064);
+   box(side*.99,2.55,-.6,.14,4.25,.32,brass,g);
+  }
+  block(0,5.14,-.6,3.29,.38,.88,0x6e6064);
+  parts.basket=group(0,1.18,-.6,g);
+  box(0,0,0,1.72,.21,.91,iron,parts.basket);
+  for(const side of [-1,1])box(side*.76,.26,0,.18,.51,.91,brass,parts.basket);
+  rock(0,.23,0,.59,.39,.38,copper?0x7da18c:0xd59262,parts.basket);
+  parts.cable=box(0,3.17,-.59,.045,1,.045,wood,g);
+  parts.weight=box(-1.62,3.7,-.6,.34,.64,.67,0xa09591,g);
+  block(0,.69,1.8,.54,1.55,.56,iron);
+  parts.crank=group(0,1.25,2.13,g);
+  mesh(geo('winch handwheel',()=>new THREE.TorusGeometry(.5,.072,4,10)),brass,0,0,0,parts.crank);
+  box(0,0,0,.09,1,.1,brass,parts.crank);
+ }else{
+  block(0,.49,0,2.79,1.11,2.23,0x918675);
+  for(const side of [-1,1]){
+   block(side*1.38,1.94,-.29,.36,4.03,.61,wood);
+   box(side*.83,1.29,-.15,.26,.63,1.59,0x848e7d,g);
+  }
+  block(0,4.01,-.29,3.22,.45,.72,wood);
+  parts.plate=group(0,2.66,-.15,g);
+  box(0,0,0,1.5,.26,1.31,0x9e937c,parts.plate);
+  box(0,1.25,-.14,.14,2.5,.14,iron,parts.plate);
+  parts.handle=box(0,4.42,-.29,2,.14,.2,brass,g);
+  parts.fruit=group(0,1.12,-.15,g);
+  for(let n=0;n<5;n++)rock((n-2)*.29,.24,(n%2-.5)*.52,.25,.29,.26,n%2?0xc39c59:0xd9ae72,parts.fruit);
+  box(0,1.04,1.14,.34,.16,.75,0x848e7d,g).rotation.x=.14;
+  box(0,.26,1.53,.8,.42,.78,0x686d60,g);
+  parts.juice=box(0,.49,1.53,.64,.035,.65,0xc38f46,g);
+ }
+}
 function buildLandmark(s,root,bodies){
  const g=group(s.x,sandHeight(s.x,s.z)-.12,s.z,root);g.rotation.y=s.angle;g.scale.setScalar(s.scale);
  const parts={g},stone=0x987d62,bone=0xdfc69b,brass=0x967d46;
@@ -141,6 +359,7 @@ function buildLandmark(s,root,bodies){
  }return m;
  };
  if(s.kind===0){
+ parts.mark=makeAqueductMark(s,g);
  for(let i=0;i<s.count;i++){
  const x=(i-s.count/2)*3.2;
  aqueductPier(g,x,i%4);
@@ -176,10 +395,20 @@ function buildLandmark(s,root,bodies){
  block(x,h/2,0,1.04,h,1.15,brass);block(x,h-.8,.59,.5,.6,.08,0x302e28);
  }block(0,.5,0,s.count*1.6,1,2.6);
  }else if(s.kind===3){
- parts.lamps=[];rock(0,.3,0,6,.5,4,0x547b77,g);
+ parts.lamps=[];parts.glints=[];
+ buildSitePool(s,parts,7.1,5.6,0x709291);
+ const water=parts.poolWater;
  for(let i=0;i<s.count;i++){
  const a=i*turn/s.count,x=5*Math.cos(a),z=3.3*Math.sin(a);
- block(x,1.12,z,.4,3,.4);const flame=rock(x,2.8,z,.47,.77,.47,0xf5b774,g);flame.material.emissive.setHex(0xa55b2a);parts.lamps.push(flame);
+ const glint=new THREE.Mesh(geo('broken wick light',()=>{
+  const shape=new THREE.BufferGeometry();
+  shape.setAttribute('position',new THREE.Float32BufferAttribute([
+   -.32,0,0,.28,0,.03,.07,0,-.13, -.14,0,.31,.25,0,.29,.10,0,.18
+  ],3));return shape;
+ }),poolGlintMaterial??=new THREE.MeshBasicMaterial({color:0xd4ad70,side:THREE.DoubleSide}));
+ glint.position.set(x*.68,water.position.y+.018,z*.68);glint.renderOrder=2;
+ g.add(glint);parts.glints.push(glint);
+ block(x,1.12,z,.4,3,.4);const flame=poolFlame();flame.position.set(x,2.60,z);g.add(flame);parts.lamps.push(flame);
  }
  }else if(s.kind===4){
  const ring=mesh(geo('bronze-wheel',()=>new THREE.TorusGeometry(3.1,.34,5,16)),brass,0,4,0,g);ring.rotation.x=.23;
@@ -212,7 +441,7 @@ function buildLandmark(s,root,bodies){
   box(1.94,1.12,.24,.42,.37,.78,0x605657,g);
   parts.weight=box(1.57,4.62,.25,.34,.57,.34,0xc7ab88,g);
   for(let k=0;k<5;k++)rock(-2.15-k*.42,.22,-1.3+Math.sin(k*2)*.78,.52,.35,.57,0x655d61,g);
- }else{
+ }else if(s.kind===6){
   block(0,1.73,-1.7,.81,3.7,.89,0x847662);parts.bough=group(0,3.25,-1.7,g);
   for(const side of [-1,1]){
    box(side*.95,.41,0,2.4,.33,.42,0x988878,parts.bough).rotation.z=side*.39;
@@ -239,6 +468,12 @@ function buildLandmark(s,root,bodies){
   // The wooden grading chute delivers the seed to the lower, far end.
   for(const side of [-1,1])block(1.7+side*.52,.66,1,.15,.28,4,0x8b775b).rotation.x=.16;
   block(1.7,.55,1,1.01,.13,4,0x635a4a).rotation.x=.16;
+ }else{
+  if(s.kind>=14)buildFieldFind(s,parts,block,bodies);else buildOuterDiscovery(s,parts,block);
+  if(mechanismKind(s)===8){
+   parts.gateBody=solid(s.x,s.z,2.44*s.scale,.27*s.scale,s.angle);
+   bodies.push(parts.gateBody);
+  }
  }
  // Retain a player's existing cairn when loading an older save.
  const old=record.survey[s.id];if(old?.legacyCairn||(old?.marked&&old.mechanism===undefined))box(0,.9,3,.72,1.8,.76,bone,g);
@@ -248,23 +483,18 @@ function mechanismPose(t){
  const {site:s,parts}=t,e=record.survey[s.id],state=e?.mechanism??0;
  const progress=Math.max(0,Math.min(1,(elapsed-t.started)/.9));
  const ease=progress*progress*(3-2*progress),value=THREE.MathUtils.lerp(t.previous,state,ease);
- switch(s.kind){
+ if(s.kind>=14){poseFieldFind(t,state,progress,ease);return}
+ switch(mechanismKind(s)){
  case 0:
   parts.grate.position.y=2.7*value;parts.flow.visible=value>.05;parts.flow.scale.z=4.6*Math.max(.001,value);
-  // Lift the collision footprint clear along with the grate.
-  const open=value>.77;
-  if(open!==!!parts.open){
-   parts.open=open;
-   if(open)obstacles=obstacles.filter(o=>o!==parts.gateBody);
-   else obstacles.push(parts.gateBody);
-  }
+  poseLandmarkGate(parts,value>.77);
   break;
  case 1:
   parts.ribs.forEach((rib,i)=>{const side=i%2?1:-1;
    rib.rotation.z=side*(.41+(i===t.plucked?.24:.035)*Math.sin(progress*29-i*.62)*(1-progress));
   });break;
  case 3:parts.lamps.forEach((lamp,i)=>{
-   lamp.visible=!!((e?.wicks??1)&(1<<i));lamp.scale.y=.77+(i===t.wick?Math.sin(progress*16)*(1-progress)*.32:0);
+   lamp.visible=!!((e?.wicks??1)&(1<<i));lamp.scale.y=1+(i===t.wick?Math.sin(progress*16)*(1-progress)*.32:0);
   });break;
  case 4:{
   const toward=Math.atan2(s.x-peak.x,s.z-peak.z)-s.angle;
@@ -279,30 +509,75 @@ function mechanismPose(t){
   const split=state===2?(t.previous===2?1:ease):0;
   parts.husks.forEach((h,i)=>{const side=i?1:-1;h.position.x=side*(.12+split*.4);h.rotation.z=-side*split*.95});
   parts.kernel.visible=state===2;break;
- }}
+ }
+ case 7:{
+  const bearing=e?.waterSight&&parts.waterBearing!==null?parts.waterBearing:parts.bearing;
+  parts.lens.rotation.y=(bearing-s.angle)+(1-value)*1.09;break;
+ }
+ case 8:
+  parts.grate.position.y=2.17*value;parts.flow.scale.z=.25+1.35*value;
+  parts.flow.visible=value>.05;poseLandmarkGate(parts,value>.98);break;
+ case 9:
+  parts.sieve.position.x=Math.sin(ease*turn*2)*Math.sin(Math.PI*ease)*.25;
+  parts.sieve.rotation.x=.18*value;
+  parts.grit.position.y=.1+(1-value)*1.36;
+  parts.grit.visible=value>.13;break;
+ case 10:{
+  const y=1.18+3.05*value;
+  parts.basket.position.y=y;parts.weight.position.y=3.7-2.7*value;
+  parts.cable.position.y=(y+.38+4.95)*.5;parts.cable.scale.y=4.95-y-.38;
+  parts.crank.rotation.z=value*turn*1.5;break;
+ }
+ case 11:
+  parts.plate.position.y=2.66-1.21*value;
+  parts.handle.rotation.y=value*turn*1.65;
+  parts.fruit.scale.y=1-.66*value;
+  parts.juice.visible=value>.78;break;
+ }
+}
+function poseLandmarkGate(parts,open){
+ // Lift the collision footprint clear along with the grate.
+ if(open===!!parts.open)return;
+ parts.open=open;
+ if(open)obstacles=obstacles.filter(o=>o!==parts.gateBody);
+ else obstacles.push(parts.gateBody);
+}
+function bearingDirection(angle){
+ return landDirections[(12-Math.round(angle/(Math.PI/4)))%8];
 }
 function landmarkLabel(s){
  const state=record.survey[s.id]?.mechanism||0;
- return 'E · '+[state?'Lower sluice':'Raise sluice','Pluck rib','Sound pipe','Light next wick',state?'Turn dial away':'Sight the tower',state?'Close damper':'Draw kiln damper',state===1?'Crack windfall':state===2?'Tap empty husk':'Shake seed bough'][s.kind];
+ if(s.kind===15)return state?'E · Set the slab back':'E · Lift the loose slab';
+ if(s.kind===16)return state?'E · Wind up line':'E · Drop the sounding weight';
+ return 'E · '+[state?'Lower sluice':'Raise sluice','Pluck rib','Sound pipe','Light next wick',state?'Turn dial away':'Sight the tower',state?'Close damper':'Draw kiln damper',state===1?'Crack windfall':state===2?'Tap empty husk':'Shake seed bough',
+  state&&!record.survey[s.id]?.waterSight?'Park sighting lens':'Sight the next station',state?'Lower weir gate':'Raise weir gate',state?'Reload sieve':'Shake lime sieve',state?'Lower sample basket':'Hoist sample basket',state?'Reload fruit press':'Press fruit'][mechanismKind(s)];
 }
 function useLandmark(t,part){
  const {site:s}=t,entry=record.survey[s.id];if(!entry)return;
  if(elapsed-t.started<.9&&s.kind!==2)return;
  // The sluice can be operated from either side. Let a player standing directly
  // beneath it step clear before lowering the bars.
- if(s.kind===0&&entry.mechanism){
+ if(t.parts.gateBody&&entry.mechanism){
   const b=t.parts.gateBody,dx=hero.position.x-b.x,dz=hero.position.z-b.z;
   if(Math.abs(dx*b.cos-dz*b.sin)<b.w/2+.35&&Math.abs(dx*b.sin+dz*b.cos)<b.d/2+.35)return;
  }
  if(entry.marked&&entry.mechanism===undefined)entry.legacyCairn=true;
  t.previous=entry.mechanism||0;t.started=elapsed;
- if(s.kind===2)soundOrganPipe(s);
+ if(s.kind===7&&part==='water'){
+  entry.waterSight=true;entry.mechanism=1;
+ }else if(s.kind===7&&entry.waterSight){
+  entry.waterSight=false;entry.mechanism=1;
+ }else if(s.kind===2)soundOrganPipe(s);
  else if(s.kind===3){t.wick=part;entry.wicks=(entry.wicks??1)^(1<<part);entry.mechanism=1}
  else if(s.kind===1){t.plucked=part;entry.mechanism=1}
-
  else if(s.kind===6)entry.mechanism=Math.min(2,t.previous+1);
  else entry.mechanism=1-t.previous;
- if(s.kind!==2)tone(s.kind===1?127+Math.floor(part/2)*29:[88,183,0,427,210,72,246][s.kind],s.kind===1?1.1:.48,s.kind===5?'triangle':'sine');
+ if(s.kind===16&&entry.mechanism)soundWell(s);
+ if(s.kind!==2&&s.kind<14)tone(s.kind===1?127+Math.floor(part/2)*29:[88,183,0,427,210,72,246,310,75,117,64,105][mechanismKind(s)],s.kind===1?1.1:.48,s.kind===5||s.kind>=8?'triangle':'sine');
+ if(s.kind===7&&entry.mechanism){
+  entry.sighting=bearingDirection(entry.waterSight?t.parts.waterBearing:t.parts.bearing);
+  tell((entry.waterSight?'Weir bearing · ':'Station bearing · ')+entry.sighting);
+ }
  entry.marked=true;entry.mechanism??=1;saveBasin();mechanismPose(t);
 }
 function streamTiles(p){
@@ -314,7 +589,7 @@ function streamTiles(p){
   for(const t of loadedTiles.values())terrainDetail(t,focusX,focusZ);
   return;
  }
- prepareTerrainFrontier(i,j);tileX=i;tileZ=j;
+ prepareTerrainFrontier(i,j);pruneWeirRoutes(i,j);tileX=i;tileZ=j;
  for(const [key,t] of loadedTiles)if(Math.abs(t.i-i)>2||Math.abs(t.j-j)>2){
  grassPatches.delete(t.root);world.remove(t.root);t.root.traverse(o=>{if(o.userData.grass)o.geometry.dispose();if(o.isInstancedMesh)o.dispose();if(o.userData.waterSurface)o.geometry.dispose();if(o.userData.temporary){o.geometry.dispose();o.material.dispose()}});
  if(t.bodies.length)obstacles=obstacles.filter(o=>!t.bodies.includes(o));
@@ -322,7 +597,9 @@ function streamTiles(p){
  }
  for(let a=i-2;a<=i+2;a++)for(let b=j-2;b<=j+2;b++){
  const key=a+','+b,existing=loadedTiles.get(key);if(existing){terrainDetail(existing,focusX,focusZ);continue}
- const root=group(),s=remoteSite(a,b),t={i:a,j:b,root,site:s,bodies:[]};sampleTerrain(t);terrainDetail(t,focusX,focusZ);loadedTiles.set(key,t);dressRegion(a,b,root,t.bodies);
+ const root=group(),s=remoteSite(a,b),t={i:a,j:b,root,site:s,bodies:[],weirRoutes:tileWeirRoutes(a,b)};
+ if(s?.kind===8||s?.kind===13)s.angle=weirPoint(weirRoute(s),0).yaw;
+ sampleTerrain(t);terrainDetail(t,focusX,focusZ);loadedTiles.set(key,t);buildWeirWater(t);dressRegion(a,b,root,t.bodies);buildWatershedProps(t);buildCurrentFlecks(t);
  if(!s)continue;
  t.parts=buildLandmark(s,root,t.bodies);t.started=-10;t.previous=record.survey[s.id]?.mechanism||0;mechanismPose(t);
  t.trail=group(0,0,0,root);
@@ -341,11 +618,24 @@ function streamTiles(p){
   }
  }else if(s.kind===1){
   t.parts.ribs.forEach((rib,n)=>control(rib.position.x,rib.position.z,2.2,()=>landmarkLabel(s),n));
- }else{
+ }else if(mechanismKind(s)===8){
+  for(const side of [-1,1])control(0,side*2.5,2.7,()=>landmarkLabel(s));
+ }else if(s.kind!==14){
   const x=s.kind===5?1.97:s.kind===6?1.7:0;
   control(x,3,s.kind===2?Math.hypot(s.count*.675,3)+1:3.2,()=>landmarkLabel(s));
  }
+ if(s.kind===7&&t.parts.waterBearing!==null)
+  control(0,-2.35,2.15,()=> 'E · Take weir bearing','water');
  t.target=t.controls[0];
+ if(s.kind===0){
+  const mark=t.parts.mark;
+  target(mark.x,mark.z,()=>aqueductView?'E · Step back':'E · Take bearing',()=>{
+   if(aqueductView){aqueductView.actor.visible=true;aqueductView=null;fieldCamera.actor=null;return}
+   const entry=recordAqueductVisit(s);entry.bearingTaken=true;chartSelection=s.id;saveBasin();
+   aqueductView={actor:hero,world,mark,x:hero.position.x,z:hero.position.z};resetOrbit();
+  },1.3);
+  t.controls.push(targets.at(-1));
+ }
  }
 }
 function layTrail(t){
@@ -359,10 +649,12 @@ function layTrail(t){
 }
 function surveyDesert(p){
  streamTiles(p);
+ for(const t of loadedTiles.values())if(t.currentFlecks)runCurrentFlecks(t,Math.floor(elapsed*9));
  for(const t of loadedTiles.values())if(t.site&&t.started>=0){
   mechanismPose(t);if(elapsed-t.started>=.91)t.started=-10;
  }
- const nearby=sites.find(s=>Math.hypot(p.x-s.x,p.z-s.z)<13)||
+ const workingPlace=closeFreightPlace(p);
+ const nearby=workingPlace||sites.find(s=>Math.hypot(p.x-s.x,p.z-s.z)<13)||
  (Math.hypot(p.x-peak.x,p.z-peak.z)<19?{...peak,name:'Semaphore exchange',id:'peak'}:null);
  let s=nearby;
  if(!s)for(const t of loadedTiles.values())if(t.site&&Math.hypot(p.x-t.site.x,p.z-t.site.z)<14){s=t.site;break}
@@ -375,6 +667,12 @@ function surveyDesert(p){
  if(s&&currentLandmark!==s.id){
  const known=record.survey[s.id];currentLandmark=s.id;
  if(!known){record.survey[s.id]={name:s.name,x:s.x,z:s.z};saveBasin()}
+ if(workingPlace)$('area').textContent=workingPlace.name;
+ if(s.kind===0)recordAqueductVisit(s);
+ if(s.kind===14&&!record.survey[s.id].mechanism){
+  const t=loadedTiles.get(Math.floor(s.x/tileSize+.5)+','+Math.floor(s.z/tileSize+.5));
+  if(t){t.previous=0;t.started=elapsed;record.survey[s.id].mechanism=1;saveBasin()}
+ }
  if(s.kind!==undefined){record.survey[s.id].approach=Math.atan2(p.x-s.x,p.z-s.z);$('area').textContent=s.name;}
  }else if(!s&&currentLandmark){
  currentLandmark=null;if(!visit)$('area').textContent=Math.hypot(p.x,p.z)>105?'The outer sands':'The salt basin';
@@ -394,20 +692,34 @@ function closeChart(){rememberMapStop();overlay='';$('chart').close();keys.clear
 function drawChart(){
  const c=$('mapcanvas'),ctx=c.getContext('2d'),p=hero.position,d=record.survey[chartSelection],w=c.width,h=c.height;
  $('chartname').textContent=d.name;
+ // Survey distances are paces east and north from the permanent shore benchmark.
+ const origin=record.survey.shore,plotH=h-44;
  const midX=(p.x+d.x)/2,midZ=(p.z+d.z)/2;
- const scale=Math.min(2.1,(w-160)/(Math.abs(p.x-d.x)||1),(h-86)/(Math.abs(p.z-d.z)||1));
- const X=x=>w/2+(x-midX)*scale,Z=z=>h/2+(z-midZ)*scale;
+ const scale=Math.min(2.1,(w-160)/(Math.abs(p.x-d.x)||1),(plotH-86)/(Math.abs(p.z-d.z)||1));
+ const X=x=>w/2+(x-midX)*scale,Z=z=>plotH/2+(z-midZ)*scale;
  ctx.fillStyle='#20231f';ctx.fillRect(0,0,w,h);ctx.strokeStyle='#424537';
  const spacing=Math.pow(2,Math.ceil(Math.log2(48/scale)));
- for(let x=Math.floor((midX-w/2/scale)/spacing)*spacing;X(x)<w;x+=spacing){ctx.beginPath();ctx.moveTo(X(x),0);ctx.lineTo(X(x),h);ctx.stroke()}
- for(let z=Math.floor((midZ-h/2/scale)/spacing)*spacing;Z(z)<h;z+=spacing){ctx.beginPath();ctx.moveTo(0,Z(z));ctx.lineTo(w,Z(z));ctx.stroke()}
+ const gridStart=(min,base)=>base+Math.floor((min-base)/spacing)*spacing;
+ for(let x=gridStart(midX-w/2/scale,origin.x);X(x)<w;x+=spacing){ctx.beginPath();ctx.moveTo(X(x),0);ctx.lineTo(X(x),plotH);ctx.stroke()}
+ for(let z=gridStart(midZ-plotH/2/scale,origin.z);Z(z)<plotH;z+=spacing){ctx.beginPath();ctx.moveTo(0,Z(z));ctx.lineTo(w,Z(z));ctx.stroke()}
+ drawLearnedRoad(ctx,X,Z);
  ctx.strokeStyle='#bb9d61';ctx.setLineDash([3,6]);ctx.beginPath();ctx.moveTo(X(p.x),Z(p.z));ctx.lineTo(X(d.x),Z(d.z));ctx.stroke();ctx.setLineDash([]);
  for(const s of Object.values(record.survey)){ctx.fillStyle='#bb9d61';ctx.fillRect(X(s.x)-2,Z(s.z)-2,5,5)}
  ctx.font='18px Survey, serif';ctx.fillStyle='#ffdf9c';ctx.fillText(d.name,Math.min(w-ctx.measureText(d.name).width-4,X(d.x)+8),Z(d.z)-9);
  ctx.save();ctx.translate(X(p.x),Z(p.z));ctx.rotate(-viewAngle);ctx.fillStyle='#a4d6c6';ctx.beginPath();ctx.moveTo(0,-8);ctx.lineTo(5,6);ctx.lineTo(0,3);ctx.lineTo(-5,6);ctx.fill();ctx.restore();
- ctx.fillStyle='#f3e2bb';ctx.fillText('N ↑',12,22);
- const dx=d.x-p.x,dz=d.z-p.z,dir=['N','NE','E','SE','S','SW','W','NW'][(Math.round(Math.atan2(dx,-dz)/(Math.PI/4))+8)%8];
- $('maplegend').textContent='You ◆   ·   '+Math.round(Math.hypot(dx,dz))+' paces '+dir+' to '+d.name;
+ ctx.fillStyle='#f3e2bb';ctx.fillText('N ↑',12,22);drawSurveyRule(ctx,w,scale);
+ function bearings(point){
+  const east=Math.round(point.x-origin.x),north=Math.round(origin.z-point.z);
+  return Math.abs(east)+(east<0?'W':'E')+'  '+Math.abs(north)+(north<0?'S':'N');
+ }
+ const here=bearings(p),there=bearings(d);
+ ctx.fillStyle='#29312b';ctx.fillRect(0,plotH,w,44);
+ ctx.fillStyle='#82836a';ctx.fillRect(0,plotH,w,2);
+ ctx.font='24px Register, sans-serif';ctx.fillStyle='#b4ddcb';ctx.fillText('You   '+here,12,plotH+31,w*.48-12);
+ ctx.fillStyle='#ffdf9c';ctx.fillText('Mark   '+there,w*.5,plotH+31,w*.48);
+ c.setAttribute('aria-label','Survey coordinates in paces from the far shore. You: '+here+'. '+d.name+': '+there);
+ const dx=d.x-p.x,dz=d.z-p.z,dir=bearingDirection(Math.atan2(dx,dz));
+ $('maplegend').textContent='You ◆   ·   '+Math.round(Math.hypot(dx,dz))+' paces '+dir+' to '+d.name+(d.sighting?(d.waterSight?' · Weir sighted ':' · Station sighted ')+d.sighting+' from lens':'');
 }
 document.getElementById('closechart').onclick=closeChart;
 document.getElementById('chart').oncancel=e=>{e.preventDefault();closeChart()};

@@ -66,7 +66,12 @@ function lights(sky,power){
  world.add(new THREE.HemisphereLight(sky,0x514838,power));
  const l=new THREE.DirectionalLight(0xffe1ae,2);l.position.set(-8,14,-5);world.add(l);
 }
+let surveyLook=null;
 function reset(stage){
+ surveyLook=null;
+ if(phase==='desert')saveFreightTravel();
+ inlandRoad=null;resetHeroTool();
+ benchRest=null;closeYardTalk();resetCombat();
  resetOrbit();
  hopper=null;grassPatches.clear();nextRustle=0;surfaceRipples.forEach(r=>r.z=-1000);
  if(world){world.traverse(o=>{if(o.userData.titleSky)o.userData.titleSky.dispose();if(o.userData.titleMaterial)o.userData.titleMaterial.dispose();if(o.userData.ruinPlate){o.material.map.dispose();o.material.dispose();o.geometry.dispose()}if(o.userData.grass)o.geometry.dispose();if(o.isInstancedMesh)o.dispose();if(o.userData.waterSurface)o.geometry.dispose();if(o.userData.passageWater)o.material.dispose();if(o.userData.temporary){o.geometry.dispose();o.material.dispose()}});scene.remove(world)}world=new THREE.Group();scene.add(world);phase=stage;obstacles=[];targets=[];flames=[];action=null;seed=71;
@@ -77,7 +82,8 @@ function slots(){
  const list=$('slots');
  $('compass').hidden=!inventory.includes('Compass');
  list.replaceChildren();
- for(const name of inventory){
+ const carried=record?.liftCrank?[...inventory,'Winding handle']:inventory;
+ for(const name of carried){
   if(name==='Compass')continue;
   const item=document.createElement('span');item.className='gear';
   item.dataset.item=name;item.textContent=name;list.append(item);
@@ -110,10 +116,16 @@ function tone(freq,duration,type='sine'){
  osc.connect(g).connect(audio.destination);osc.start();osc.stop(t+duration);
 }
 function showMenu(mode,title,label,caption){
- formatButton.hidden=mode!=='pause';resetOrbit();overlay=mode;$('menu').dataset.screen=mode;document.getElementById("heading").removeAttribute('aria-label');keys.clear();$('menu').hidden=false;$('heading').textContent=title;$('start').textContent=label;$('keys').textContent=caption;$('start').focus();
- $('hint').hidden=true;$('wander').hidden=true;syncRateSwitch();
+ surveyLook=null;
+ clearMouseGuardAndHold();
+ mouseMenuButton.hidden=itemSlotButton.hidden=mode!=='pause';
+ if(mode==='pause')itemSlotButton.textContent='I item · '+equippedItem();
+ for(const button of mouseOptionButtons)button.hidden=mode!=='mouse';
+ moonwalking=false;shieldBackwalk=false;guardStep.cutOnLanding=false;gameKeyboard.resetStick();cameraButton.hidden=formatButton.hidden=mode!=='pause';pendingCut=false;pendingEvade=false;resetOrbit();overlay=mode;$('menu').dataset.screen=mode;document.getElementById("heading").removeAttribute('aria-label');keys.clear();$('menu').hidden=false;$('heading').textContent=title;$('start').textContent=label;$('keys').textContent=caption;$('start').focus();
+ $('hint').hidden=true;$('wander').hidden=true;$('scatter').hidden=true;syncRateSwitch();
 }
 function play(){
+ if(overlay==='mouse'){overlay='';pause();mouseMenuButton.focus();return}
  if(overlay==='evaluated'){if(window.fieldMachineReset)window.fieldMachineReset();else location.reload();return}
  if(overlay==='title'){beginEvaluation();return}
  if(overlay==='pause'){soundInit();overlay='';$('menu').hidden=true}
@@ -130,21 +142,127 @@ if(savedDesert){
  else if(progress?.closed)$('start').textContent='Repeat lake test';
  $('wander').textContent='Continue in desert';
 }
+$('scatter').onclick=()=>{
+ soundInit();loadBasin();inventory=(record.items||[]).slice();keys.clear();
+ overlay='';$('menu').hidden=true;$('hud').hidden=false;evaluating=false;
+ desert(false,{randomField:true});
+};
 $('wander').onclick=()=>{
  soundInit();loadBasin();inventory=(record.items||[]).slice();keys.clear();
- overlay='';$('menu').hidden=true;$('hud').hidden=false;evaluating=false;desert(savedDesert);
+ overlay='';$('menu').hidden=true;$('hud').hidden=false;evaluating=false;continueInland(savedDesert);
 };
 $('sound').onclick=()=>{soundOn=!soundOn;soundInit();$('sound').setAttribute('aria-pressed',String(!soundOn));$('sound').setAttribute('aria-label',soundOn?'Mute sound':'Unmute sound')};
+const gameKeyboard=new window.FieldKeyboard();
+let pendingCut=false,pendingEvade=false;
+function fieldMouseActive(event){
+ return !overlay&&!yardTalk&&!benchRest&&!event.target.closest('button,dialog');
+}
+// Saved independently so either physical button can be held or clicked.
+const mouseOptions={swap:false,shieldToggle:false,lockHold:false};
+try{
+ const saved=JSON.parse(localStorage.getItem('theseus-mouse-controls'));
+ for(const key of Object.keys(mouseOptions))if(typeof saved?.[key]==='boolean')mouseOptions[key]=saved[key];
+}catch{}
+let mouseOwnsLock=false;
+function shieldButton(){return mouseOptions.swap?1:2}
+function clearMouseGuardAndHold(){
+ keys.delete('mouseGuard');
+ if(mouseOwnsLock&&targetLocked)releaseCombatLock();
+ mouseOwnsLock=false;
+}
+const mouseMenuButton=document.createElement('button');
+mouseMenuButton.textContent='Mouse controls';mouseMenuButton.hidden=true;cameraButton.after(mouseMenuButton);
+let selectedItem='Field map',lanternLit=true;
+try{selectedItem=localStorage.getItem('field-item-slot')||selectedItem}catch{}
+function carriedActions(){
+ return inventory.includes('Lantern')?['Field map','Lantern','Empty']:['Field map','Empty'];
+}
+function equippedItem(){
+ return carriedActions().includes(selectedItem)?selectedItem:'Field map';
+}
+const itemSlotButton=document.createElement('button');
+itemSlotButton.id='item-slot';itemSlotButton.hidden=true;mouseMenuButton.before(itemSlotButton);
+itemSlotButton.onclick=()=>{
+ const items=carriedActions();
+ selectedItem=items[(items.indexOf(equippedItem())+1)%items.length];
+ itemSlotButton.textContent='I item · '+selectedItem;
+ try{localStorage.setItem('field-item-slot',selectedItem)}catch{}
+};
+function useEquippedItem(){
+ if(isPinned()||guardStep.phase||swing||heroToolBusy()||yardTalk||benchRest)return;
+ const item=equippedItem();
+ if(item==='Field map'){
+  if(phase==='desert')openChart();
+  else tell('Only the open country is charted.',2);
+ }else if(item==='Lantern'){
+  const lamp=hero.getObjectByName('Carried lantern');
+  if(lamp){lanternLit=!lamp.visible;lamp.visible=lanternLit;tone(lanternLit?440:270,.045)}
+ }
+}
+mouseMenuButton.onclick=()=>showMenu('mouse','Mouse controls','Back','');
+const mouseOptionButtons=['swap','shieldToggle','lockHold'].map(key=>{
+ const button=document.createElement('button');button.hidden=true;mouseMenuButton.before(button);
+ function label(){
+  if(key==='swap')return mouseOptions.swap?'Middle · Shield / Right · Lock':'Right · Shield / Middle · Lock';
+  if(key==='shieldToggle')return 'Shield · '+(mouseOptions.shieldToggle?'Toggle':'Hold');
+  return 'Target lock · '+(mouseOptions.lockHold?'Hold':'Toggle');
+ }
+ button.textContent=label();
+ button.onclick=()=>{
+  clearMouseGuardAndHold();mouseOptions[key]=!mouseOptions[key];
+  button.textContent=label();lastInkKey=null;
+  try{localStorage.setItem('theseus-mouse-controls',JSON.stringify(mouseOptions))}catch{}
+ };
+ return button;
+});
+screenEl.addEventListener('mousedown',event=>{
+ if(!fieldMouseActive(event))return;
+ if(surveyLook){surveyLook=null;keys.clear();event.preventDefault();return}
+ if(event.button===0){
+  if(guardStep.phase===1&&(guardStep.kind==='hop'||guardStep.kind==='flip')){
+   if(guardStep.duration-guardStep.time<=.10)guardStep.cutOnLanding=true;
+  }else pendingCut=true;
+  return;
+ }
+ if(event.button!==1&&event.button!==2)return;
+ event.preventDefault();
+ if(event.button===shieldButton()){
+  if(mouseOptions.shieldToggle&&keys.has('mouseGuard'))keys.delete('mouseGuard');
+  else {keys.add('mouseGuard');tryGlideLanding()}
+ }else if(!mouseOptions.lockHold)requestTargetLock();
+ else if(!targetLocked){requestTargetLock();mouseOwnsLock=targetLocked}
+});
+screenEl.addEventListener('auxclick',event=>{if(event.button===1&&fieldMouseActive(event))event.preventDefault()});
+function requestTargetLock(){
+ mouseOwnsLock=false;
+ if(!ferry?.passenger&&!isPinned())toggleCombatLock();
+}
+function releaseMouseButton(button){
+ if(button===shieldButton()){
+  if(!mouseOptions.shieldToggle)keys.delete('mouseGuard');
+ }else if(mouseOwnsLock&&(button===1||button===2)){
+  if(targetLocked)releaseCombatLock();mouseOwnsLock=false;
+ }
+}
+window.addEventListener('mouseup',event=>releaseMouseButton(event.button));
+window.addEventListener('mousemove',event=>{
+ if(!(event.buttons&2))releaseMouseButton(2);
+ if(!(event.buttons&4))releaseMouseButton(1);
+});
+screenEl.addEventListener('pointercancel',clearMouseGuardAndHold);
+screenEl.addEventListener('contextmenu',event=>{if(fieldMouseActive(event))event.preventDefault()});
 function strike(){
- if(swing>0||guarding()||isPinned())return;swing=.32;knockAtDoor();cutHopper();tone(164,.12,'triangle');
- if(phase==='desert')startGrassSwipe();
+ if(heroToolBusy())return;
+ // A retreating cut spends the existing glide and commits to normal sword recovery.
+ beginSwordCut(moonwalking&&!targetLocked&&!shieldHeld()?locomotion.speed:0);
 }
 function pause(){
  if(overlay)return;
  showMenu('pause','Paused','Resume','');
- const bindings=[['WASD / arrows','Move'],['E','Examine'],['Space','Sword'],['F','Guard'],['Shift','Run']];
+ const bindings=[['WASD / arrows','Move'],['Space','Act / roll'],['E','Examine / talk'],['L click','Sword'],[mouseOptions.swap?'M click / F':'R click / F','Shield'],[mouseOptions.swap?'R click / Z':'M click / Z','Target lock'],['X','Evade'],['Shift','Walk + shield'],['V','Look around']];
  if(phase==='desert'||phase==='relay'){
-  bindings.push(['Q / R','Peek / turn'],['C','Face ahead']);
+  bindings[0]=['WASD / arrows','Move'];
+  bindings.push(['Q / R','Turn / shield pivot'],['C','Recenter']);
   if(phase==='desert')bindings.push(['M','Field map']);
  }
  for(const [key,action] of bindings){
@@ -152,14 +270,22 @@ function pause(){
   row.className='binding';binding.textContent=key;row.append(binding,action);$('keys').append(row);
  }
 }
-window.addEventListener('blur',pause);
+window.addEventListener('blur',()=>{gameKeyboard.clear();pendingCut=false;pendingEvade=false;keys.clear();resetOrbit();pause()});
 window.addEventListener('keydown',e=>{
- const k=e.key.toLowerCase();
+ const key=gameKeyboard.edge(e,true);if(key===null)return;
+ const k=key.toLowerCase();
  if([' ','arrowup','arrowdown','arrowleft','arrowright','enter'].includes(k))e.preventDefault();
  if(e.repeat)return;
+ if(!overlay&&benchRest&&['e','escape',' ','w','a','s','d','arrowup','arrowdown','arrowleft','arrowright'].includes(k)){
+  leaveBrakeBench();if(['e','escape',' '].includes(k)){e.preventDefault();return}
+ }
+ if(!overlay&&yardTalk&&['e','enter','escape',' '].includes(k)){
+  e.preventDefault();if(k==='e'||k==='enter'||k===' ')turnTalkPage();else closeYardTalk();return;
+ }
+ if(overlay==='intake-photo'){if(['e','escape','enter',' '].includes(k)){e.preventDefault();putAwayPhoto()}return}
  if(overlay==='chart'){
   if(k==='arrowleft'||k==='arrowright')cycleChart(k==='arrowleft'?-1:1);
-  if(k==='m'||k==='escape'){e.preventDefault();closeChart()}
+  if(k==='m'||k==='escape'||(k==='i'&&equippedItem()==='Field map')){e.preventDefault();closeChart()}
   if(k==='enter'){e.preventDefault();const control=document.activeElement;if(control?.tagName==='BUTTON')control.click();else closeChart()}
   return;
  }
@@ -170,42 +296,85 @@ window.addEventListener('keydown',e=>{
   const i=Math.max(0,choices.indexOf(document.activeElement));
   choices[(i+(k==='arrowup'?-1:1)+choices.length)%choices.length].focus();return;
  }
+ if(!overlay&&surveyLook){
+  if(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright','q','r'].includes(k)){keys.add(k);return}
+  surveyLook=null;keys.clear();
+  if(k!=='escape')return;
+ }
+ if(!overlay&&k==='v'){
+  if(!guardStep.phase&&!swing&&!targetLocked&&!benchRest&&!heroToolBusy()&&!isPinned()&&hero.visible){
+   surveyLook={yaw:hero.rotation.y,pitch:0};locomotion.speed=0;
+   pendingEvade=false;pendingCut=false;gameKeyboard.resetStick();resetOrbit();
+  }
+  return;
+ }
  if(!overlay&&phase==='desert'&&!isPinned()&&k==='m'){openChart();return}
- if(overlay){if(k==='enter'&&document.activeElement===$('sound')){$('sound').click();return}if(k==='enter'&&$('menu').contains(document.activeElement)&&document.activeElement.tagName==='BUTTON'){document.activeElement.click();return}if(k==='enter'||(overlay==='pause'&&k==='escape'))play();return}
+ if(overlay){if(k==='enter'&&document.activeElement===$('sound')){$('sound').click();return}if(k==='enter'&&$('menu').contains(document.activeElement)&&document.activeElement.tagName==='BUTTON'){document.activeElement.click();return}if(k==='enter'||((overlay==='pause'||overlay==='mouse')&&k==='escape'))play();return}
  if(k==='escape')return pause();
- if((phase==='desert'||phase==='relay')&&['q','r','c'].includes(k))beginOrbit(k);
- if(k==='e'&&action&&!isPinned())action.fn();
- if(k===' ')strike();keys.add(k);
-});window.addEventListener('keyup',e=>{const k=e.key.toLowerCase();releaseOrbit(k);keys.delete(k)});
-function canWalk(x,z){
+ if(['q','r','c'].includes(k))beginOrbit(k);
+ if(k==='i'){useEquippedItem();return}
+ if((k===' '||k==='e')&&action&&!isPinned()&&!heroToolBusy()&&!guardStep.phase){action.fn();return}
+ if(k==='z')requestTargetLock();
+ if(k==='shift'||k==='f')tryGlideLanding();
+ if(k==='x'||(k===' '&&!isPinned())){
+  const step=guardStep;
+  if(step.phase!==1||(step.kind!=='roll'&&step.duration-step.time<=.10)){
+   pendingEvade={key:k,pressed:e.timeStamp,short:false};
+  }
+ }
+ keys.add(k);
+});window.addEventListener('keyup',e=>{const key=gameKeyboard.edge(e,false);if(key===null)return;const k=key.toLowerCase();keys.delete(k);pivotKeys.delete(k);
+ const press=pendingEvade||guardStep.press;
+ if(press&&press.key===k&&e.timeStamp-press.pressed<=80)press.short=true;
+ const axis=gameKeyboard.movement(keys);if(!axis.x&&!axis.z)strideBearing=null});
+function canWalk(x,z,vaultBody=null){
+ if(phase==='lift'&&!liftFloorAllows(x,z))return false;
+ if(phase==='intake'&&!intakeFloorAllows(x,z))return false;
  const bounds={relay:[8,-8,8],crypt:[4.8,-8.7,8.2]}[phase];
  if(bounds&&(Math.abs(x)>bounds[0]||z<bounds[1]||z>bounds[2]))return false;
  if(phase==='desert'&&lakeDistance(x,z)<.74)return false;
  if(phase==='relay'&&!onRelayFloor(x,z))return false;
  return !obstacles.some(o=>{
+ if(o===vaultBody)return false;
  const dx=x-o.x,dz=z-o.z;
  return Math.abs(dx*o.cos-dz*o.sin)<o.w/2+.29&&Math.abs(dx*o.sin+dz*o.cos)<o.d/2+.29
  })
 }
 // Keep a little push-off and plant time, while letting a new direction take effect immediately.
 const locomotion={actor:null,speed:0,dx:0,dz:0};
-function stepHero(dt,x,z,running){
+function stepHero(dt,x,z,running,cornerSpeed=1,holdFacing=false){
  const m=locomotion,p=hero.position,input=Math.hypot(x,z);
  if(m.actor!==hero){m.actor=hero;m.speed=0;m.dx=m.dz=0}
  if(isPinned()||(phase==='desert'&&ferry?.passenger)){m.speed=0;return}
- const guard=guarding(),top=guard?2.2:running?(phase==='desert'?10:7):5;
+ if(heroToolBusy()||benchRest){m.speed=0;return}
+ const guard=guarding();
+ if(stepCombatMovement(dt,m))return;
+ const top=moonwalking?2.8:guard?2.2:(targetLocked||holdFacing)?4.1:running?(phase==='desert'?10:7):5;
  if(input){
   x/=input;z/=input;
-  if(m.dx*x+m.dz*z<-.35)m.speed=Math.min(m.speed,2.8);
-  m.dx=x;m.dz=z;
+  if(m.dx*x+m.dz*z<-.35)m.speed=Math.min(m.speed,3.6);
   const angle=Math.atan2(-x,-z),turn=arcDelta(angle,hero.rotation.y);
-  if(!guard)hero.rotation.y+=Math.sign(turn)*Math.min(Math.abs(turn),(running?13:19)*dt);
+  if(!guard&&!targetLocked&&!holdFacing&&!moonwalking){
+   hero.rotation.y+=Math.sign(turn)*Math.min(Math.abs(turn),(running?19:24)*dt);
+   m.dx=-Math.sin(hero.rotation.y);m.dz=-Math.cos(hero.rotation.y);
+   if(Math.abs(arcDelta(angle,hero.rotation.y))>Math.PI/2){m.speed=0;return}
+  }else{m.dx=x;m.dz=z}
  }
- if(guard)m.speed=Math.min(m.speed,top);
- const goal=input?top:0,old=m.speed,delta=goal-old;
- m.speed=window.fieldKernels?.accelerate(old,goal,dt)??
+ if(guard||holdFacing)m.speed=Math.min(m.speed,holdFacing&&!input?0:top);
+ const goal=Math.min(1,input)*top*cornerSpeed,old=m.speed,delta=goal-old;
+ const rollingOut=guardStep.kind==='roll'&&guardStep.phase===2&&input&&!guard&&m.speed>goal;
+ m.speed=rollingOut?Math.max(goal,old-22*dt):window.fieldKernels?.accelerate(old,goal,dt)??
   (old+Math.sign(delta)*Math.min(Math.abs(delta),dt*(delta>0?(old<5?40:27):80)));
  const stride=(old+m.speed)*.5*dt;
+ if(targetLocked&&guardTarget){
+  // Stop forward travel at contact without suppressing the sideways part of a diagonal.
+  const dx=guardTarget.x-p.x,dz=guardTarget.z-p.z,range=Math.hypot(dx,dz);
+  if(range>.001&&stride>0){
+   const nx=dx/range,nz=dz/range;
+   const excess=Math.max(0,m.dx*nx+m.dz*nz-Math.max(0,range-.68)/stride);
+   if(excess){m.dx-=nx*excess;m.dz-=nz*excess}
+  }
+ }
  if(!stride)return;
  const count=Math.max(1,Math.ceil(stride/.24));
  for(let i=0;i<count;i++){
@@ -215,25 +384,105 @@ function stepHero(dt,x,z,running){
  }
 }
 function move(dt){
- let x=Number(keys.has('d')||keys.has('arrowright'))-Number(keys.has('a')||keys.has('arrowleft'));
- let z=Number(keys.has('s')||keys.has('arrowdown'))-Number(keys.has('w')||keys.has('arrowup'));
- const bearing=(phase==='desert'||phase==='relay')?advanceOrbit(dt,x,z):viewAngle;
- const p=hero.position;
- const running=keys.has('shift')&&!guarding()&&!isPinned();
- const oldX=p.x,oldZ=p.z;
- if(phase==='desert'||phase==='relay'){
-  const c=Math.cos(bearing),s=Math.sin(bearing);[x,z]=[c*x+s*z,-s*x+c*z];
+ if(pendingCut){
+  if(!swing){pendingCut=false;strike()}
+  else if(swordAction.time<swordTiming.end-.12)pendingCut=false;
  }
- stepHero(dt,x,z,running);
- hero.position.y=0;swing=Math.max(0,swing-dt);
+ let {x,z}=gameKeyboard.movement(keys);
+ if(surveyLook){
+  if(isPinned()||targetLocked)surveyLook=null;
+  else{
+   surveyLook.yaw+=dt*1.8*(Number(keys.has('q'))-Number(keys.has('r'))-x);
+   surveyLook.pitch=THREE.MathUtils.clamp(surveyLook.pitch-z*dt*1.25,-1.10,1.10);
+   x=0;z=0;
+  }
+ }
+ const holdFacing=(keys.has('w')||keys.has('arrowup'))&&(keys.has('s')||keys.has('arrowdown'));
+ const keepGlide=moonwalking&&(!guardStep.phase||guardStep.kind==='flip');
+ const backwalk=z>0&&(!x||moonwalking)&&!targetLocked&&!swing&&(keepGlide||(!pendingEvade&&!guardStep.phase))&&!isPinned()&&!heroToolBusy()&&!benchRest&&!ferry?.passenger;
+ if(!backwalk||shieldHeld())moonwalking=false;
+ else if(shieldBackwalk)moonwalking=true;
+ shieldBackwalk=backwalk&&guarding();
+ updateCombatFacing(dt);
+ if(!surveyLook)advanceOrbit(dt,x,z);
+ const p=hero.position;
+ const running=!keys.has('shift')&&!guarding()&&!isPinned();
+ const oldX=p.x,oldZ=p.z;
+ let cornerSpeed=1;
+ {
+  let heading=targetLocked?lockedMovementBearing():(guarding()||holdFacing||moonwalking)?hero.rotation.y:movementBearing(x,z);
+  if(guarding()||holdFacing)strideBearing=null;
+  const steerRun=z<0&&fieldSteering()&&!targetLocked&&!shieldHeld()&&!swing&&!guardStep.phase;
+  if(pendingEvade&&guardStep.phase!==1){
+   const chained=(guardStep.phase===2&&guardStep.kind!=='roll')||guardStep.phase===3;
+   if(chained)guardStep.phase=0;
+   if(!guardStep.phase){
+    const press=pendingEvade;pendingEvade=false;
+    beginEvade(steerRun?0:x,z,heading,holdFacing,press);
+   }
+  }
+  const lateralKey=x;
+  if(holdFacing)gameKeyboard.stickZ=0;
+  if(!x&&!z)gameKeyboard.resetStick();
+  ({x,z}=gameKeyboard.travel(x,z,dt,moonwalking?4:8));
+  if(!moonwalking)moonwalkYawLag=0;
+  if(moonwalking&&guardStep.phase!==1){
+   // Steer the retreat with the rear of the hero leading the turn.
+   const stick=gameKeyboard.stickX;
+   const steer=stick*(.55+.45*Math.abs(stick));
+   z=gameKeyboard.stickZ;
+   const yawStep=steer*z*.85*dt;
+   heading+=yawStep;
+   followMoonwalkTurn(yawStep,dt);
+   hero.rotation.y=heading;
+   x=.12*steer;
+  }
+  if(steerRun&&!guardStep.phase){
+   // Preserve fine onset, but a released key cannot add another degree of steering.
+   const lateral=Math.sign(gameKeyboard.stickX)===Math.sign(lateralKey)?gameKeyboard.stickX:0;
+   const yawStep=-lateral*1.4*dt;
+   heading+=yawStep;
+   cornerSpeed=1-.24*Math.abs(lateral);
+   if(followHeading&&!keys.has('q')&&!keys.has('r')&&recenterYaw===null){
+    // Carry the view through the same arc. Ease away any initial framing offset.
+    viewAngle+=yawStep;
+    const error=arcDelta(heading,viewAngle);
+    viewAngle+=THREE.MathUtils.clamp(error*(1-Math.exp(-dt*4)),-.85*dt,.85*dt);
+   }
+   strideBearing=heading;
+   z=-Math.hypot(x,z);x=0;
+  }
+  const c=Math.cos(heading),s=Math.sin(heading);[x,z]=[c*x+s*z,-s*x+c*z];
+ }
+ tickContactCels(dt);tickFieldCondition(dt);
+ stepHero(dt,x,z,running,cornerSpeed,holdFacing);
+ if(phase==='intake')tickIntake(dt);
+ if(phase==='lift')tickLiftHouse(dt);
+ hero.position.y=phase==='intake'?intakeWalkingHeight(p.x,p.z):phase==='lift'?liftFloorHeight(p.x,p.z):0;advanceCombat(dt);
  animateHero(dt,Math.hypot(p.x-oldX,p.z-oldZ),running);
- if(phase==='desert'){updatePassage(dt,oldX,oldZ);updateBasin(dt);tickDirector(dt,oldX,oldZ);updateHopper(dt);stepAtSill(dt,!ferry?.passenger&&(p.x!==oldX||p.z!==oldZ));brushGrass(dt,oldX,oldZ);cutGrass(dt)}
+ if(phase==='desert'){
+  updatePassage(dt,oldX,oldZ);updateBasin(dt);
+ }
+ applyHeroTool(dt);poseBenchRest(dt);resolveSwordContact();
+ if(phase==='desert'){
+  updateInlandRoad(dt);tickQuarry(dt);updateFreightKitchen(dt);tickFreightSurvey(dt);chartCartRuts(p,dt);tickYardTalk();
+  tickDirector(dt,oldX,oldZ);tickFreightMemory(dt,oldX,oldZ);updateHopper(dt);
+  stepAtSill(dt,!ferry?.passenger&&(p.x!==oldX||p.z!==oldZ));
+  brushGrass(dt,oldX,oldZ);cutGrass(dt);
+ }
  if(phase==='relay')updateRelay();
- action=targets.filter(t=>Math.hypot(t.x-p.x,t.z-p.z)<t.r).sort((a,b)=>Math.hypot(a.x-p.x,a.z-p.z)-Math.hypot(b.x-p.x,b.z-p.z))[0];
- let hint=action?(typeof action.label==='function'?action.label():action.label):'';
+ // A hidden or inaccessible prompt must not eat the interaction beside it.
+ let nearest=Infinity,hint='';action=null;
+ for(const t of targets){
+  const dx=t.x-p.x,dz=t.z-p.z,dist=dx*dx+dz*dz;
+  if(dist>=t.r*t.r||dist>=nearest)continue;
+  const label=typeof t.label==='function'?t.label():t.label;
+  if(label){action=t;hint=label;nearest=dist}
+ }
 
- hint=combatHint()||hint;
- $('hint').textContent=hint;$('hint').hidden=!hint;
+ hint=(phase==='lift'?(hint||liftCreatureHint()):combatHint())||hint;
+ if(benchRest)hint='E · Stand up';
+ $('hint').textContent=hint.replaceAll('E ·','Space ·');$('hint').hidden=!hint;
 }
 function resize(){
  frameBounds=screenEl.getBoundingClientRect();
@@ -338,11 +587,19 @@ window.addEventListener('resize',resize);resize();titleLanding();
 function frame(now){
  requestAnimationFrame(frame);const dt=THREE.MathUtils.clamp((now-last)/1000,0,.05);last=now;
  if(!overlay||overlay==='title')elapsed+=dt;
+ if(overlay==='intake-photo')updateFerry(dt);
  if(!overlay){move(dt);messageTime-=dt;if(messageTime<=0)$('notice').textContent=''}
  if(phase==='title'){
  titleSkiff.position.y=.035*Math.sin(elapsed*.71);titleSkiff.rotation.z=.015*Math.sin(elapsed*.84);
  titleWater.uniforms.time.value=elapsed;
  camera.position.set(-.85+.55*Math.sin(elapsed*.08),2.60,13.5);camera.lookAt(0,1.15,-3.1);
+ }else if(surveyLook){
+ const {yaw,pitch}=surveyLook,p=hero.position,eye=p.y+1.55;
+ camera.position.set(p.x,eye,p.z);
+ camera.lookAt(p.x-Math.sin(yaw)*Math.cos(pitch),eye+Math.sin(pitch),p.z-Math.cos(yaw)*Math.cos(pitch));
+ if(phase==='desert'){camera.updateMatrixWorld();evaluationFrame(dt)}
+ }else if(phase==='lift'){liftCamera(dt);
+ }else if(phase==='intake'){intakeCamera();
  }else if(phase==='desert'){fieldView(dt);camera.updateMatrixWorld();evaluationFrame(dt);
  }else if(phase==='relay'){
  const p=hero.position, d=7;
@@ -353,6 +610,7 @@ function frame(now){
  const p=hero.position;
  camera.position.set(p.x*.89,8.4,p.z+6.8);camera.lookAt(p.x*.91,.95,p.z-3.2);
  }
+ if(phase==='desert')facePoolFlames();
  flames.forEach((f,i)=>{f.material=flameFrames[(Math.floor(elapsed*8)+i)%4]});
  if(audio){
  updateMusic();
@@ -374,7 +632,10 @@ function frame(now){
  $('dial').style.transform='rotate('+bearing+'rad)';
  $('dial').firstElementChild.style.transform='rotate('+(-bearing)+'rad)';
  }
- presentCartridge(now);
+ if(surveyLook){
+  const visible=hero.visible;hero.visible=false;
+  try{presentCartridge(now)}finally{hero.visible=visible}
+ }else presentCartridge(now);
 }
 requestAnimationFrame(frame);
 

@@ -70,7 +70,8 @@ function westRange(){
 function evaluationFrame(dt){
  if(!evaluating||overlay||phase!=='desert'||ferry.passenger)return;
  if(!(record.lakeTest.marks&2)&&evaluationRippleTouches())markEvaluation(2);
- if(westRange()>6.5||record.lakeTest.marks&1){sightSeconds=0;return}
+ const atTowerSight=evaluationLand?.activeSight===evaluationLand?.westSight&&!!evaluationLand?.westSight;
+ if((!atTowerSight&&westRange()>6.5)||record.lakeTest.marks&1){sightSeconds=0;return}
  const target=lookoutTarget.copy(towerBody.position);target.y+=35*towerBody.scale.y;
  target.project(camera);
  if(Math.abs(target.x)<.62&&Math.abs(target.y)<.90&&target.z>=-1&&target.z<=1&&canSeeTower())sightSeconds+=dt;
@@ -84,7 +85,14 @@ function paintEvaluation(ctx,w,h){
  if(!evaluationInkKey())return;
  const marks=record.lakeTest.marks,count=testObservations.filter((s,i)=>marks&(1<<i)).length;
  const active=Math.min(w,h*4/3),size=Math.min(h/240*9.5,active/26);
- const x=Math.round((w-active)/2+active*.055),y=h*.90-size*4.5;
+ const x=Math.round((w-active)/2+active*.055);
+ // Clear the real prompt bounds, including a wrapped action at 240 rows.
+ let bottom=h*.90;
+ for(const id of ['hint','notice']){
+  const line=$(id);
+  if(!line.hidden&&line.textContent)bottom=Math.min(bottom,screenRect(line).top-size*.72);
+ }
+ const y=Math.max(h*.23,bottom-size*4.65);
  ctx.save();ctx.textAlign='left';ctx.textBaseline='top';ctx.font=size+'px Register,sans-serif';
  const width=Math.max(...testObservations.map(s=>ctx.measureText(s).width))+size*2;
  ctx.fillStyle='rgba(16,24,16,.625)';ctx.fillRect(x-size*.5,y-size*.35,width+size,5.1*size);

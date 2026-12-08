@@ -60,6 +60,8 @@ function updatePassage(dt,oldX,oldZ){
  const next=passages[entry.wet?0:1].g,dest=passagePoint(next,p.x,p.z);
  const angle=next.rotation.y-g.rotation.y;hero.position.x=dest.x;hero.position.z=dest.z;
  viewAngle+=angle;resetOrbit();hero.rotation.y+=angle;rig.lastFacing+=angle;
+ // Movement across the seam has no continuous blade path between the two doors.
+ resetCombat();locomotion.actor=null;
  if(!entry.wet){
  const shift=(visit?.side??(Math.sign(p.x)||1))*.55;
  const delta=cryptMouth.x+shift-g.position.x;g.position.x+=delta;

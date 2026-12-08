@@ -69,7 +69,8 @@ function packHeroJoints(pivots){
  }
 }
 function makeHero(x,z){
- hero=group(x,0,z);carryLantern();gait=guardBlend=gaitWeight=proneBlend=shieldKick=0;swing=0;
+ resetHeroTool();
+ hero=group(x,0,z);carryLantern();gait=guardBlend=gaitWeight=proneBlend=shieldKick=0;resetCombat();
  const skin=0xedb788,moss=0x58884b,leather=0x514338;
  const body=group(0,.86,0,hero),chest=group(0,0,0,body),head=group(0,.74,0,chest);
  taper(chest,0,.562,.006,.112,.126,.22,.86,0xb68465);
@@ -108,7 +109,8 @@ function makeHero(x,z){
   contacts:hips.map(()=>({held:false,x:0,z:0,yaw:0,goal:new THREE.Vector3()})),cut:0,speed:0,capDrag:0,clothDrag:0,lastX:x,lastZ:z,forward:1,lateral:0,
   lastFacing:hero.rotation.y,neckTurn:0,hold:0,still:0,eyeAngle:0,blinkClock:0,blinkIndex:0};animateHero(0,0,false);
 }
-function guarding(){return keys.has('f')&&swing<=0&&!isPinned()}
+function shieldHeld(){return keys.has('shift')||keys.has('f')||keys.has('mouseGuard')}
+function guarding(){return shieldHeld()&&swing<=0&&!isPinned()&&!heroToolBusy()&&!benchRest}
 function animateFace(dt,moving,attack){
  const r=rig,head=r.head;
  const angle=hero.rotation.y-r.lastFacing;
@@ -173,6 +175,16 @@ function plotBoot(i,run,strideLength,ground,dt){
   lift=(.12+.24*run)*arc*arc;
   pitch=-(.33+.16*run)*(1-blendAt(t,.15,.54))+.19*blendAt(t,.59,.91);
  }
+ if(moonwalking){
+  // The toe-bearing boot moves forward under the retreating body, while the flat boot slides back.
+  const flat=phase<.5,t=flat?phase*2:phase*2-1;
+  const heel=flat?0:blendAt(t,0,.19)*(1-blendAt(t,.80,1));
+  const progress=flat?blendAt(t,0,1):t;
+  z=(flat?progress-.5:.5-progress)*.80;
+  pitch=-.83*heel;
+  lift=.09*Math.abs(r.lateral)*heel; // Small clearance as the trailing toe steps across.
+  // The boot solver lifts the ankle around the toe as the heel rises.
+ }
  z*=weight;pitch*=weight*r.forward;
  let x=r.hips[i].position.x+side*Math.max(-.098,-side*z*r.lateral)+side*.22*lift*Math.abs(r.lateral);
  z*=r.forward;
@@ -189,7 +201,7 @@ function plotBoot(i,run,strideLength,ground,dt){
    contact.releaseX=c*dx-s*dz-x;contact.releaseZ=s*dx+c*dz-z+.064;
   }
  }
- const held=stance&&grounded&&weight>.32&&!contact.unloaded;
+ const held=!moonwalking&&stance&&grounded&&weight>.32&&!contact.unloaded;
  if(contact.release!==undefined){
   contact.release+=dt;
   const t=Math.min(1,contact.release/.13),fade=1-blendAt(t,0,1);
@@ -211,12 +223,54 @@ function plotBoot(i,run,strideLength,ground,dt){
   z=s*dx+c*dz-bootOffset.z*Math.cos(yaw);
  }
  const tx=held?contact.x:p.x+c*x+s*z,tz=held?contact.z:p.z-s*x+c*z;
- const rise=grounded&&weight>.02?THREE.MathUtils.clamp(sandHeight(tx,tz)-ground,-.20,.20):0;
+ const rise=grounded&&weight>.02?THREE.MathUtils.clamp(bootFloor(tx,tz)-ground,-.20,.20):0;
  const roll=Math.max(0,-Math.sin(pitch)*.21,Math.sin(pitch)*.084);
  contact.goal.set(x,.104+roll+lift*weight+rise,z);
  contact.pitch=pitch;contact.localYaw=yaw;
 }
 const bootPitchAxis=new THREE.Vector3(1,0,0);
+const swordWrist=new THREE.Quaternion(),wristParent=new THREE.Quaternion();
+const swordAngles=new THREE.Euler(0,0,0,'YXZ');
+const cutPoses=[
+ // Time, pelvis twist, lean, shoulder pitch/yaw/roll, elbow, blade pitch/yaw/roll.
+ [0,                 0,   0, .30,    0,-.09,.42, .10,    0, 0],
+ [swordTiming.ready,-.49,-.11,.78,-1.03, .66,.83, .44,-1.73,-.34],
+ [.29,              .16, .14,1.52,-.14, .08,.12,-.18, -.22,-.10],
+ [swordTiming.edge, .64, .17,1.16, .37,-.70,.39,-.48, 1.38, .26],
+ [swordTiming.recover,.39,.04,.94,.39,-.56,.71,-.24, 1.17, .19],
+ [swordTiming.end,     0,   0,.30,   0,-.09,.42, .10,    0, 0]
+];
+// The travelling attack shows the point first, then the shoulder catches up.
+const runningCutPoses=[
+ [0,0,0,.30,0,-.09,.42,.10,0,0],
+ [.10,-.19,-.08,.60,-.27,.26,1.27,.33,-.40,-.16],
+ [swordTiming.ready,-.29,.04,.84,-.40,.34,1.18,.15,-.33,-.20],
+ [.29,.20,.24,1.62,-.02,.13,.08,-.03,-.05,-.10],
+ [swordTiming.edge,.44,.19,1.46,.25,-.24,.23,-.27,.49,.13],
+ [swordTiming.recover,.31,.09,.96,.33,-.38,.68,-.23,.76,.17],
+ [swordTiming.end,0,0,.30,0,-.09,.42,.10,0,0]
+];
+function cutPoseAt(time,out){
+ let i=1;
+ const track=swordAction.running?runningCutPoses:cutPoses;
+ while(i<track.length-1&&time>track[i][0])i++;
+ const from=track[i-1],to=track[i];
+ const t=time>swordTiming.ready&&time<swordTiming.edge
+  ?(time-from[0])/(to[0]-from[0]):blendAt(time,from[0],to[0]);
+ for(let channel=1;channel<from.length;channel++)out[channel]=THREE.MathUtils.lerp(from[channel],to[channel],t);
+ return out;
+}
+const cutPose=new Float32Array(cutPoses[0].length);
+function applyCutArm(arms,elbows,pose,blend){
+ arms[1].rotation.x=THREE.MathUtils.lerp(arms[1].rotation.x,pose[3],blend);
+ arms[1].rotation.y=pose[4]*blend;
+ arms[1].rotation.z=THREE.MathUtils.lerp(arms[1].rotation.z,pose[5],blend);
+ elbows[1].rotation.x=THREE.MathUtils.lerp(elbows[1].rotation.x,pose[6],blend);
+ // Keep the cutting edge on the authored arc as the shoulder and wrist travel.
+ swordWrist.setFromEuler(swordAngles.set(pose[7],hero.rotation.y+pose[8],pose[9]));
+ elbows[1].getWorldQuaternion(wristParent).invert();
+ sword.quaternion.slerp(wristParent.multiply(swordWrist),blend);
+}
 function solveBoot(i){
  const r=rig,contact=r.contacts[i],hip=r.hips[i],knee=r.knees[i],boot=r.boots[i];
  // Account for the moving pelvis before solving the two rigid leg bones.
@@ -235,7 +289,12 @@ function solveBoot(i){
  bootAim.setFromEuler(bootAngles.set(contact.pitch,contact.localYaw,0,'YXZ'));
  boot.quaternion.copy(legOrientation).multiply(bootAim);
 }
-function phaseIsGrounded(){return phase==='desert'&&!isPinned()}
+function phaseIsGrounded(){return !isPinned()&&(phase==='desert'||phase==='intake'||phase==='lift')}
+function bootFloor(x,z){
+ if(phase==='intake')return intakeWalkingHeight(x,z);
+ if(phase==='lift')return liftFloorHeight(x,z);
+ return sandHeight(x,z);
+}
 function animateHero(dt,distance,running){
  const r=rig,{body,chest,hat,hem,arms,elbows,shield}=r;
  const ease=1-Math.exp(-dt*14),moving=distance>.0001;
@@ -245,28 +304,39 @@ function animateHero(dt,distance,running){
  if(moving&&travel>0&&travel<1){
   const yaw=hero.rotation.y,c=Math.cos(yaw),s=Math.sin(yaw);
   r.forward=(-s*dx-c*dz)/travel;r.lateral=(c*dx-s*dz)/travel;
+  if(moonwalking)r.forward=1
  }
  r.speed+=(actual-r.speed)*(1-Math.exp(-dt*11));
  const run=blendAt(r.speed,4.95,8.25);
  guardBlend+=((guarding()?1:0)-guardBlend)*ease;
  proneBlend+=((isPinned()?1:0)-proneBlend)*(1-Math.exp(-dt*9));
  gaitWeight+=((moving?1:0)-gaitWeight)*ease;
- const strideLength=2.85+1.95*run;
+ const strideLength=moonwalking?1.66:2.85+1.95*run;
  if(distance<1)gait+=distance*(Math.PI*2)/strideLength;
  shieldKick=Math.max(0,shieldKick-dt*4);
  const weight=gaitWeight*(1-proneBlend),stride=Math.sin(gait)*weight,load=Math.sin(gait*2)*weight;
- const guard=1-.72*guardBlend,attack=swing?Math.sin((.32-swing)/.32*Math.PI):0;
+ const guard=1-.72*guardBlend,attack=swing?cutPoseAt(swordAction.time,cutPose):null;
+ const attackBlend=attack?blendAt(swordAction.time,0,.09)*(1-blendAt(swordAction.time,.55,swordTiming.end)):0;
+ const sidestep=guardStep.phase===1&&guardStep.kind==='hop'?Math.sin(Math.PI*guardStep.time/guardStep.duration):0;
+ const sideLean=sidestep*guardStep.side;
+ const recoil=attack&&swordAction.hitAt>=0?Math.sin(Math.PI*blendAt(swordAction.time-swordAction.hitAt,0,.15)):0;
  const turn=dt>0?THREE.MathUtils.clamp(arcDelta(hero.rotation.y,r.lastFacing)/(dt*10),-1,1):0;
  r.cut+=(turn*run-r.cut)*(1-Math.exp(-dt*(Math.abs(turn)>.2?19:7)));
  const beat=(gait/(2*Math.PI)+.25)*2;
  const compression=Math.cos((beat-.17)*Math.PI*2);
- body.position.set((Math.sin(gait+.23)*(.049+.039*run)-r.cut*.079)*weight,
-  .855+weight*(-.062-.031*compression)+run*weight*(-.012-.056*compression)-.092*guardBlend-.55*proneBlend-.082*Math.abs(r.cut),0);
- body.rotation.set(-.05*guardBlend+1.48*proneBlend,.19*attack,.05*guardBlend);
+ body.position.set((Math.sin(gait+.23)*(.049+.039*run)-r.cut*.079)*weight+.095*sideLean,
+  .855+weight*(-.062-.031*compression)+run*weight*(-.012-.056*compression)-.092*guardBlend-.55*proneBlend-.082*Math.abs(r.cut)-.075*sidestep,0);
+ body.rotation.set(-.05*guardBlend+1.48*proneBlend+(attack?.[2]||0)-.10*recoil,attack?.[1]||0,.05*guardBlend-.19*sideLean);
  chest.rotation.set(-(.075+.19*run)*weight*r.forward+.085*Math.abs(r.cut),
   -(.09+.15*run)*stride*guard*r.forward-.16*r.cut,.045*Math.cos(gait)*weight-.12*r.lateral*weight+.31*r.cut);
+ if(moonwalking){
+  // Keep the brim level while the weight passes from one raised heel to the other.
+  body.position.y+=.025*compression*weight;
+  body.position.x-=.042*Math.sin(gait)*weight;
+  chest.rotation.x-=.055*weight;
+ }
  r.coatTurn=THREE.MathUtils.lerp(r.coatTurn||0,turn,1-Math.exp(-dt*(turn?16:6)));
- animateFace(dt,moving,attack);
+ animateFace(dt,moving,attack?.[1]||0);
  const lag=1-Math.exp(-dt*9);
  r.capDrag+=((.13*run+.066*Math.sin(gait*2-.5))*weight-r.capDrag)*lag;
  r.clothDrag+=((.12+.10*run)*stride-r.clothDrag)*(1-Math.exp(-dt*15));
@@ -289,8 +359,22 @@ function animateHero(dt,distance,running){
   const current=panel.morphTargetInfluences[0];
   panel.morphTargetInfluences[0]+=(opening-current)*(1-Math.exp(-dt*(opening>current?24:13)));
  });
- const ground=phaseIsGrounded()&&weight>.02?sandHeight(hero.position.x,hero.position.z):0;
- for(let i=0;i<2;i++)plotBoot(i,run,strideLength,ground,dt);
+ const ground=phaseIsGrounded()&&weight>.02?bootFloor(hero.position.x,hero.position.z):0;
+ for(let i=0;i<2;i++){
+  plotBoot(i,run,strideLength,ground,dt);
+  if(attack){
+   const t=swordAction.time,reach=blendAt(t,.09,.29),gather=blendAt(t,.43,.68);
+   const goal=r.contacts[i].goal,step=(swordAction.running?.32:.23)*reach*(1-gather);
+   goal.z=THREE.MathUtils.lerp(goal.z,i===0?-step:step*.80,attackBlend);
+   goal.y+=i===0?.095*Math.sin(Math.PI*reach):.067*Math.sin(Math.PI*gather);
+  }
+ }
+ if(attack){
+  const transfer=blendAt(swordAction.time,.12,.30)*(1-blendAt(swordAction.time,.42,.67));
+  body.position.y-=attackBlend*.078;
+  body.position.x-=transfer*.062;
+  chest.rotation.y+=attackBlend*(attack[1]*.32-.14*recoil);
+ }
  // Load the stance knee on a hard cut rather than dragging an unreachable sole.
  for(let i=0;i<2;i++)if(r.contacts[i].held){
   const target=r.contacts[i].goal,hip=r.hips[i].position;
@@ -304,6 +388,11 @@ function animateHero(dt,distance,running){
  arms[0].rotation.set(.48-shieldArm*(.18+.10*run)*guard+.73*guardBlend-.4*shieldKick,0,.08+.12*guardBlend);
  elbows[0].rotation.x=.51+.28*guardBlend+.035*free;
  shield.rotation.set(-arms[0].rotation.x-elbows[0].rotation.x,.2-.16*guardBlend,-.06);
- arms[1].rotation.set(.3+free*(.40+.26*run)*guard+attack*.97,-attack*1.85,-.09-attack*.28);
- elbows[1].rotation.x=.42+run*weight*.25-.10*stride+attack*.31;sword.rotation.x=-.62-attack*.22;
+ arms[1].rotation.set(.3+free*(.40+.26*run)*guard,0,-.09,'YXZ');
+ elbows[1].rotation.x=.42+run*weight*.25-.10*stride;sword.rotation.set(-.62,0,0);
+ if(attack){
+  attack[6]+=.24*recoil;
+  applyCutArm(arms,elbows,attack,attackBlend);
+ }
+ poseEvade();
 }

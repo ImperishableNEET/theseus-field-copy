@@ -11,17 +11,64 @@ const turn=Math.PI*2;
 function loadBasin(){
  if(record)return;
  try{record=JSON.parse(localStorage.getItem(basinKey))}catch{}
- if(!record||!Number.isInteger(record.seed)||!record.places)record={seed:Math.floor(Math.random()*4294967296),places:{},ascents:0};
- for(const site of sites)record.places[site.id]??={west:0,east:0,flank:0,middle:0,read:0,lastSide:1};
+ if(!record||!Number.isInteger(record.seed))record={seed:Math.floor(Math.random()*4294967296),ascents:0};
+ if(!record.places||typeof record.places!=='object'||Array.isArray(record.places))record.places={};
+ const defaults={west:0,east:0,flank:0,middle:0,read:0,lastSide:1};
+ for(const {id} of sites){
+  let place=record.places[id];
+  if(!place||typeof place!=='object'||Array.isArray(place))place=record.places[id]={};
+  for(const [key,value] of Object.entries(defaults)){
+   if(!Number.isFinite(place[key]))place[key]=value;
+  }
+ }
+ if(!Array.isArray(record.items))record.items=[];
  saveBasin();
 }
 function saveBasin(){try{localStorage.setItem(basinKey,JSON.stringify(record))}catch{}}
 function favored(m){return m.east===m.west?m.lastSide:m.east>m.west?1:-1}
 function visits(m){return m.east+m.west}
+// Shared, untextured field trees. Each face carries its own cut of light.
+function datePalmGeometry(){
+ return geo('well date palm',()=>{
+  const positions=[],colors=[];
+  function face(a,b,c,tint){
+   const ink=new THREE.Color(tint);
+   positions.push(...a,...b,...c);
+   for(let n=0;n<3;n++)colors.push(ink.r,ink.g,ink.b);
+  }
+  function ring(x,y,z,r,n){
+   return Array.from({length:n},(_,i)=>[x+r*Math.cos(turn*i/n),y,z+r*Math.sin(turn*i/n)]);
+  }
+  function join(lower,upper,tint){
+   for(let i=0;i<lower.length;i++){
+    const j=(i+1)%lower.length;
+    face(lower[i],upper[i],lower[j],tint);face(lower[j],upper[i],upper[j],tint);
+   }
+  }
+  const foot=ring(-.12,0,0,.25,5),knee=ring(.16,1.92,.07,.19,5);
+  const bud=[-.48,3.95,.11];join(foot,knee,0x72583f);join(knee,ring(...bud,.15,5),0x937052);
+  for(let i=0;i<9;i++){
+   const angle=i*2.4,dx=Math.cos(angle),dz=Math.sin(angle),length=1.85+.49*Math.cos(i*2.7);
+   const dried=i===3||i===7;
+   function leaf(t,side,h){return [bud[0]+dx*length*t-dz*side,h,bud[2]+dz*length*t+dx*side]}
+   const arch=dried?3.82:4.36+.30*Math.sin(i);
+   const spine=leaf(.49,0,arch),left=leaf(.41,.30,arch-.16),right=leaf(.51,-.27,arch-.20);
+   const tip=leaf(1.12,0,dried?2.52:3.36+.37*Math.sin(i*2));
+   const light=dried?0x9d8451:0x83894d,shade=dried?0x786443:0x536742;
+   face(bud,left,spine,light);face(bud,spine,right,shade);
+   face(left,tip,spine,light);face(spine,tip,right,shade);
+  }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+  g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));g.computeVertexNormals();return g;
+ });
+}
 function palm(x,z,size){
  solid(x-.12*size,z,.44*size,.42*size);
- const g=group(x,sandHeight(x,z),z);g.scale.setScalar(size);box(0,2,0,.36,4,.42,0x74553a,g).rotation.z=-.13;
- for(let i=0;i<8;i++){const stem=group(-.24,3.95,0,g);stem.rotation.y=i*2.4;rock(0,0,1.05,.42,.31,1.5,0x606b3f,stem).rotation.x=.14}
+ const key='well palm leaves';
+ if(!materials.has(key))materials.set(key,new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide}));
+ const tree=new THREE.Mesh(datePalmGeometry(),materials.get(key));tree.scale.setScalar(size);
+ tree.rotation.y=Math.sin(x*.41+z)*.7;tree.position.set(x,sandHeight(x,z),z);world.add(tree);
 }
 const terrainAnchors=[...sites,peak,{x:0,z:12}];
 function duneHeight(x,z){
@@ -54,19 +101,119 @@ function duneHeight(x,z){
  return height+bank;
 }
 const groundGrid=32,groundPitch=tileSize/groundGrid;
-function terrainVertex(x,z,site){
+function localDuneHeight(x,z,gate){
+ const raw=duneHeight(x,z),d=Math.hypot(x-gate.x,z-gate.z);
+ return d<54?THREE.MathUtils.lerp(.12,raw,blendAt(d,24,54)):raw;
+}
+function lampBankHeight(site,gate){
+ return evaluationRise(site.x,site.z,lakeBank(site.x,site.z,localDuneHeight(site.x,site.z,gate)));
+}
+const weirRoutes=new Map(),weirRouteTiles=new Map();
+function weirCourse(route,d){
+ return route.bend*(1-Math.cos(d*.063))+route.sway*Math.sin(d*.105);
+}
+function weirPoint(route,d,side=0){
+ const dx=route.bend*.063*Math.sin(d*.063)+route.sway*.105*Math.cos(d*.105);
+ const yaw=Math.atan2(dx,route.direction);
+ const halfWidth=4.8+2.8*Math.exp(-((d-route.spring)**2)/42)-1.15*Math.exp(-((d-route.crossing)**2)/48)
+  +1.05*Math.exp(-((d+3)**2)/64)+.5*Math.sin(d*.16+route.phase);
+ return {x:route.site.x+weirCourse(route,d)+side*Math.cos(yaw),z:route.site.z+route.direction*d-side*Math.sin(yaw),
+  y:route.level-route.fall*d,halfWidth,yaw};
+}
+function weirRoute(site){
+ if(site?.kind!==8&&site?.kind!==13)return null;
+ const key=record.seed+'/'+site.id;
+ if(weirRoutes.has(key))return weirRoutes.get(key);
+ const [,i,j]=site.id.split('/').map(Number);
+ const gate=reedGate(),direction=site.z<gate.z-45?-1:1;
+ const route={site,direction,start:-59,spring:-51,crossing:-26,end:61,fall:.022,
+  bend:(tileNoise(i,j,431)-.5)*17,sway:(tileNoise(i,j,432)-.5)*8,phase:tileNoise(i,j,433)*turn};
+ const grade=(d)=>{
+  const p=weirPoint(route,d);
+  return lampBankHeight(p,gate);
+ };
+ route.level=Math.min(grade(0)-.12,grade(-51)-.54,grade(43)+.58);
+ const points=[route.start,route.end];
+ for(let d=route.start;d<=route.end;d+=3)points.push(d);
+ const xs=points.map(d=>site.x+weirCourse(route,d));
+ route.bounds=[Math.min(...xs)-30,Math.max(...xs)+30,
+  site.z+Math.min(route.start*direction,route.end*direction)-6,
+  site.z+Math.max(route.start*direction,route.end*direction)+6];
+ weirRoutes.set(key,route);
+ return route;
+}
+function tileWeirRoutes(i,j){
+ const key=i+','+j;
+ if(weirRouteTiles.has(key))return weirRouteTiles.get(key);
+ const routes=[],x=i*tileSize,z=j*tileSize,pad=tileSize*.5+groundPitch;
+ for(let a=i-1;a<=i+1;a++)for(let b=j-1;b<=j+1;b++){
+  const route=weirRoute(remoteSite(a,b));
+  if(route&&x+pad>=route.bounds[0]&&x-pad<=route.bounds[1]&&z+pad>=route.bounds[2]&&z-pad<=route.bounds[3])routes.push(route);
+ }
+ weirRouteTiles.set(key,routes);
+ return routes;
+}
+function pruneWeirRoutes(i,j){
+ for(const key of weirRouteTiles.keys()){
+  const [a,b]=key.split(',').map(Number);
+  if(Math.abs(a-i)>4||Math.abs(b-j)>4)weirRouteTiles.delete(key);
+ }
+ for(const key of weirRoutes.keys()){
+  const [,,a,b]=key.split('/');
+  if(Math.abs(a-i)>5||Math.abs(b-j)>5)weirRoutes.delete(key);
+ }
+}
+function weirSection(route,x,z){
+ const d=(z-route.site.z)*route.direction;
+ if(d<route.start||d>route.end)return null;
+ const p=weirPoint(route,d),side=(x-p.x)*Math.abs(Math.cos(p.yaw));
+ const r=Math.abs(side),bank=p.halfWidth+11+4*Math.exp(-((d-route.crossing)**2)/42);
+ const reach=blendAt(d,route.start,route.start+6)*(1-blendAt(d,route.end-15,route.end));
+ if(r>=bank||reach===0)return null;
+ const influence=reach*(1-blendAt(r,p.halfWidth+1,bank));
+ return {d,side,r,bank,reach,influence,y:p.y,halfWidth:p.halfWidth};
+}
+function groundWeir(x,z,routes){
+ let best=null;
+ for(const route of routes){
+  const s=weirSection(route,x,z);
+  if(s&&(!best||s.influence>best.influence))best=s;
+ }
+ return best;
+}
+function channelGrade(stream,grade){
+ const {d,r,halfWidth,influence,y}=stream;
+ const shelf=blendAt(r,halfWidth*.57,halfWidth+1.6);
+ const riffle=.06*Math.sin(d*.58+r*.34)+.045*Math.sin(d*.23-r*.73);
+ return THREE.MathUtils.lerp(grade,y+THREE.MathUtils.lerp(-.55+riffle,.28,shelf),influence);
+}
+function terrainVertex(x,z,site,routes,stream){
  const gate=reedGate();
- function naturalHeight(px,pz){
-  const raw=duneHeight(px,pz),d=Math.hypot(px-gate.x,pz-gate.z);
-  return d<54?THREE.MathUtils.lerp(.12,raw,blendAt(d,24,54)):raw;
- }
- if(site===undefined)site=remoteSite(Math.floor(x/tileSize+.5),Math.floor(z/tileSize+.5));
- let h=naturalHeight(x,z);
- if(site){
+ const i=Math.floor(x/tileSize+.5),j=Math.floor(z/tileSize+.5);
+ if(site===undefined)site=remoteSite(i,j);
+ if(routes===undefined)routes=tileWeirRoutes(i,j);
+ if(stream===undefined)stream=groundWeir(x,z,routes);
+ let h=localDuneHeight(x,z,gate);
+ if(site&&site.kind!==8&&site.kind!==13){
   const d=Math.hypot(x-site.x,z-site.z);
-  if(d<28)h=THREE.MathUtils.lerp(naturalHeight(site.x,site.z),h,blendAt(d,16,28));
+  if(d<28)h=THREE.MathUtils.lerp(localDuneHeight(site.x,site.z,gate),h,blendAt(d,16,28));
  }
- return evaluationRise(x,z,lakeBank(x,z,h));
+ const grade=quarryGrade(x,z,freightEarthwork(x,z,evaluationRise(x,z,lakeBank(x,z,h))));
+ if(stream){
+  let bed=channelGrade(stream,grade);
+  for(const route of routes)if(routes.length>1){
+   const other=weirSection(route,x,z);
+   if(other)bed=Math.min(bed,channelGrade(other,grade));
+  }
+  return bed;
+ }
+ if(site?.kind!==3||Math.abs(x-site.x)>19||Math.abs(z-site.z)>19)return grade;
+ const dx=(x-site.x)/site.scale,dz=(z-site.z)/site.scale;
+ const cs=Math.cos(site.angle),sn=Math.sin(site.angle);
+ const r=Math.hypot((cs*dx-sn*dz)/6.4,(sn*dx+cs*dz)/4.9);
+ if(r>=1.22)return grade;
+ const center=lampBankHeight(site,gate);
+ return THREE.MathUtils.lerp(center-.54,grade,blendAt(r,.37,1.22));
 }
 // Sample precisely the two rendered triangles under the surveyor and every grounded prop.
 // The fallback uses the same lattice before the tile is streamed or after unloading.
@@ -210,7 +357,7 @@ function placeRuinKit(site){
 }
 function carryLantern(){
  if(!inventory.includes('Lantern'))return;
- const lamp=new THREE.PointLight(0xffba79,6,6);lamp.position.set(-.24,1.12,.12);hero.add(lamp);
+ const lamp=new THREE.PointLight(0xffba79,6,6);lamp.name='Carried lantern';lamp.visible=lanternLit;lamp.position.set(-.24,1.12,.12);hero.add(lamp);
 }
 function shapeRuin(r){
  const {site,m,partition,paving,nails,stone}=r,side=favored(m),n=visits(m);
@@ -290,6 +437,7 @@ function desert(night=false,spawn=null){
  buildSemaphore();makeLakeside();buildFerry();
  evaluationWest=ferry.docks[0].stop.x<ferry.docks[1].stop.x?0:1;
  buildEvaluationLandscape(evaluationWest);
+ intakeShore=buildIntakeShore(enterIntake);
  for(const site of sites){
   const first=world.children.length;ruin(site);dressCourt(site);
   const built=ruins.at(-1);built.casters=world.children.slice(first);bakeRuinLight(built);
@@ -313,7 +461,8 @@ function desert(night=false,spawn=null){
  for(let i=0;i<95;i++){
  const x=random()*164-82,z=random()*156-98;
  if(sites.some(s=>Math.abs(x-s.x)<12&&Math.abs(z-s.z)<12)||Math.hypot(x,z-12)<10||Math.hypot(x-peak.x,z-peak.z)<9)continue;
- const h=.2+random()*.48;rock(x,sandHeight(x,z)-.18,z,h*2,h,h*1.36,0xa38968);
+ const h=.2+random()*.48;if(freightGroundWeight(x,z)>.69||quarryBed(x,z))continue;
+ rock(x,sandHeight(x,z)-.18,z,h*2,h,h*1.36,0xa38968);
  }
  // Half-buried stelae give the bells and the semaphore a line of approach.
  for(let i=0;i<9;i++){
@@ -323,7 +472,10 @@ function desert(night=false,spawn=null){
  masonry(2,1.15,8,1.1,2.6,.76,true);
  target(2,9,'E · Read the shore stone',()=>tell('Waterworks district. Main well west. Gauge house northwest. Signal shop beyond the foundry.',6));
  if(spawn?.evaluation)spawn=evaluationSpawn();
- makeHero(spawn?.x??0,spawn?.z??23);streamTiles(hero.position);installFieldShadow();hopper=createHopper(-5,7);startDirector();
+ buildInlandRoad();buildQuarry();buildBrakeBench();buildFreightKitchen();buildFreightSurvey();buildFreightMemory();
+ if(spawn?.randomField)spawn=randomFieldApproach();
+ makeHero(spawn?.x??0,spawn?.z??23);streamTiles(hero.position);
+ if(spawn?.landmark)settleFieldApproach(spawn.landmark);installFieldShadow();hopper=createHopper(-5,7);startDirector();
  if(night){const moon=rock(-52,33,-105,4,4,2,0xe9dbba);moon.material.emissive.setHex(0xb6b6a0)}
  $('area').textContent='The salt basin';
  if(!wasBasin||!spawn){$('wash').animate([{opacity:.55},{opacity:0}],{duration:700});noise(.12,.035)}

@@ -1,0 +1,215 @@
+'use strict';
+
+// The incline and both cuts are surveyed in field coordinates. Each vertex
+// carries its finished elevation so scenery, boots and axles use one grade.
+const quarryIncline=[[13,21,.35],[59,35,7.55]];
+const quarryFootCut=[[59,35,7.55],[52,32,7],[49,25,5.2],[52,19,3.6],[57,15,2.1],[58,8,-.42]];
+const quarrySawCut=[[59,35,7.55],[65,34,7.5],[69,28,6.1],[66,20,4.25],[63,15,2.5],[58,8,-.42]];
+const quarrySpoilWalk=[[49,25,5.2],[42,21.5,4.1],[32,19.3,2.8],[24,18.1,1.65],[17.5,18.6,.74],[13,21,.35]];
+const quarryLines=[quarryIncline,quarryFootCut,quarrySawCut,quarrySpoilWalk];
+let quarryWorks=null;
+
+function quarryBed(x,z){
+ if(x<6||x>77||z<7||z>43)return null;
+ let nearest=Infinity,level=0;
+ for(const path of quarryLines){
+  for(let i=1;i<path.length;i++){
+   const [ax,az,ay]=path[i-1],[bx,bz,by]=path[i];
+   const dx=bx-ax,dz=bz-az;
+   const t=Math.max(0,Math.min(1,((x-ax)*dx+(z-az)*dz)/(dx*dx+dz*dz)));
+   const sq=(x-ax-dx*t)**2+(z-az-dz*t)**2;
+   if(sq<nearest){nearest=sq;level=ay+(by-ay)*t}
+  }
+ }
+ const weight=(1-blendAt(Math.sqrt(nearest),3,8))*blendAt(z,7,10);
+ return weight>0?{weight,level}:null;
+}
+function quarryGrade(x,z,ground){
+ const bed=quarryBed(x,z);
+ return bed?ground+(bed.level-ground)*bed.weight:ground;
+}
+const quarryRun=Math.hypot(46,14),quarryYaw=Math.atan2(46,14);
+function quarryRailPoint(distance,lane){
+ const along=distance/quarryRun;
+ return {x:13+46*along+lane*14/quarryRun,z:21+14*along-lane*46/quarryRun};
+}
+function quarryStrip(root,path,offset,width,color){
+ const verts=[],idx=[];
+ for(let i=1;i<path.length;i++){
+  const [ax,az]=path[i-1],[bx,bz]=path[i],dx=bx-ax,dz=bz-az,len=Math.hypot(dx,dz);
+  const count=Math.ceil(len/.9),start=verts.length/3;
+  for(let j=0;j<=count;j++){
+   for(const side of [-1,1]){
+    const lateral=offset+side*width/2;
+    const x=ax+dx*j/count+dz/len*lateral,z=az+dz*j/count-dx/len*lateral;
+    verts.push(x,sandHeight(x,z)+.044,z);
+   }
+   if(j){const n=start+j*2;idx.push(n-2,n-1,n,n-1,n+1,n)}
+  }
+ }
+ const geo=new THREE.BufferGeometry();
+ geo.setAttribute('position',new THREE.Float32BufferAttribute(verts,3));geo.setIndex(idx);
+ const mat=new THREE.MeshBasicMaterial({color,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-2});
+ const strip=new THREE.Mesh(geo,mat);strip.userData.temporary=true;root.add(strip);
+}
+function buildQuarry(){
+ const root=group(),iron=0x514c40,wood=0x805b3e,face=0xb5a587;
+ const grounded=(x,z)=>group(x,sandHeight(x,z),z,root);
+ function slab(x,z,w,d,h,color,angle=0,bedrock=false){
+  const g=grounded(x,z);g.rotation.y=angle;
+  if(bedrock){
+   const shape=geo('quarry bench '+x+'/'+z,()=>{
+    const rim=[[-.5,-.36],[-.32,-.5],[.38,-.48],[.5,-.23],[.5,.44],[.31,.5],[-.5,.5]];
+    const crest=[.91,.92,.79,.78,.98,1,.96],pts=[],idx=[];
+    for(const [i,[u,v]] of rim.entries())pts.push(u*w,-10,v*d,u*w,h*crest[i],v*d,u*w*.88,h*(crest[i]+.085),v*d*.86);
+    for(let i=0;i<rim.length;i++){
+     const a=i*3,b=(i+1)%rim.length*3;
+     idx.push(a,a+1,b,b,a+1,b+1,a+1,a+2,b+1,b+1,a+2,b+2);
+     if(i>0&&i<rim.length-1)idx.push(2,b+2,a+2);
+    }
+    const indexed=new THREE.BufferGeometry();indexed.setAttribute('position',new THREE.Float32BufferAttribute(pts,3));
+    indexed.setIndex(idx);const flat=indexed.toNonIndexed();indexed.dispose();flat.computeVertexNormals();return flat;
+   });
+   mesh(shape,color,0,0,0,g);
+  }else cutStone(0,h*.48,0,w,h,d,color,g,'monolith');
+  solid(x,z,w,d,angle);
+  return g;
+ }
+ for(const lane of [-1.3,1.3]){
+  quarryStrip(root,quarryIncline,lane,.068,0x625848);
+  for(const offset of [-.62,.62])quarryStrip(root,quarryIncline,lane+offset,.13,iron);
+ }
+ for(let d=0;d<=quarryRun;d+=2.3){
+  const p=quarryRailPoint(d,0);
+  box(p.x,sandHeight(p.x,p.z)+.013,p.z,4.32,.055,.23,wood,root).rotation.y=quarryYaw;
+ }
+ // A broad dust trail goes around the benches. Straight saw cuts lead through them.
+ quarryStrip(root,quarryFootCut,0,1.33,0xbda887);
+ quarryStrip(root,quarrySawCut,0,.87,0xcbbb9a);
+ quarryStrip(root,quarrySpoilWalk,0,.84,0xb39a74);
+ for(const [x,z,w,d,h,a] of [
+  [58,39.6,12.2,2.5,4.4,-.08],[66,38.2,5.1,3,3.2,.26],
+  [60,28.8,6.7,3.8,4.2,-.16],[57,23.2,6.1,3.0,3.2,-.3],
+  [46.1,26.0,2.6,7.4,2.9,.04],[72.3,26.7,2.5,9,4.4,-.06],
+  [69.3,18.6,2.0,5.6,3.1,-.41],[61,19,2.1,2.8,2.35,.18]
+ ]){
+  const g=slab(x,z,w,d,h,face,a,true);
+  box(0,h*.40,d*.50,w*.91,.105,.05,0x857a64,g);
+  for(let k=-1;k<=1;k++)box(k*w*.23,h*.72,d*.504,.075,h*.35,.065,0x827965,g);
+ }
+ // The head sheave turns with the tubs; the forked timber is visible from the yard.
+ const head=grounded(62,38.1);head.rotation.y=quarryYaw;
+ for(const x of [-1.7,1.7]){
+  box(x,3.25,0,.44,6.5,.5,wood,head).rotation.z=x*.036;
+  solid(62+x*Math.cos(quarryYaw),38.1-x*Math.sin(quarryYaw),.54,.64,quarryYaw);
+ }
+ box(0,6.28,0,4.62,.48,.57,iron,head);
+ const sheave=liftWheel(head,0,5.55,.35,.97,0x9b6542);
+ // An iron dog hooks the block across the lip at the top station.
+ const hook=group(0,3.9,0,head);
+ box(0,.88,0,.075,2.35,.075,iron,hook);
+ box(.11,-.29,0,.29,.14,.16,iron,hook);
+ box(.24,-.17,0,.12,.27,.16,iron,hook);
+ const carts=[];
+ for(const lane of [-1.3,1.3]){
+  const cart=group(0,0,0,root);
+  cart.rotation.order='YXZ';cart.rotation.y=quarryYaw;
+  box(0,.64,0,1.55,.18,2.30,wood,cart);
+  for(const x of [-.77,.77])box(x,.96,0,.12,.62,2.30,0x94724d,cart);
+  for(const x of [-.79,.79])box(x,1.26,0,.12,.095,2.38,0xc7af80,cart);
+  for(const z of [-1.07,1.07])box(0,.91,z,1.48,.54,.12,wood,cart);
+  const wheels=[];
+  for(const x of [-.65,.65])for(const z of [-.78,.78]){
+   const axle=group(x,.31,z,cart);axle.rotation.y=Math.PI/2;
+   wheels.push(liftWheel(axle,0,0,0,.31,iron));
+  }
+  const load=group(0,.75,0,cart);
+  for(const z of [-.51,.51])cutStone(0,.36,z,1.28,.72,.87,face,load,'monolith');
+  carts.push({cart,wheels,load,lane,body:solid(0,0,1.66,2.35,quarryYaw)});
+ }
+ // The dog holds a tall slab across the saw lane. Draw it from either side.
+ const cradle=grounded(65.8,20);cradle.rotation.y=.42;
+ const leaf=group(0,.19,0,cradle);
+ cutStone(0,1.35,0,3.22,2.70,.49,face,leaf,'monolith');
+ for(const x of [-1.85,1.85])box(x,.51,0,.34,1.03,.53,iron,cradle);
+ const dog=box(1.7,.77,.23,.67,.12,.19,0xc28c56,cradle);
+ const gateBody=solid(65.8,20,3.27,.55,.42);
+ const q=quarryWorks={root,carts,sheave,hook,leaf,dog,gateBody,travel:0,up:1,rest:4,open:record.quarrySlabDown?1:0};
+ if(record.quarrySlabDown)obstacles=obstacles.filter(o=>o!==gateBody);
+ for(const z of [18.65,21.35])target(67.15,z,()=>record.quarrySlabDown?'':'E · Pull the iron dog',()=>{
+  record.quarrySlabDown=true;saveBasin();tone(167,.14,'triangle');noise(.24,.06);
+ },1.55);
+ // A cut face on the unloading apron has the same dark seam as the quarry wall.
+ // A low catch timber keeps loose spoil off the old foot road. Its ends
+ // are walkable; a practised surveyor can hop the middle on the descent.
+ const sill=grounded(42,21.5);sill.rotation.y=quarryYaw;
+ box(0,.18,0,3.05,.36,.24,0x735539,sill);
+ q.catchBeam=solid(42,21.5,3.05,.24,quarryYaw);
+ const stock=slab(12,24.1,2.2,1.25,1.10,face);
+ box(0,.54,.64,2,.08,.05,0x857a64,stock);
+ poseQuarry(q);
+}
+function poseQuarry(q){
+ q.sheave.rotation.z=q.travel/.97;
+ q.hook.position.y=3.9-(q.rest>0?1.6*Math.sin(Math.PI*q.rest/4):0);
+ q.leaf.rotation.x=-q.open*Math.PI*.50;q.leaf.position.y=.19-q.open*.40;q.dog.visible=q.open===0;
+ for(const [i,c] of q.carts.entries()){
+  const distance=i?quarryRun-q.travel:q.travel,at=quarryRailPoint(distance,c.lane);
+  c.cart.position.set(at.x,sandHeight(at.x,at.z),at.z);
+  c.cart.rotation.x=-Math.atan2(7.2,quarryRun);
+  for(const wheel of c.wheels)wheel.rotation.z=-distance/.31;
+  const ascending=i?q.up<0:q.up>0;
+  // During the dwell, cargo changes at the terminal halfway through the stop.
+  c.load.visible=q.rest>2?ascending:!ascending;
+  Object.assign(c.body,{x:at.x,z:at.z});
+ }
+}
+function tickQuarry(dt){
+ const q=quarryWorks;if(!q||Math.abs(hero.position.x-40)>115||Math.abs(hero.position.z-25)>105)return;
+ if(q.open<1&&record.quarrySlabDown){
+  q.open=Math.min(1,q.open+dt*1.28);
+  if(q.open===1){obstacles=obstacles.filter(o=>o!==q.gateBody);noise(.20,.085)}
+ }
+ if(q.rest>0)q.rest=Math.max(0,q.rest-dt);
+ else{
+  const next=Math.max(0,Math.min(quarryRun,q.travel+q.up*dt*2.85));
+  for(const [i,c] of q.carts.entries()){
+   const at=quarryRailPoint(i?quarryRun-next:next,c.lane);
+   const dx=hero.position.x-at.x,dz=hero.position.z-at.z;
+   if(Math.abs(dx*c.body.cos-dz*c.body.sin)<1.14&&Math.abs(dx*c.body.sin+dz*c.body.cos)<1.51){poseQuarry(q);return}
+  }
+  q.travel=next;
+  if(next===0||next===quarryRun){
+   q.up=-q.up;q.rest=4;
+   const p=quarryRailPoint(next,0);
+   if(Math.hypot(hero.position.x-p.x,hero.position.z-p.z)<24){tone(432,.12,'triangle');noise(.16,.045)}
+  }
+ }
+ poseQuarry(q);
+}
+
+function randomFieldApproach(){
+ const known=Object.values(record.survey).filter(s=>Number.isFinite(s?.x)&&Number.isFinite(s?.z)&&s.name);
+ const anchors=[...sites,peak,inlandLift,{x:59,z:35},{x:57,z:5},...ferry.docks.map(d=>d.stop)];
+ if(known.length)anchors.push(known[Math.floor(Math.random()*known.length)]);
+ const landmark=anchors[Math.floor(Math.random()*anchors.length)];
+ return {x:landmark.x,z:landmark.z,landmark};
+}
+function settleFieldApproach(landmark){
+ // Stream the district first: all ruin walls, trees and moving carts now
+ // participate in the same collision query as an ordinary walking step.
+ const angle=Math.random()*Math.PI*2;
+ for(const radius of [14,19,23,10,28]){
+  for(let i=0;i<24;i++){
+   const a=angle+i*Math.PI/12,x=landmark.x+Math.sin(a)*radius,z=landmark.z+Math.cos(a)*radius;
+   if(lakeDistance(x,z)<.93||!canWalk(x,z))continue;
+   if(![[1.2,0],[-1.2,0],[0,1.2],[0,-1.2]].every(([dx,dz])=>canWalk(x+dx,z+dz)))continue;
+   hero.position.set(x,sandHeight(x,z),z);
+   hero.rotation.y=viewAngle=a;
+   rig.lastX=x;rig.lastZ=z;rig.lastFacing=a;
+   return;
+  }
+ }
+ // The inland yard's regular entrance is a safe landing on unusual old saves.
+ hero.position.set(0,sandHeight(0,23),23);hero.rotation.y=viewAngle=0;streamTiles(hero.position);
+}

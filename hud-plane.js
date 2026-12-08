@@ -7,7 +7,7 @@ function hudBearing(){
 function hudPlaneKey(){
  const deck=hudNode('hud'),sense=hudNode('compass'),hint=hudNode('hint'),sound=hudNode('sound');
  const menu=!hudNode('menu').hidden;
- return [innerWidth,innerHeight,document.fonts.status,deck.hidden,menu,overlay,
+ return [innerWidth,innerHeight,document.fonts.status,fieldConditionKey(),yardTalk?.index,yardTalk?.name,deck.hidden,menu,overlay,
   hudNode('area').textContent,hudNode('slots').textContent,sense.hidden?'':hudBearing(),
   hint.hidden?'':hint.textContent,hudNode('notice').textContent,
   menu?soundOn:'',menu&&sound.matches(':hover,:focus-visible'),
@@ -58,7 +58,7 @@ function paintActionLine(ctx,node,w){
  const r=screenRect(node),size=hudType(ctx,node,'Survey');
  const commands=node.textContent.trim().split(/\s{2,}/);
  const rows=commands.map(line=>{
-  const match=line.match(/^((?:Hold )?(?:E|Space|Q \/ R)) · (.+)$/);
+  const match=line.match(/^((?:Hold )?(?:E|Space|Click|Q \/ R)) · (.+)$/);
   return match?{key:match[1],text:match[2]}:{text:line.replace(/ · /g,'  ·  ')};
  });
  const lineHeight=size*1.43;
@@ -93,7 +93,12 @@ function paintHudPlane(ctx,w,h){
   const compass=hudNode('compass');if(!compass.hidden)hudCompass(ctx,compass);
   for(const item of hudNode('slots').children){
    const r=screenRect(item),size=hudType(ctx,item,'Register'),icon=size*1.70;
-   if(typeof screenIcons!=='undefined'&&screenIcons.naturalWidth){
+   if(item.dataset.item==='Winding handle'){
+    ctx.save();ctx.translate(r.left,r.top+(r.height-icon)/2);ctx.scale(icon/16,icon/16);
+    ctx.fillStyle='#38392e';ctx.fillRect(1,8,6,6);ctx.fillRect(5,4,6,8);ctx.fillRect(8,2,7,5);
+    ctx.fillStyle='#d5ac69';ctx.fillRect(2,9,4,3);ctx.fillRect(6,5,3,6);ctx.fillRect(8,4,5,2);
+    ctx.fillStyle='#a18460';ctx.fillRect(12,2,3,5);ctx.restore();
+   }else if(typeof screenIcons!=='undefined'&&screenIcons.naturalWidth){
     const tile=screenIcons.naturalWidth/2;
     ctx.imageSmoothingEnabled=false;
     ctx.drawImage(screenIcons,item.dataset.item==='Charm'?tile:0,0,tile,screenIcons.naturalHeight,r.left,r.top+(r.height-icon)/2,icon,icon);
@@ -102,8 +107,9 @@ function paintHudPlane(ctx,w,h){
    hudInk(ctx,item.textContent,r.left+icon+size*.18,r.top+r.height/2,'#f1e2bd');
   }
   const hint=hudNode('hint');
-  if(!hint.hidden&&hint.textContent)paintActionLine(ctx,hint,w);
-  const note=hudNode('notice');hudCaption(ctx,note,true,Math.min(w,h*4/3)*.88);
+  if(!yardTalk&&!hint.hidden&&hint.textContent)paintActionLine(ctx,hint,w);
+  paintFieldCondition(ctx,w,h);
+  if(yardTalk)paintYardTalk(ctx,w,h);else hudCaption(ctx,hudNode('notice'),true,Math.min(w,h*4/3)*.88);
  }
  if(menu&&overlay!=='chart'){
   const node=hudNode('sound'),r=screenRect(node),hot=node.matches(':hover,:focus-visible');

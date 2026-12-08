@@ -73,7 +73,7 @@ function paintCartridgeMenu(ctx,w,h,menu){
    const row=screenRect(b),mid=row.y+row.height*.5;
    ctx.textAlign='left';ctx.textBaseline='middle';ctx.font=(row.height*.55)+'px Register, sans-serif';
    ctx.fillStyle=b===marked?'#edd4a1':'#a2b1a5';
-   ctx.fillText(b===start?'00':b===wander?'01':'--',row.x+row.height*.55,mid);
+   ctx.fillText(b===start?'00':b===wander?'01':b.id==='scatter'?'02':'--',row.x+row.height*.55,mid);
    if(b===marked){ctx.beginPath();ctx.moveTo(row.x,mid-row.height*.17);ctx.lineTo(row.x+row.height*.23,mid);ctx.lineTo(row.x,mid+row.height*.17);ctx.fill()}
   }else if(b===marked)menuMarker(ctx,b,b===document.activeElement);
  }

@@ -1,6 +1,26 @@
 'use strict';
 let evaluationLand=null;
 const landingBoardMaterials=[];
+let westPlaqueMaterial;
+function markWestBoard(board){
+ if(!westPlaqueMaterial){
+  const plate=document.createElement('canvas');plate.width=192;plate.height=44;
+  const c=plate.getContext('2d');
+  c.fillStyle='#54443b';c.fillRect(0,0,192,44);
+  c.fillStyle='#9a503d';c.fillRect(3,3,186,38);
+  c.strokeStyle='#dbc599';c.strokeRect(6,6,180,32);
+  c.fillStyle='#f6e4bb';c.textAlign='center';c.textBaseline='middle';c.font='bold 22px monospace';
+  c.fillText('WEST LANDING',96,22);
+  const map=new THREE.CanvasTexture(plate);map.colorSpace=THREE.SRGBColorSpace;
+  westPlaqueMaterial=new THREE.MeshLambertMaterial({map,side:THREE.DoubleSide});
+ }
+ box(0,2.72,0,2.76,.59,.14,0x6d5744,board);
+ for(const side of [-1,1]){
+  const plate=new THREE.Mesh(geo('west landing enamel',()=>new THREE.PlaneGeometry(2.71,.55)),westPlaqueMaterial);
+  plate.position.set(0,2.72,side*.073);plate.rotation.y=side<0?Math.PI:0;board.add(plate);
+ }
+}
+
 function evaluationRoute(x,z){
  const e=evaluationLand,dx=x-e.far.x,dz=z-e.far.z,along=dx*e.ux+dz*e.uz;
  return {along,side:dx*e.uz-dz*e.ux-e.bend(along)};
@@ -196,6 +216,12 @@ function placeBrassSight(x,z,ends,manual){
  taper(base,0,.10,0,.41,.56,.22,1,0x817761,8);
  taper(base,0,.71,0,.13,.21,1.22,1,0x70624d,8);
  taper(base,0,1.32,0,.27,.19,.18,1,0xa58a56,8);
+ if(!manual){
+  // The red enamel collar repeats the landing board above the boardwalk.
+  taper(base,0,.96,0,.226,.23,.29,1,0x9c5041,8);
+  taper(base,0,1.125,0,.228,.228,.048,1,0xd8c399,8);
+  taper(base,0,.805,0,.228,.228,.048,1,0xd8c399,8);
+ }
  const swivel=s.swivel=group(0,eye,0,base);
  box(0,-.32,0,.11,.06,1.36,0xb49a5d,swivel);
  for(const t of [-.29,.63]){
@@ -219,6 +245,7 @@ function placeBrassSight(x,z,ends,manual){
   const cs=Math.cos(a.yaw),sn=Math.sin(a.yaw);
   const hx=x-sn*1.35,hz=z-cs*1.35;
   const foot=group(hx,sandHeight(hx,hz)+.024,hz);foot.rotation.y=a.yaw;
+  if(!manual)box(0,.008,.06,.76,.035,.86,0x90836a,foot);
   // A brass heel cup with the front rubbed away and two incised register lines.
   box(0,.033,-.13,.34,.055,.052,0xb5a47b,foot);
   for(const k of [-1,1])box(k*.145,.027,-.025,.052,.047,.22,0x9a8c6b,foot);
@@ -229,11 +256,11 @@ function placeBrassSight(x,z,ends,manual){
   }
  }
  alignBrassSight(s);
- target(s.heel.x,s.heel.z,()=>evaluationLand.activeSight===s?(s.manual?'Q / R · Pivot    E · Step back':'E · Step back'):'E · Look through sight',()=>{
+ target(s.heel.x,s.heel.z,()=>evaluationLand.activeSight===s?(s.manual?'Q / R · Pivot    E · Step back':'E · Step back'):(s.manual?'E · Look through sight':'E · Sight the tower'),()=>{
   if(evaluationLand.activeSight===s){leaveBrassSight();return}
   if(ferry.passenger||isPinned())return;
   evaluationLand.activeSight=s;s.viewer=hero;s.entryX=hero.position.x;s.entryZ=hero.position.z;resetOrbit();
- },1.10);
+ },manual?1.10:1.32);
  s.prompt=targets.at(-1);return s;
 }
 function leaveBrassSight(){
@@ -260,11 +287,46 @@ function sightCamera(dt){
  camera.lookAt(s.x+dx,s.y+dy,s.z+dz);camera.updateMatrixWorld();
  return true;
 }
+function placeWestTowerSight(e){
+ const target=towerBody.position.clone();target.y+=35*towerBody.scale.y;
+ const ray=new THREE.Raycaster(),from=new THREE.Vector3(),path=new THREE.Vector3();
+ lakeside.house.updateWorldMatrix(true,true);
+ let best=null,score=-Infinity;
+ // Keep the standing plate outside the boarding radius and off the main walkway.
+ for(const side of [1,-1])for(const across of [3.8,4.45,5.15])for(const along of [1.8,2.6,3.35]){
+  const x=e.west.x+along*e.westUx+side*across*e.westUz;
+  const z=e.west.z+along*e.westUz-side*across*e.westUx;
+  if(!canWalk(x,z))continue;
+  from.set(x,sandHeight(x,z)+1.49,z);
+  path.subVectors(target,from).normalize();
+  const plane=Math.hypot(path.x,path.z)||1;
+  const hx=x-path.x/plane*1.35,hz=z-path.z/plane*1.35;
+  if(Math.hypot(hx-e.west.x,hz-e.west.z)<3.55||!canWalk(hx,hz))continue;
+  // Check from the actual eyepiece position used by sightCamera.
+  from.addScaledVector(path,-.91);
+  const length=from.distanceTo(target);
+  ray.set(from,path);ray.far=length;
+  let clearance=3;
+  for(let t=1;t<length-2;t+=2){
+   const px=from.x+t*path.x,pz=from.z+t*path.z;
+   clearance=Math.min(clearance,from.y+t*path.y-sandHeight(px,pz));
+  }
+  if(ray.intersectObject(lakeside.house,true).length)clearance=-12;
+  const value=clearance-.13*along-.22*Math.abs(across-3.8)+(side>0?.18:0);
+  if(value>score){score=value;best={x,z}}
+ }
+ const x=best?.x??e.west.x+1.2*e.westUx+2.8*e.westUz;
+ const z=best?.z??e.west.z+1.2*e.westUz-2.8*e.westUx;
+ const sight=placeBrassSight(x,z,[target],false);
+ e.westSight=sight;
+ return sight;
+}
 function makeLandingSights(e){
  // The same broken plank carries the check tallies on land and the stripe on the water.
  const bx=e.west.x+3.25*e.westUx-2.75*e.westUz,bz=e.west.z+3.25*e.westUz+2.75*e.westUx;
  const board=group(bx,sandHeight(bx,bz),bz),az=Math.atan2(bx-e.far.x,bz-e.far.z);board.rotation.y=az;
  for(const side of [-1,1])box(side*.72,1.1,0,.105,2.24,.135,0x665747,board);
+ markWestBoard(board);
  const plank=geo('split west tally board',()=>{
   const edge=new THREE.Shape();
   edge.moveTo(-1.34,-.65);edge.lineTo(1.34,-.65);edge.lineTo(1.34,.17);
@@ -288,9 +350,7 @@ function makeLandingSights(e){
  solid(bx,bz,2.68,.18,az);
  const back=e.boardBack=new THREE.Vector3(bx-.13*Math.sin(az),board.position.y+1.86,bz-.13*Math.cos(az));
  const roof=e.roofTarget=lakeside.house.localToWorld(new THREE.Vector3(1.65,4.22,.04));
- const wx=e.west.x+1.2*e.westUx+2.8*e.westUz,wz=e.west.z+1.2*e.westUz-2.8*e.westUx;
- const dx=peak.x-wx,dz=peak.z-wz,dist=Math.hypot(dx,dz),ratio=Math.min(1,103/dist);
- const west=placeBrassSight(wx,wz,[new THREE.Vector3(wx+dx*ratio,35*Math.max(.36,ratio),wz+dz*ratio)],false);
+ const west=placeWestTowerSight(e);
  // Test the bore against the lake building and relief. Favor some separation
  // between the bearings and a clear heel position on either end of the groove.
  lakeside.frame.updateWorldMatrix(true,true);const ray=new THREE.Raycaster();
