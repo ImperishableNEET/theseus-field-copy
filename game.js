@@ -80,7 +80,7 @@ function reset(stage){
 }
 function slots(){
  const list=$('slots');
- $('compass').hidden=!inventory.includes('Compass');
+ $('compass').hidden=phase==='title';
  list.replaceChildren();
  const carried=record?.liftCrank?[...inventory,'Winding handle']:inventory;
  for(const name of carried){

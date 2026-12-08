@@ -329,8 +329,8 @@ function ruin(site){
  placeRuinKit(site);
 }
 function placeRuinKit(site){
- const name={well:'Lantern',bells:'Charm',tomb:'Compass'}[site.id];
- if(inventory.includes(name))return;
+ const name={well:'Lantern',bells:'Charm'}[site.id];
+ if(!name||inventory.includes(name))return;
  const x=site.x-4.8,z=site.z+.65;
  cutStone(x,.30,z,.74,.61,.72,0x928572,world,'monolith');solid(x,z,.74,.72);
  const kit=group(x,.65,z);
@@ -339,10 +339,6 @@ function placeRuinKit(site){
   for(const side of [-1,1])box(side*.132,.19,0,.034,.39,.23,0x514e42,kit);
   box(0,.39,0,.32,.08,.29,0x645d48,kit);
   mesh(geo('kit lamp bail',()=>new THREE.TorusGeometry(.103,.017,4,10)),0x82745a,0,.50,0,kit);
- }else if(name==='Compass'){
-  mesh(geo('survey compass case',()=>new THREE.CylinderGeometry(.22,.20,.08,12)),0x9e865b,0,.04,0,kit);
-  mesh(geo('survey compass face',()=>new THREE.CylinderGeometry(.178,.178,.025,12)),0x384647,0,.089,0,kit);
-  box(0,.111,0,.031,.016,.283,0xcb805f,kit).rotation.y=.48;
  }else{
   mesh(geo('kit charm loop',()=>new THREE.TorusGeometry(.13,.024,4,8)),0x9a7857,0,.10,0,kit).rotation.x=Math.PI/2;
   rock(0,.077,.177,.090,.067,.114,0x799694,kit);
