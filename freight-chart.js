@@ -81,7 +81,7 @@ function drawSurveyRule(ctx,w,scale){
  const choices=[1,2,5,10].map(n=>decade*n);
  const paces=choices.filter(n=>n*scale<=budget).pop()||decade;
  const width=paces*scale,right=w-16,left=right-width,top=18;
- ctx.save();ctx.font='16px Register, serif';ctx.textAlign='right';ctx.textBaseline='top';
+ ctx.save();ctx.font='600 24px Register, sans-serif';ctx.textAlign='right';ctx.textBaseline='top';
  if(!record.freightSurveyMatched){
   // Fen's rule unfolds across the sheet. Once matched to the foundry pins,
   // the surveyor can copy its graduations onto the map and leave it in the bed.

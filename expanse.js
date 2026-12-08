@@ -755,9 +755,20 @@ function drawChart(){
  drawLearnedRoad(ctx,X,Z);
  ctx.strokeStyle='#bb9d61';ctx.setLineDash([3,6]);ctx.beginPath();ctx.moveTo(X(p.x),Z(p.z));ctx.lineTo(X(d.x),Z(d.z));ctx.stroke();ctx.setLineDash([]);
  for(const s of Object.values(record.survey)){ctx.fillStyle='#bb9d61';ctx.fillRect(X(s.x)-2,Z(s.z)-2,5,5)}
- ctx.font='18px Survey, serif';ctx.fillStyle='#ffdf9c';ctx.fillText(d.name,Math.min(w-ctx.measureText(d.name).width-4,X(d.x)+8),Z(d.z)-9);
+ // Leave an unruled patch under the lettering, as on a printed survey sheet.
+ ctx.font='600 26px Register, sans-serif';
+ const nameWidth=Math.min(w-20,Math.ceil(ctx.measureText(d.name).width));
+ const labelX=Math.round(Math.max(6,Math.min(w-nameWidth-6,X(d.x)+9)));
+ const labelY=Math.round(Math.max(32,Math.min(plotH-6,Z(d.z)-10)));
+ ctx.fillStyle='#20231f';ctx.fillRect(labelX-3,labelY-23,nameWidth+7,29);
+ ctx.fillStyle='#ffe4a8';ctx.fillText(d.name,labelX,labelY,w-20);
  ctx.save();ctx.translate(X(p.x),Z(p.z));ctx.rotate(-viewAngle);ctx.fillStyle='#a4d6c6';ctx.beginPath();ctx.moveTo(0,-8);ctx.lineTo(5,6);ctx.lineTo(0,3);ctx.lineTo(-5,6);ctx.fill();ctx.restore();
- ctx.fillStyle='#f3e2bb';ctx.fillText('N ↑',12,22);ctx.font='14px Register, sans-serif';ctx.fillStyle='#d2c59a';ctx.fillText('Contours  '+contourInterval+' paces',12,42);drawSurveyRule(ctx,w,scale);
+ ctx.font='600 26px Register, sans-serif';
+ const intervalLabel='Contours  '+contourInterval+' paces';
+ ctx.fillStyle='#20231f';ctx.fillRect(7,4,Math.ceil(ctx.measureText(intervalLabel).width)+10,61);
+ ctx.fillStyle='#f5e6bc';ctx.fillText('N',12,29);
+ ctx.beginPath();ctx.moveTo(44,8);ctx.lineTo(52,20);ctx.lineTo(46,20);ctx.lineTo(46,30);ctx.lineTo(42,30);ctx.lineTo(42,20);ctx.lineTo(36,20);ctx.fill();
+ ctx.fillText(intervalLabel,12,58);drawSurveyRule(ctx,w,scale);
  function bearings(point){
   const east=Math.round(point.x-origin.x),north=Math.round(origin.z-point.z);
   return Math.abs(east)+(east<0?'W':'E')+'  '+Math.abs(north)+(north<0?'S':'N');
@@ -765,7 +776,7 @@ function drawChart(){
  const here=bearings(p),there=bearings(d);
  ctx.fillStyle='#29312b';ctx.fillRect(0,plotH,w,44);
  ctx.fillStyle='#82836a';ctx.fillRect(0,plotH,w,2);
- ctx.font='24px Register, sans-serif';ctx.fillStyle='#b4ddcb';ctx.fillText('You   '+here,12,plotH+31,w*.48-12);
+ ctx.font='600 28px Register, sans-serif';ctx.fillStyle='#c4ebda';ctx.fillText('You   '+here,12,plotH+31,w*.48-12);
  ctx.fillStyle='#ffdf9c';ctx.fillText('Mark   '+there,w*.5,plotH+31,w*.48);
  c.setAttribute('aria-label','Survey coordinates in paces from the far shore. You: '+here+'. '+d.name+': '+there);
  const dx=d.x-p.x,dz=d.z-p.z,dir=bearingDirection(Math.atan2(dx,dz));
