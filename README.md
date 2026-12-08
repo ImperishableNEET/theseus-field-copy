@@ -1,10 +1,12 @@
 # Theseus Field Copy
 
-Theseus Field Copy is an independently made browser game. The hardware, survey office and evaluation copy in the game are fictional.
+![Theseus Field Copy title screen over the lake, with a punt in the foreground and the boathouse across the water](screenshots/title-lake.png)
 
-Take a ferry across a lake to check a sightline, disturb a reflection and hear the boatman's cue. You can go home when the evaluation board reads 3/3. You can also stay on the far bank.
+**[Download and play Theseus Field Copy](https://github.com/ImperishableNEET/theseus-field-copy/releases/download/field-copy-043/Theseus-Field-Copy.html)**. Open the downloaded HTML file in your browser. The game and emulator play offline.
 
-## Play
+From the west landing you can just make out a chimney through the trees. Take the ferry and find the building it belongs to. The survey office wants three observations before you come home. How long you stay on the far bank is up to you.
+
+## Run from source
 
 Serve this folder with any static web server. With Python installed, run the following in the repository and open http://127.0.0.1:8000/ in a WebGL-capable browser.
 
@@ -18,6 +20,6 @@ Move with WASD or the arrow keys. Shift runs, E interacts, Space swings the swor
 
 ## Credits and licensing
 
-This project was developed with AI assistance. The wooded horizon and the inlet painting shared by the title and ferry crossing are generated artwork. The game constructs the surveyor, scenery, instrument samples and boatman's voice at runtime.
+Theseus Field Copy is an independently made game for a fictional console. This project was developed with AI assistance. The wooded horizon and the inlet painting shared by the title and ferry crossing are generated artwork. The game constructs the surveyor, scenery, instrument samples and boatman's voice at runtime.
 
 No project-wide open-source license has been granted. The bundled rendering engine, optional script interpreter, parser and fonts retain their respective licenses. See [third-party notices](THIRD-PARTY.md).
