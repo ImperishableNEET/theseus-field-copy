@@ -18,6 +18,10 @@ To boot the cartridge on its development kit, open [Field Station 32](emulator.h
 
 Move with WASD or the arrow keys. Shift runs, E interacts, Space swings the sword and F raises the shield. Outdoors, Q and R turn the camera, C faces ahead and M opens the map. Escape pauses. In Pause, choose **Screen format** to switch between the default 4:3 picture and widescreen. The browser remembers your choice. Progress is saved in this browser.
 
+## Host on Netlify
+
+Import this repository in Netlify and select the main branch. The included configuration builds the portable game as `dist/index.html`. The site root boots the emulator, and `/#licenses` opens the bundled notices. For a manual deploy, upload the built `dist` folder.
+
 ## Credits and licensing
 
 Theseus Field Copy is an independently made game for a fictional console. This project was developed with AI assistance. The wooded horizon and the inlet painting shared by the title and ferry crossing are generated artwork. The game constructs the surveyor, scenery, instrument samples and boatman's voice at runtime.

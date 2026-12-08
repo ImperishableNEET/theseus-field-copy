@@ -1,0 +1,3 @@
+[build]
+  command = "mkdir -p dist && python3 -B machine/build_portable.py dist/index.html"
+  publish = "dist"
