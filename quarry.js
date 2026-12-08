@@ -50,7 +50,122 @@ function quarryStrip(root,path,offset,width,color){
  const geo=new THREE.BufferGeometry();
  geo.setAttribute('position',new THREE.Float32BufferAttribute(verts,3));geo.setIndex(idx);
  const mat=new THREE.MeshBasicMaterial({color,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-2});
- const strip=new THREE.Mesh(geo,mat);strip.userData.temporary=true;root.add(strip);
+ const strip=new THREE.Mesh(geo,mat);strip.userData.temporary=true;root.add(strip);return strip;
+}
+// Distances and lanes use the same survey as the track and its moving collision bodies.
+function inclinePath(stations){
+ return stations.map(([d,lane])=>{
+  const {x,z}=quarryRailPoint(d,lane);
+  return [x,z,.35+7.2*d/quarryRun];
+ });
+}
+const quarryRace=inclinePath([[7,-6],[16,-6],[29,-6],[42,-6],[46,-6]]);
+const quarryBypass=inclinePath([[7,-9],[26,-9],[37,-8],[42,-6]]);
+quarryLines.push(quarryRace,quarryBypass);
+function raceBlocks(x,z){
+ const q=quarryWorks;if(!q||q.root.parent!==world)return false;
+ const dx=x-13,dz=z-21,d=(46*dx+14*dz)/quarryRun,lane=(14*dx-46*dz)/quarryRun;
+ // The timber crossing is always usable. Drawing down the head exposes its adjacent stone ford.
+ return d>7&&d<42&&Math.abs(d-16)>1.05&&Math.abs(lane+6)<1.0&&
+  !(q.draw>=.73&&d>17.5&&d<21);
+}
+function buildHeadgate(q){
+ const root=q.root;
+ const race=(path,width,color,height)=>{
+  const m=quarryStrip(root,path,0,width,color);m.position.y=height;return m;
+ };
+ race(quarryRace,2.22,0x736b57,0);
+ race(quarryBypass,.83,0x686657,0);
+ // Short sheets expose the wet bed progressively from the gate down to the crossing.
+ q.sheets=[];
+ for(let d=7;d<42;d+=3.5){
+  const sheet=race(inclinePath([[d,-6],[d+3.5,-6]]),1.96,0x537f79,.027);
+  q.sheets.push(sheet);
+ }
+ q.diverted=race(quarryBypass,.70,0x628b82,.032);
+ race(inclinePath([[7,-6],[17.3,-6]]),.53,0x637e77,.043);
+ race(inclinePath([[21,-6],[46,-6]]),.53,0x637e77,.043);
+ race(inclinePath([[7,-3.1],[14,-3.7],[18,-2.2],[24,-1.35],[30,-3.5],[42,-4.15]]),.91,0xb6a183,.006);
+ const at=(d,l)=>{
+  const p=quarryRailPoint(d,l),g=group(p.x,sandHeight(p.x,p.z),p.z,root);
+  g.rotation.y=quarryYaw;return g;
+ };
+ // Old sleepers run cross-channel; two pale wheel ruts continue onto the opposite bank.
+ for(const d of [15.25,15.75,16.25,16.75]){
+  const g=at(d,-6);box(0,.115,0,3.2,.20,.45,0x866847,g);
+ }
+ for(const d of [15.5,16.5])race(inclinePath([[d,-10.5],[d,-7.6]]),.13,0x77614b,.034);
+ const gate=at(42,-6);
+ for(const side of [-1.22,1.22]){
+  box(side,.82,0,.30,1.65,.42,0x877a66,gate);
+  const p=quarryRailPoint(42,-6+side);solid(p.x,p.z,.3,.42,quarryYaw);
+ }
+ box(0,1.65,0,2.8,.24,.48,0x756146,gate);
+ q.board=box(0,.60,0,2.12,1.15,.22,0x805e42,gate);
+ const gp=quarryRailPoint(42,-6);solid(gp.x,gp.z,2.4,.32,quarryYaw);
+ liftSocket(gate,1.19,1.17,.29);
+ q.handle=liftHandle(gate,1.19,1.17,.35);q.handle.visible=false;
+ const use=quarryRailPoint(43,-4.55);
+ target(use.x,use.z,()=>record.headraceDrawn?'E Â· Fill the millrace':'E Â· Turn the headgate',()=>{
+  if(!record.liftCrank){noise(.09,.075);tell('A square hole in the iron cheek.',2);return}
+  const hub=q.handle.getWorldPosition(new THREE.Vector3());
+  if(!beginHeroTool('wind',hub.x,hub.z,q.handle))return;
+  q.handle.visible=true;record.headraceDrawn=!record.headraceDrawn;saveBasin();liftWorkSound('gate');
+ },1.55);
+ // A retaining wall breaks the sightline on the foot approach. Its gap is a refuge clear of both rails.
+ for(const d of [21,28]){
+  const wall=at(d,-4.35);cutStone(0,1.12,0,.68,2.25,3.9,0xa99a7e,wall,'monolith');
+  solid(wall.position.x,wall.position.z,.68,3.9,quarryYaw);
+ }
+ const signal=at(24.5,-4.15);
+ box(0,.88,0,.17,1.76,.17,0x71573f,signal);solid(signal.position.x,signal.position.z,.18,.18);
+ box(.33,1.73,0,.86,.13,.14,0x745e47,signal);
+ q.telltale=group(.60,1.69,0,signal);
+ box(0,-.19,0,.044,.38,.044,0x534a3a,q.telltale);
+ box(0,-.47,0,.32,.29,.22,0xe1b76c,q.telltale);
+ q.draw=record.headraceDrawn?1:0;q.clack=0;
+ updateHeadgate(q,0);
+}
+function updateHeadgate(q,dt){
+ const goal=record.headraceDrawn?1:0;
+ q.draw+=Math.sign(goal-q.draw)*Math.min(Math.abs(goal-q.draw),dt*.85);
+ q.board.position.y=.6+q.draw*.92;
+ // The shallow ribbons remain visible in the drawn-down bed.
+ for(const [i,sheet] of q.sheets.entries())sheet.visible=q.draw<1-i*.09;
+ q.diverted.visible=q.draw>.12;
+ if(!heroToolBusy())q.handle.visible=false;
+ let nearest=Infinity;
+ if(!q.rest)for(const c of q.carts){
+  const p=quarryRailPoint(24.5,c.lane);nearest=Math.min(nearest,Math.hypot(c.cart.position.x-p.x,c.cart.position.z-p.z));
+ }
+ const shake=Math.max(0,1-nearest/14);
+ q.telltale.rotation.z=Math.sin(elapsed*12)*shake*.57;
+ if(!dt)return;
+ const ear=Math.min(...q.carts.map(c=>Math.hypot(hero.position.x-c.cart.position.x,hero.position.z-c.cart.position.z)));
+ q.clack-=dt;
+ if(!q.rest&&ear<18&&q.clack<=0){
+  const gain=.12*(1-ear/20);noise(.055,gain);tone(126,.045,'triangle');q.clack=.44;
+ }
+}
+function clearCartTrack(c,at){
+ const p=hero.position;
+ // Push to the outer verge in short walkable steps; the tub waits if scenery blocks the shove.
+ const side=Math.sign(c.lane),nx=c.body.cos*side,nz=-c.body.sin*side;
+ for(const sign of [1,-1]){
+  const dx=nx*sign,dz=nz*sign;
+  for(let n=1;n<=22;n++){
+   const x=p.x+dx*n*.16,z=p.z+dz*n*.16;
+   if(!canWalk(x,z,c.body))break;
+   if(Math.abs((x-at.x)*c.body.cos-(z-at.z)*c.body.sin)<1.38)continue;
+   if(!fieldConditionProtected()&&elapsed>=quarryWorks.hitUntil){
+    bruiseFieldCondition();quarryWorks.hitUntil=elapsed+1.1;noise(.12,.13);
+   }
+   p.x=x;p.z=z;p.y=sandHeight(x,z);locomotion.speed=0;
+   for(const foot of rig.contacts)foot.held=false;
+   return true;
+  }
+ }
+ return false;
 }
 function buildQuarry(){
  const root=group(),iron=0x514c40,wood=0x805b3e,face=0xb5a587;
@@ -135,8 +250,9 @@ function buildQuarry(){
  const dog=box(1.7,.77,.23,.67,.12,.19,0xc28c56,cradle);
  const gateBody=solid(65.8,20,3.27,.55,.42);
  const q=quarryWorks={root,carts,sheave,hook,leaf,dog,gateBody,travel:0,up:1,rest:4,open:record.quarrySlabDown?1:0};
+ q.hitUntil=-1;buildHeadgate(q);
  if(record.quarrySlabDown)obstacles=obstacles.filter(o=>o!==gateBody);
- for(const z of [18.65,21.35])target(67.15,z,()=>record.quarrySlabDown?'':'E · Pull the iron dog',()=>{
+ for(const z of [18.65,21.35])target(67.15,z,()=>record.quarrySlabDown?'':'E Â· Pull the iron dog',()=>{
   record.quarrySlabDown=true;saveBasin();tone(167,.14,'triangle');noise(.24,.06);
  },1.55);
  // A cut face on the unloading apron has the same dark seam as the quarry wall.
@@ -166,6 +282,7 @@ function poseQuarry(q){
 }
 function tickQuarry(dt){
  const q=quarryWorks;if(!q||Math.abs(hero.position.x-40)>115||Math.abs(hero.position.z-25)>105)return;
+ updateHeadgate(q,dt);
  if(q.open<1&&record.quarrySlabDown){
   q.open=Math.min(1,q.open+dt*1.28);
   if(q.open===1){obstacles=obstacles.filter(o=>o!==q.gateBody);noise(.20,.085)}
@@ -176,7 +293,7 @@ function tickQuarry(dt){
   for(const [i,c] of q.carts.entries()){
    const at=quarryRailPoint(i?quarryRun-next:next,c.lane);
    const dx=hero.position.x-at.x,dz=hero.position.z-at.z;
-   if(Math.abs(dx*c.body.cos-dz*c.body.sin)<1.14&&Math.abs(dx*c.body.sin+dz*c.body.cos)<1.51){poseQuarry(q);return}
+   if(Math.abs(dx*c.body.cos-dz*c.body.sin)<1.14&&Math.abs(dx*c.body.sin+dz*c.body.cos)<1.51&&!clearCartTrack(c,at)){poseQuarry(q);return}
   }
   q.travel=next;
   if(next===0||next===quarryRun){

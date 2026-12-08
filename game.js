@@ -332,7 +332,7 @@ function canWalk(x,z,vaultBody=null){
  if(phase==='intake'&&!intakeFloorAllows(x,z))return false;
  const bounds={relay:[8,-8,8],crypt:[4.8,-8.7,8.2]}[phase];
  if(bounds&&(Math.abs(x)>bounds[0]||z<bounds[1]||z>bounds[2]))return false;
- if(phase==='desert'&&lakeDistance(x,z)<.74)return false;
+ if(phase==='desert'&&(lakeDistance(x,z)<.74||raceBlocks(x,z)))return false;
  if(phase==='relay'&&!onRelayFloor(x,z))return false;
  return !obstacles.some(o=>{
  if(o===vaultBody)return false;
