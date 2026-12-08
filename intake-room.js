@@ -100,7 +100,7 @@ function enterIntake(side){
  intakeVisit.wheel=wheel;
  target(wheelX,wheelZ+.47,()=>record.intakeDrained||
   (floating&&!onIntakePontoon(hero.position.x,hero.position.z))?'':'E · Turn drain wheel',()=>{
-  if(record.intakeDrained)return;record.intakeDrained=true;saveBasin();tone(91,.38,'triangle');noise(.38,.065);
+  if(record.intakeDrained)return;record.intakeDrained=true;saveBasin();if(audio&&scoreBus&&soundOn)playStem('chain',audio.currentTime,158,.38,-.18);
  },2);
  box(0,0,0,10.3,.04,8.95,0x576e66,water);
  for(let i=0;i<5;i++)box(.35+(i%3)*.93,.027,-3.65+i*.66,.72+i%2*.55,.008,.047,0x8d9a88,water);

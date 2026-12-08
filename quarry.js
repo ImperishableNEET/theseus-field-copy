@@ -123,7 +123,7 @@ function buildHeadgate(q){
  q.telltale=group(.60,1.69,0,signal);
  box(0,-.19,0,.044,.38,.044,0x534a3a,q.telltale);
  box(0,-.47,0,.32,.29,.22,0xe1b76c,q.telltale);
- q.draw=record.headraceDrawn?1:0;q.clack=0;
+ q.draw=record.headraceDrawn?1:0;q.axle=undefined;
  updateHeadgate(q,0);
 }
 function updateHeadgate(q,dt){
@@ -141,11 +141,19 @@ function updateHeadgate(q,dt){
  const shake=Math.max(0,1-nearest/14);
  q.telltale.rotation.z=Math.sin(elapsed*12)*shake*.57;
  if(!dt)return;
- const ear=Math.min(...q.carts.map(c=>Math.hypot(hero.position.x-c.cart.position.x,hero.position.z-c.cart.position.z)));
- q.clack-=dt;
- if(!q.rest&&ear<18&&q.clack<=0){
-  const gain=.12*(1-ear/20);noise(.055,gain);tone(126,.045,'triangle');q.clack=.44;
+ // Each bad bearing chirps once per wheel turn, including when the incline reverses.
+ const axle=Math.floor(q.travel/(2*Math.PI*.31));
+ if(!q.rest&&q.axle!==undefined&&q.axle!==axle&&audio&&scoreBus&&soundOn&&!overlay){
+  for(const [i,c] of q.carts.entries()){
+   const dx=c.cart.position.x-hero.position.x,dz=c.cart.position.z-hero.position.z,dist=Math.hypot(dx,dz);
+   const gain=(1-blendAt(dist,2,21))*(c.load.visible?.34:.24);
+   if(gain<.006)continue;
+   const pan=THREE.MathUtils.clamp((dx*camera.matrixWorld.elements[0]+dz*camera.matrixWorld.elements[2])/(dist+1),-.85,.85);
+   playStem(i?'wheel':'drum',audio.currentTime+.01,i?207:139,gain,pan);
+   if(c.load.visible)playStem('block',audio.currentTime+.09,152,gain*.49,pan);
+  }
  }
+ q.axle=axle;
 }
 function clearCartTrack(c,at){
  const p=hero.position;

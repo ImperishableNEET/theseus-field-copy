@@ -689,6 +689,55 @@ function cycleChart(offset){
  chartSelection=ids[(ids.indexOf(chartSelection)+offset+ids.length)%ids.length];drawChart();
 }
 function closeChart(){rememberMapStop();overlay='';$('chart').close();keys.clear();$('closechart').blur()}
+// Sample once per grid vertex, only on a chart redraw. Both faces use the terrain's diagonal.
+function drawChartRelief(ctx,w,h,mx,mz,scale){
+ const cols=Math.ceil(w/12),rows=Math.ceil(h/12),sx=w/cols,sz=h/rows;
+ const interval=scale>=.8?2:scale>=.22?4:8;
+ const samples=[];
+ for(let j=0;j<=rows;j++)for(let i=0;i<=cols;i++){
+  const u=i*sx,v=j*sz,x=mx+(u-w/2)/scale,z=mz+(v-h/2)/scale;
+  samples.push({u,v,y:sandHeight(x,z),shore:lakeDistance(x,z)-1});
+ }
+ const coast=new Path2D(),water=new Path2D(),minor=new Path2D(),major=new Path2D();
+ function cross(a,b,field,value){
+  const t=(value-a[field])/(b[field]-a[field]);
+  return {u:a.u+(b.u-a.u)*t,v:a.v+(b.v-a.v)*t};
+ }
+ function face(a,b,c){
+  const ring=[a,b,c],wet=[],edge=[];
+  for(let i=0;i<3;i++){
+   const p=ring[i],q=ring[(i+1)%3];
+   if(p.shore<0)wet.push(p);
+   if((p.shore<0)!==(q.shore<0)){
+    const at=cross(p,q,'shore',0);wet.push(at);edge.push(at);
+   }
+  }
+  if(wet.length){
+   water.moveTo(wet[0].u,wet[0].v);
+   for(let i=1;i<wet.length;i++)water.lineTo(wet[i].u,wet[i].v);
+   water.closePath();
+   if(edge.length===2){coast.moveTo(edge[0].u,edge[0].v);coast.lineTo(edge[1].u,edge[1].v)}
+  }
+  const lo=Math.min(a.y,b.y,c.y),hi=Math.max(a.y,b.y,c.y);
+  for(let n=Math.floor(lo/interval)+1;n*interval<=hi;n++){
+   const y=n*interval,pen=n%3===0?major:minor;
+   let start=null;
+   for(let i=0;i<3;i++){
+    const p=ring[i],q=ring[(i+1)%3];if((p.y<y)===(q.y<y))continue;
+    const at=cross(p,q,'y',y);
+    if(start){pen.moveTo(start.u,start.v);pen.lineTo(at.u,at.v)}else start=at;
+   }
+  }
+ }
+ for(let j=0;j<rows;j++)for(let i=0;i<cols;i++){
+  const k=j*(cols+1)+i,a=samples[k],b=samples[k+1],c=samples[k+cols+1],d=samples[k+cols+2];
+  face(a,b,c);face(d,c,b);
+ }
+ ctx.save();ctx.lineWidth=1;ctx.strokeStyle='#5d5944';ctx.stroke(minor);
+ ctx.strokeStyle='#807657';ctx.stroke(major);
+ ctx.fillStyle='#304a49';ctx.fill(water);ctx.strokeStyle='#74918a';ctx.stroke(coast);ctx.restore();
+ return interval;
+}
 function drawChart(){
  const c=$('mapcanvas'),ctx=c.getContext('2d'),p=hero.position,d=record.survey[chartSelection],w=c.width,h=c.height;
  $('chartname').textContent=d.name;
@@ -697,7 +746,8 @@ function drawChart(){
  const midX=(p.x+d.x)/2,midZ=(p.z+d.z)/2;
  const scale=Math.min(2.1,(w-160)/(Math.abs(p.x-d.x)||1),(plotH-86)/(Math.abs(p.z-d.z)||1));
  const X=x=>w/2+(x-midX)*scale,Z=z=>plotH/2+(z-midZ)*scale;
- ctx.fillStyle='#20231f';ctx.fillRect(0,0,w,h);ctx.strokeStyle='#424537';
+ ctx.fillStyle='#20231f';ctx.fillRect(0,0,w,h);
+ const contourInterval=drawChartRelief(ctx,w,plotH,midX,midZ,scale);ctx.strokeStyle='#424537';
  const spacing=Math.pow(2,Math.ceil(Math.log2(48/scale)));
  const gridStart=(min,base)=>base+Math.floor((min-base)/spacing)*spacing;
  for(let x=gridStart(midX-w/2/scale,origin.x);X(x)<w;x+=spacing){ctx.beginPath();ctx.moveTo(X(x),0);ctx.lineTo(X(x),plotH);ctx.stroke()}
@@ -707,7 +757,7 @@ function drawChart(){
  for(const s of Object.values(record.survey)){ctx.fillStyle='#bb9d61';ctx.fillRect(X(s.x)-2,Z(s.z)-2,5,5)}
  ctx.font='18px Survey, serif';ctx.fillStyle='#ffdf9c';ctx.fillText(d.name,Math.min(w-ctx.measureText(d.name).width-4,X(d.x)+8),Z(d.z)-9);
  ctx.save();ctx.translate(X(p.x),Z(p.z));ctx.rotate(-viewAngle);ctx.fillStyle='#a4d6c6';ctx.beginPath();ctx.moveTo(0,-8);ctx.lineTo(5,6);ctx.lineTo(0,3);ctx.lineTo(-5,6);ctx.fill();ctx.restore();
- ctx.fillStyle='#f3e2bb';ctx.fillText('N ↑',12,22);drawSurveyRule(ctx,w,scale);
+ ctx.fillStyle='#f3e2bb';ctx.fillText('N ↑',12,22);ctx.font='14px Register, sans-serif';ctx.fillStyle='#d2c59a';ctx.fillText('Contours  '+contourInterval+' paces',12,42);drawSurveyRule(ctx,w,scale);
  function bearings(point){
   const east=Math.round(point.x-origin.x),north=Math.round(origin.z-point.z);
   return Math.abs(east)+(east<0?'W':'E')+'  '+Math.abs(north)+(north<0?'S':'N');
