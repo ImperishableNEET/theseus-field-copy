@@ -1,0 +1,309 @@
+'use strict';
+let rig, guardBlend=0, gait=0, gaitWeight=0, proneBlend=0, shieldKick=0;
+function taper(parent,x,y,z,top,bottom,height,depth,color,sides=8){
+ const m=mesh(geo(['taper',top,bottom,height,sides].join('/'),()=>new THREE.CylinderGeometry(top,bottom,height,sides)),color,x,y,z,parent);
+ m.scale.z=depth;return m;
+}
+// Tailor each articulated limb as a single painted shell. Adjacent bands share
+// a ring. Only the two exposed ends need a cap, even when the knee bends.
+function limbShell(parent,name,rings,depth){
+ headPart(parent,name,(tri,quad)=>{
+  const sides=8,loops=rings.map(([y,r])=>Array.from({length:sides},(_,i)=>{
+   const a=i*Math.PI*2/sides;
+   return [Math.sin(a)*r,y,Math.cos(a)*r*depth];
+  }));
+  for(let row=0;row<loops.length-1;row++)for(let i=0;i<sides;i++){
+   const n=(i+1)%sides,lo=loops[row],hi=loops[row+1];
+   quad(lo[i],lo[n],hi[n],hi[i],rings[row][2],[lo[i][0]+lo[n][0],0,lo[i][2]+lo[n][2]]);
+  }
+  const bottom=loops[0],top=loops.at(-1);
+  for(let i=1;i<sides-1;i++){
+   tri(bottom[0],bottom[i],bottom[i+1],rings[0][2],[0,-1,0]);
+   tri(top[0],top[i],top[i+1],rings.at(-2)[2],[0,1,0]);
+  }
+ });
+}
+function kite(parent,w,h,thick,color,z){
+ const geometry=geo(['kite',w,h,thick].join('/'),()=>{
+ const s=new THREE.Shape();s.moveTo(0,h*.51);s.lineTo(-w*.5,h*.33);s.lineTo(-w*.45,-h*.13);s.quadraticCurveTo(-w*.3,-h*.33,0,-h*.5);s.quadraticCurveTo(w*.3,-h*.33,w*.45,-h*.13);s.lineTo(w*.5,h*.33);s.closePath();
+ return new THREE.ExtrudeGeometry(s,{depth:thick,bevelEnabled:false,curveSegments:2});
+ });
+ return mesh(geometry,color,0,0,z,parent);
+}
+// Each joint is a rigid display list. Static buckles and painted panels are
+// folded into that list; eyes, cloth morphs, heraldry and moving pivots stay live.
+function packHeroJoints(pivots){
+ const mobile=new Set(pivots);
+ for(const [number,joint] of pivots.entries()){
+  const parts=[];
+  function visit(parent){
+   for(const child of parent.children){
+    if(mobile.has(child))continue;
+    if(child.isMesh&&!child.material.map&&!child.morphTargetInfluences)parts.push(child);
+    visit(child);
+   }
+  }
+  visit(joint);if(parts.length<2)continue;
+  const geometry=geo('surveyor joint/'+number,()=>{
+   joint.updateWorldMatrix(true,true);
+   const inverse=joint.matrixWorld.clone().invert(),local=new THREE.Matrix4();
+   const position=[],color=[],index=[],v=new THREE.Vector3(),tint=new THREE.Color();
+   for(const part of parts){
+    local.multiplyMatrices(inverse,part.matrixWorld);
+    const g=part.geometry,attr=g.attributes.position,paint=g.attributes.color,base=position.length/3;
+    for(let i=0;i<attr.count;i++){
+     v.fromBufferAttribute(attr,i).applyMatrix4(local);position.push(v.x,v.y,v.z);
+     tint.copy(part.material.color);
+     if(paint){tint.r*=paint.getX(i);tint.g*=paint.getY(i);tint.b*=paint.getZ(i)}
+     color.push(tint.r,tint.g,tint.b);
+    }
+    for(let i=0,n=g.index?.count??attr.count;i<n;i++)index.push(base+(g.index?g.index.getX(i):i));
+   }
+   const packed=new THREE.BufferGeometry();
+   packed.setAttribute('position',new THREE.Float32BufferAttribute(position,3));
+   packed.setAttribute('color',new THREE.Float32BufferAttribute(color,3));
+   packed.setIndex(index);packed.computeVertexNormals();return packed;
+  });
+  for(const part of parts)part.removeFromParent();
+  joint.add(new THREE.Mesh(geometry,carvedHeadMaterial));
+ }
+}
+function makeHero(x,z){
+ hero=group(x,0,z);carryLantern();gait=guardBlend=gaitWeight=proneBlend=shieldKick=0;swing=0;
+ const skin=0xedb788,moss=0x58884b,leather=0x514338;
+ const body=group(0,.86,0,hero),chest=group(0,0,0,body),head=group(0,.74,0,chest);
+ taper(chest,0,.562,.006,.112,.126,.22,.86,0xb68465);
+ const knees=[],hips=[],boots=[],arms=[],elbows=[];
+ const {hem,panels}=makeFieldCoat(chest,body);
+ box(0,.107,-.226,.125,.073,.031,0xcfad69,body);
+ box(0,.107,-.244,.075,.034,.012,0x775838,body);
+ for(const side of [-1,1]){
+ const hip=group(side*.16,-.12,0,body),knee=group(0,-.36,0,hip),boot=group(0,-.34,0,knee);
+ limbShell(hip,'Trouser and knee',[[-.368,.102,skin],[-.253,.105,0x46565e],[-.195,.14,0x526067],[.015,.152]],1.03);
+ limbShell(knee,'Boot shaft',[[-.307,.108,0x49433e],[-.193,.124,0xa08a71],[-.160,.128,leather],
+  [-.083,.135,0x665341],[.007,.144]],.97);
+ rock(0,-.002,-.066,.145,.111,.23,0x4c4540,boot);
+ box(0,-.076,-.064,.222,.056,.298,0x493328,boot);boots.push(boot);
+ hips.push(hip);knees.push(knee);
+ const arm=group(side*.34,.49,-.01,chest),elbow=group(0,-.255,0,arm);
+ limbShell(arm,'Sleeve and cuff',[[-.24,.115,0xb6aa83],[-.17,.135,moss],[.04,.16]],.92);
+ taper(elbow,0,-.13,0,.099,.085,.27,.92,0x82563a,6);rock(0,-.26,-.02,.105,.11,.108,skin,elbow);
+ arms.push(arm);elbows.push(elbow);
+ }
+ const {eyes,hat,pin}=makeCarvedHead(head);
+ // Both props attach to the hands. The guard hangs vertically as the elbow bends.
+ const shield=group(0,-.26,-.09,elbows[0]);shield.name='Forward shield';
+ kite(shield,.64,.78,.07,0xc5b48a,-.05);kite(shield,.54,.66,.025,0x43546a,-.081);
+ paintReedShield(shield);
+ rock(0,-.235,-.092,.030,.032,.018,0xceb77a,shield);
+ sword=group(0,-.265,-.03,elbows[1]);box(0,0,-.12,.08,.09,.27,leather,sword);box(0,0,-.255,.33,.07,.08,0xbda36c,sword);
+ forgedBlade(sword);rock(0,0,.041,.064,.052,.068,0xab8751,sword);
+ for(const side of [-1,1]){
+  box(side*.132,-.012,-.261,.101,.047,.093,0x96784e,sword).rotation.y=side*.41;
+ }
+
+ packHeroJoints([body,chest,head,hat,pin,hem,...hips,...knees,...boots,...arms,...elbows,shield,sword,
+  ...eyes.flatMap(eye=>[eye.socket,eye.iris])]);
+ rig={body,chest,head,hat,hem,panels,pin,hips,knees,boots,arms,elbows,shield,eyes,
+  contacts:hips.map(()=>({held:false,x:0,z:0,yaw:0,goal:new THREE.Vector3()})),cut:0,speed:0,capDrag:0,clothDrag:0,lastX:x,lastZ:z,forward:1,lateral:0,
+  lastFacing:hero.rotation.y,neckTurn:0,hold:0,still:0,eyeAngle:0,blinkClock:0,blinkIndex:0};animateHero(0,0,false);
+}
+function guarding(){return keys.has('f')&&swing<=0&&!isPinned()}
+function animateFace(dt,moving,attack){
+ const r=rig,head=r.head;
+ const angle=hero.rotation.y-r.lastFacing;
+ const turn=Math.atan2(Math.sin(angle),Math.cos(angle));
+ r.lastFacing=hero.rotation.y;
+ const atEase=!moving&&!guarding()&&!swing&&!isPinned();
+ r.still=atEase?r.still+dt:0;
+ if(dt>0&&Math.abs(turn)>dt*8){
+  r.neckTurn=THREE.MathUtils.clamp(r.neckTurn-turn,-.77,.77);
+  r.hold=.095;
+ }
+ r.hold=Math.max(0,r.hold-dt);
+ // During a turn the eyes acquire the next heading before the neck catches up.
+ // At rest the gaze settles just past the camera if it enters the surveyor's visual field.
+ const toCamera=Math.atan2(hero.position.x-camera.position.x,hero.position.z-camera.position.z)-hero.rotation.y;
+ const bearing=Math.atan2(Math.sin(toCamera),Math.cos(toCamera));
+ const visible=Math.abs(bearing)<1.45;
+ const settled=THREE.MathUtils.smoothstep(r.still,.65,1.5);
+ const restAngle=visible?THREE.MathUtils.clamp(bearing*.58+.09,-.54,.54):.26;
+ if(r.hold===0)r.neckTurn+=(restAngle*settled-r.neckTurn)*(1-Math.exp(-dt*(moving?5.8:3.1)));
+ const focus=visible?THREE.MathUtils.clamp(bearing-r.neckTurn+.12,-.8,.8):.19;
+ const eyeTarget=settled*focus-(1-settled)*r.neckTurn;
+ r.eyeAngle+=(eyeTarget-r.eyeAngle)*(1-Math.exp(-dt*21));
+ head.rotation.y=r.neckTurn+.037*Math.sin(gait)*gaitWeight-.16*attack;
+ head.rotation.x=.06*gaitWeight-.13*guardBlend+.042*settled;
+ head.rotation.z=.023*settled;
+ const intervals=[4.9,7.2,3.7,6.4];
+ r.blinkClock+=dt;
+ const blink=r.blinkClock-intervals[r.blinkIndex];
+ for(const [i,eye] of r.eyes.entries()){
+  const t=blink-i*.022;
+  const shut=t<0?0:t<.058?t/.058:Math.max(0,1-(t-.058)/.116);
+  eye.socket.scale.y=1-.96*shut;
+  eye.iris.position.x=-.027*r.eyeAngle;
+ }
+ if(blink>.21){r.blinkClock=0;r.blinkIndex=(r.blinkIndex+1)%intervals.length}
+ // A shallow breath subsides into a held pose between cycles.
+ const breath=Math.sin(Math.min(r.still%4.7,2.7)*Math.PI/2.7);
+ r.body.position.y+=.018*breath*settled;
+ return settled;
+}
+// Author the ankle trajectory in the hip frame, but keep the sole in world space
+// throughout stance. A pivot can then swing the belt around the planted boot.
+const bootOffset=new THREE.Vector3(),bootAim=new THREE.Quaternion(),legOrientation=new THREE.Quaternion();
+const bootAngles=new THREE.Euler(0,0,0,'YXZ');
+function plotBoot(i,run,strideLength,ground,dt){
+ const r=rig,contact=r.contacts[i],side=i===0?-1:1,weight=gaitWeight*(1-proneBlend);
+ const phase=(gait/(Math.PI*2)+.25+i*.5)%1;
+ const reach=(.34+.155*run)*(1-.48*guardBlend),plant=2*reach/strideLength;
+ const stance=phase<plant;
+ let z,pitch,lift=0;
+ if(stance){
+  const t=phase/plant;
+  z=(2*t-1)*reach;
+  pitch=(1-blendAt(t,0,.23))*.19-blendAt(t,.73,1)*(.33+.16*run);
+ }else{
+  const t=(phase-plant)/(1-plant);
+  // Toe-off, a high folded knee, then a fast forward swing and a low reach.
+  const pass=blendAt(t,.08,.89);
+  z=reach*(1-2*pass)+(.08+.10*run)*Math.sin(t*Math.PI*2);
+  const arc=Math.sin(Math.PI*Math.pow(t,.79));
+  lift=(.12+.24*run)*arc*arc;
+  pitch=-(.33+.16*run)*(1-blendAt(t,.15,.54))+.19*blendAt(t,.59,.91);
+ }
+ z*=weight;pitch*=weight*r.forward;
+ let x=r.hips[i].position.x+side*Math.max(-.098,-side*z*r.lateral)+side*.22*lift*Math.abs(r.lateral);
+ z*=r.forward;
+ const s=Math.sin(hero.rotation.y),c=Math.cos(hero.rotation.y),p=hero.position;
+ const grounded=phaseIsGrounded();
+ if(!stance)contact.unloaded=false;
+ // When a new travel direction takes the hip beyond the old toe, push off
+ // early. Carry that departure pose into the swing instead of dragging the toe.
+ if(contact.held&&stance){
+  const dx=contact.x-p.x,dz=contact.z-p.z;
+  const radial=Math.hypot(c*dx-s*dz-r.body.position.x-r.hips[i].position.x,s*dx+c*dz);
+  if(radial>.58&&Math.abs(r.cut)>.23){
+   contact.unloaded=true;contact.release=0;
+   contact.releaseX=c*dx-s*dz-x;contact.releaseZ=s*dx+c*dz-z+.064;
+  }
+ }
+ const held=stance&&grounded&&weight>.32&&!contact.unloaded;
+ if(contact.release!==undefined){
+  contact.release+=dt;
+  const t=Math.min(1,contact.release/.13),fade=1-blendAt(t,0,1);
+  x+=contact.releaseX*fade;z+=contact.releaseZ*fade;
+  lift+=.14*Math.sin(Math.PI*t);pitch-=.28*Math.sin(Math.PI*t);
+  if(t===1)contact.release=undefined;
+ }
+ // The anchor is the projected centre of the sole, slightly forward of the ankle.
+ bootOffset.set(0,-.104,-.064).applyAxisAngle(bootPitchAxis,pitch);
+ if(held&&!contact.held){
+  const tread=z+bootOffset.z;
+  contact.x=p.x+c*x+s*tread;contact.z=p.z-s*x+c*tread;contact.yaw=hero.rotation.y;
+ }
+ contact.held=held;
+ const yaw=held?THREE.MathUtils.clamp(arcDelta(contact.yaw,hero.rotation.y),-1.4,1.4):0;
+ if(held){
+  const dx=contact.x-p.x,dz=contact.z-p.z;
+  x=c*dx-s*dz-bootOffset.z*Math.sin(yaw);
+  z=s*dx+c*dz-bootOffset.z*Math.cos(yaw);
+ }
+ const tx=held?contact.x:p.x+c*x+s*z,tz=held?contact.z:p.z-s*x+c*z;
+ const rise=grounded&&weight>.02?THREE.MathUtils.clamp(sandHeight(tx,tz)-ground,-.20,.20):0;
+ const roll=Math.max(0,-Math.sin(pitch)*.21,Math.sin(pitch)*.084);
+ contact.goal.set(x,.104+roll+lift*weight+rise,z);
+ contact.pitch=pitch;contact.localYaw=yaw;
+}
+const bootPitchAxis=new THREE.Vector3(1,0,0);
+function solveBoot(i){
+ const r=rig,contact=r.contacts[i],hip=r.hips[i],knee=r.knees[i],boot=r.boots[i];
+ // Account for the moving pelvis before solving the two rigid leg bones.
+ const goal=bootOffset.copy(contact.goal).sub(r.body.position);
+ legOrientation.copy(r.body.quaternion).invert();goal.applyQuaternion(legOrientation).sub(hip.position);
+ const down=Math.max(.105,-goal.y),radialDown=Math.hypot(down,goal.x),z=goal.z;
+ const d=THREE.MathUtils.clamp(Math.hypot(radialDown,z),.10,.69995);
+ const upper=.36,lower=.34;
+ const bend=Math.acos(THREE.MathUtils.clamp((d*d-upper*upper-lower*lower)/(2*upper*lower),-1,1));
+ const lead=Math.acos(THREE.MathUtils.clamp((d*d+upper*upper-lower*lower)/(2*d*upper),-1,1));
+ hip.rotation.order='ZXY';
+ hip.rotation.x=THREE.MathUtils.lerp(Math.atan2(-z,radialDown)+lead,.30,proneBlend);
+ hip.rotation.z=Math.atan2(goal.x,down)*(1-proneBlend);
+ knee.rotation.x=THREE.MathUtils.lerp(-bend,-.44,proneBlend);
+ legOrientation.copy(r.body.quaternion).multiply(hip.quaternion).multiply(knee.quaternion).invert();
+ bootAim.setFromEuler(bootAngles.set(contact.pitch,contact.localYaw,0,'YXZ'));
+ boot.quaternion.copy(legOrientation).multiply(bootAim);
+}
+function phaseIsGrounded(){return phase==='desert'&&!isPinned()}
+function animateHero(dt,distance,running){
+ const r=rig,{body,chest,hat,hem,arms,elbows,shield}=r;
+ const ease=1-Math.exp(-dt*14),moving=distance>.0001;
+ const actual=dt>0?Math.min(distance/dt,12):0;
+ const dx=hero.position.x-r.lastX,dz=hero.position.z-r.lastZ,travel=Math.hypot(dx,dz);
+ r.lastX=hero.position.x;r.lastZ=hero.position.z;
+ if(moving&&travel>0&&travel<1){
+  const yaw=hero.rotation.y,c=Math.cos(yaw),s=Math.sin(yaw);
+  r.forward=(-s*dx-c*dz)/travel;r.lateral=(c*dx-s*dz)/travel;
+ }
+ r.speed+=(actual-r.speed)*(1-Math.exp(-dt*11));
+ const run=blendAt(r.speed,4.95,8.25);
+ guardBlend+=((guarding()?1:0)-guardBlend)*ease;
+ proneBlend+=((isPinned()?1:0)-proneBlend)*(1-Math.exp(-dt*9));
+ gaitWeight+=((moving?1:0)-gaitWeight)*ease;
+ const strideLength=2.85+1.95*run;
+ if(distance<1)gait+=distance*(Math.PI*2)/strideLength;
+ shieldKick=Math.max(0,shieldKick-dt*4);
+ const weight=gaitWeight*(1-proneBlend),stride=Math.sin(gait)*weight,load=Math.sin(gait*2)*weight;
+ const guard=1-.72*guardBlend,attack=swing?Math.sin((.32-swing)/.32*Math.PI):0;
+ const turn=dt>0?THREE.MathUtils.clamp(arcDelta(hero.rotation.y,r.lastFacing)/(dt*10),-1,1):0;
+ r.cut+=(turn*run-r.cut)*(1-Math.exp(-dt*(Math.abs(turn)>.2?19:7)));
+ const beat=(gait/(2*Math.PI)+.25)*2;
+ const compression=Math.cos((beat-.17)*Math.PI*2);
+ body.position.set((Math.sin(gait+.23)*(.049+.039*run)-r.cut*.079)*weight,
+  .855+weight*(-.062-.031*compression)+run*weight*(-.012-.056*compression)-.092*guardBlend-.55*proneBlend-.082*Math.abs(r.cut),0);
+ body.rotation.set(-.05*guardBlend+1.48*proneBlend,.19*attack,.05*guardBlend);
+ chest.rotation.set(-(.075+.19*run)*weight*r.forward+.085*Math.abs(r.cut),
+  -(.09+.15*run)*stride*guard*r.forward-.16*r.cut,.045*Math.cos(gait)*weight-.12*r.lateral*weight+.31*r.cut);
+ r.coatTurn=THREE.MathUtils.lerp(r.coatTurn||0,turn,1-Math.exp(-dt*(turn?16:6)));
+ animateFace(dt,moving,attack);
+ const lag=1-Math.exp(-dt*9);
+ r.capDrag+=((.13*run+.066*Math.sin(gait*2-.5))*weight-r.capDrag)*lag;
+ r.clothDrag+=((.12+.10*run)*stride-r.clothDrag)*(1-Math.exp(-dt*15));
+ hat.rotation.x=.30*r.capDrag+.012*Math.sin(elapsed*2.2)*(1-blendAt(r.still,.65,1.5));
+ if(r.pin){
+  if(swing>0)r.pinRecovery=0;
+  else if(r.pinRecovery!==undefined){
+   r.pinRecovery+=dt;
+   if(r.pinRecovery>=.33){r.pin.rotation.z=0;r.pinRecovery=undefined}
+   else r.pin.rotation.z=.25*Math.sin(r.pinRecovery/.33*Math.PI*4)*Math.exp(-r.pinRecovery*8);
+  }
+ }
+ hem.rotation.set((.05+.08*run)*weight-.05*load,-r.clothDrag-.18*r.coatTurn,.065*stride);
+ // Dwell at the two readable cloth poses. The passing leg drives a quick crossover.
+ const sweep=Math.sin(gait-.52);
+ const clothPose=2*THREE.MathUtils.smoothstep(sweep,-.60,.60)-1;
+ r.panels.forEach((panel,i)=>{
+  const side=i===0?-1:1;
+  const opening=weight*THREE.MathUtils.clamp(.13+.32*run+side*((.18+.31*run)*clothPose+.57*r.coatTurn),0,1);
+  const current=panel.morphTargetInfluences[0];
+  panel.morphTargetInfluences[0]+=(opening-current)*(1-Math.exp(-dt*(opening>current?24:13)));
+ });
+ const ground=phaseIsGrounded()&&weight>.02?sandHeight(hero.position.x,hero.position.z):0;
+ for(let i=0;i<2;i++)plotBoot(i,run,strideLength,ground,dt);
+ // Load the stance knee on a hard cut rather than dragging an unreachable sole.
+ for(let i=0;i<2;i++)if(r.contacts[i].held){
+  const target=r.contacts[i].goal,hip=r.hips[i].position;
+  const radial=Math.hypot(target.x-body.position.x-hip.x,target.z);
+  const extension=Math.sqrt(Math.max(.12,.697*.697-radial*radial));
+  body.position.y=Math.min(body.position.y,target.y-hip.y+extension);
+ }
+ solveBoot(0);solveBoot(1);
+ // Keep the shield heavy at the left wrist. The sword hand trails the shoulder.
+ const free=Math.sin(gait-.32)*weight,shieldArm=Math.sin(gait-.14)*weight;
+ arms[0].rotation.set(.48-shieldArm*(.18+.10*run)*guard+.73*guardBlend-.4*shieldKick,0,.08+.12*guardBlend);
+ elbows[0].rotation.x=.51+.28*guardBlend+.035*free;
+ shield.rotation.set(-arms[0].rotation.x-elbows[0].rotation.x,.2-.16*guardBlend,-.06);
+ arms[1].rotation.set(.3+free*(.40+.26*run)*guard+attack*.97,-attack*1.85,-.09-attack*.28);
+ elbows[1].rotation.x=.42+run*weight*.25-.10*stride+attack*.31;sword.rotation.x=-.62-attack*.22;
+}

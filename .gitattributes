@@ -1,0 +1,9 @@
+* text=auto
+three.min.js -text
+three-LICENSE.txt -text
+lettering/*-OFL.txt -text
+*.woff binary
+*.png binary
+*.fc32 binary
+*.rom binary
+machine/vendor/* -text

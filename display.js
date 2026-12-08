@@ -1,0 +1,175 @@
+'use strict';
+// Fictional display profile. Keep low-bit output in display space so dim rooms retain detail.
+const cartridgeBuffer=new THREE.WebGLRenderTarget(1,1,{minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter});
+const sparePicture=cartridgeBuffer.clone();
+let currentPicture=cartridgeBuffer,previousActor=null,previousYaw=0,previousTime=0;
+const previousView=new THREE.Quaternion(),previousPosition=new THREE.Vector3();
+const displayScene=new THREE.Scene(),displayCamera=new THREE.Camera();
+const screenInk=document.createElement('canvas'),inkContext=screenInk.getContext('2d');
+const inkTexture=new THREE.CanvasTexture(screenInk);
+inkTexture.generateMipmaps=false;inkTexture.minFilter=inkTexture.magFilter=THREE.LinearFilter;
+inkTexture.colorSpace=THREE.SRGBColorSpace;
+const screenIcons=new Image();
+screenIcons.src='data:image/png;base64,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';
+let lastInkKey=null,freezeActor=null,inkRevision=0;
+const cappedFrameRate=30,presentationPeriod=1000/cappedFrameRate;
+let uncapPicture=false,nextPicture=null,showRateSwitch=false;
+try{uncapPicture=localStorage.getItem('return-copy-043-free-refresh')==='1'}catch{}
+const formatKey='theseus-picture-format';
+let widePicture=false,frameBounds;
+try{widePicture=localStorage.getItem(formatKey)==='wide'}catch{}
+const formatButton=document.createElement('button');
+formatButton.type='button';formatButton.id='picture-format';formatButton.hidden=true;
+document.getElementById('level-select').after(formatButton);
+function syncPictureFormat(){
+ document.documentElement.classList.toggle('wide-picture',widePicture);
+ formatButton.textContent='Screen format · '+(widePicture?'Widescreen':'4:3');
+}
+syncPictureFormat();
+formatButton.onclick=()=>{
+ widePicture=!widePicture;
+ try{localStorage.setItem(formatKey,widePicture?'wide':'4:3')}catch{}
+ syncPictureFormat();resize();
+};
+// DOM controls and text ranges report window coordinates; the ink plane starts at the picture edge.
+function screenRect(node){
+ const b=node.getBoundingClientRect();
+ return new DOMRect(b.x-frameBounds.x,b.y-frameBounds.y,b.width,b.height);
+}
+const rateButton=document.createElement('button');
+rateButton.id='picture-rate';rateButton.type='button';rateButton.hidden=true;
+document.getElementById('wander').after(rateButton);
+function syncRateSwitch(){
+ rateButton.hidden=!showRateSwitch||(overlay!=='title'&&overlay!=='pause');
+ rateButton.textContent=uncapPicture?'Frame rate · Free':'Frame rate · '+cappedFrameRate;
+ rateButton.setAttribute('aria-pressed',String(uncapPicture));
+ rateButton.setAttribute('aria-label','Uncap frame rate');
+}
+function togglePictureRate(){
+ uncapPicture=!uncapPicture;nextPicture=null;
+ try{localStorage.setItem('return-copy-043-free-refresh',uncapPicture?'1':'0')}catch{}
+ syncRateSwitch();
+}
+rateButton.onclick=togglePictureRate;
+window.addEventListener('keydown',e=>{
+ if(e.key!=='F8'||(overlay!=='title'&&overlay!=='pause'))return;
+ e.preventDefault();e.stopImmediatePropagation();
+ if(e.repeat)return;
+ showRateSwitch=true;togglePictureRate();rateButton.focus();
+});
+function presentCartridge(now){
+ if(!uncapPicture){
+  if(nextPicture===null)nextPicture=now;
+  // Carry the remainder across refreshes, including on 60 and 144 Hz displays.
+  if(now+.001<nextPicture)return;
+  nextPicture+=presentationPeriod*(1+Math.floor((now+.001-nextPicture)/presentationPeriod));
+ }
+ drawCartridge();
+}
+document.fonts.addEventListener('loadingdone',()=>inkRevision++);
+screenIcons.onload=()=>inkRevision++;
+function updateScreenInk(){
+ const w=frameBounds.width,h=frameBounds.height;
+ const key=[w,h,overlay,inkRevision,evaluationInkKey(),hudPlaneKey(),menuPlaneKey()].join('|');
+ if(key===lastInkKey)return;
+ // Typeset inside the active 4:3 television image, including on wide monitors.
+ const fine=overlay==='title'||overlay==='chart'||overlay==='evaluated';
+ const rows=fine?480:240,active=Math.min(w,h*4/3),left=(w-active)*.5;
+ const height=Math.min(h,rows),width=Math.max(1,Math.round(active*height/h));
+ if(screenInk.width!==width||screenInk.height!==height){inkTexture.dispose();screenInk.width=width;screenInk.height=height}
+ displayMaterial.uniforms.beamRows.value=Math.min(h,240);
+ displayMaterial.uniforms.inkSpan.value=active/w;
+ displayMaterial.uniforms.titleMatte.value=overlay==='title'?1:0;
+ inkContext.setTransform(width/active,0,0,height/h,-left*width/active,0);inkContext.clearRect(left,0,active,h);
+ paintMenuPlane(inkContext,w,h);paintHudPlane(inkContext,w,h);paintEvaluation(inkContext,w,h);
+ inkTexture.needsUpdate=true;lastInkKey=key;
+}
+const displayMaterial=new THREE.ShaderMaterial({
+ uniforms:{rgb555:{value:window.fieldKernels?1:0},beamRows:{value:240},inkSpan:{value:1},titleMatte:{value:0},ink:{value:inkTexture},inPause:{value:0},wash:{value:0},frame:{value:cartridgeBuffer.texture},past:{value:sparePicture.texture},trail:{value:0},width:{value:640},rows:{value:360},outputRows:{value:720}},depthTest:false,depthWrite:false,
+ vertexShader:'varying vec2 pixelUV; void main(){pixelUV=uv;gl_Position=vec4(position.xy,0.,1.);}',
+ fragmentShader:`uniform sampler2D frame,past,ink;uniform float rgb555,trail,inPause,wash,inkSpan,titleMatte;uniform float width,rows,outputRows,beamRows;varying vec2 pixelUV;
+ float bayer2(vec2 p){p=mod(p,2.);return p.x*2.+p.y*3.-4.*p.x*p.y;}
+ void main(){
+ vec2 grid=vec2(width,rows);
+ vec2 texel=pixelUV*grid-.5;
+ vec2 blend=smoothstep(vec2(.18,.26),vec2(.82,.74),fract(texel));
+ vec2 tap=(floor(texel)+blend+.5)/grid;
+ vec3 c=texture2D(frame,tap).rgb;
+ if(trail>0.)c=mix(c,texture2D(past,tap).rgb,trail);
+ float grey=dot(c,vec3(.25,.60,.15));
+ c=mix(c,mix(c,grey*vec3(1.05,.96,.78),.59),inPause);
+ c=mix(c,vec3(.67,.57,.40),wash);
+ float inkX=(pixelUV.x-.5)/inkSpan+.5;
+ vec4 letters=texture2D(ink,vec2(clamp(inkX,0.,1.),pixelUV.y));
+ if(titleMatte>.5&&(inkX<0.||inkX>1.))letters=vec4(.003,.004,.007,1.);
+ c=mix(c,letters.rgb,letters.a);
+ c=mix(12.92*c,1.055*pow(max(c,vec3(0.)),vec3(1./2.4))-.055,step(vec3(.0031308),c));
+ float t=(4.*bayer2(floor(pixelUV*grid))+bayer2(floor(pixelUV*grid/2.))+.5)/16.;
+ vec3 color=mix(c,floor(clamp(c,0.,1.)*63.+t)/63.,.22);
+ if(rgb555>.5)color=floor(clamp(c,0.,1.)*31.+.5)/31.;
+ float luminance=dot(c,vec3(.2126,.7152,.0722));
+ float trough=.5+.5*cos(6.2831853*pixelUV.y*beamRows);
+ float resolved=smoothstep(1.45,2.8,outputRows/beamRows);
+ // Bright phosphor broadens the beam. Fade the gaps before the output aliases.
+ float beam=1.-resolved*mix(.14,.045,luminance)*trough*trough;
+ gl_FragColor=vec4(color*beam,1.);
+ }`
+});
+cartridgeBuffer.texture.colorSpace=THREE.SRGBColorSpace;
+sparePicture.texture.colorSpace=THREE.SRGBColorSpace;
+// The target stores sRGB. Sampling decodes it back to linear before the DAC pass.
+displayScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2,2),displayMaterial));
+function drawCartridge(){
+ updatePictureMode();
+ updateScreenInk();
+ const frozen=overlay==='pause'||overlay==='chart';
+ if(window.fieldSurface){
+  const flash=document.getElementById('wash').getAnimations()[0];
+  const wash=flash?Number(flash.effect.getKeyframes()[0].opacity)*(1-(flash.effect.getComputedTiming().progress??1)):0;
+  window.fieldSurface.picture(scene,camera,THREE,screenInk,{
+   phase,overlay,widePicture,lakeHorizon,revision:lastInkKey,wash,elapsed,actor:hero,
+   frameWidth:frameBounds.width,frameHeight:frameBounds.height
+  });
+  document.documentElement.classList.add('signal-ready');return;
+ }
+ const uniforms=displayMaterial.uniforms;
+ uniforms.trail.value=0;
+ if(!frozen||freezeActor!==hero){
+  const old=currentPicture;
+  currentPicture=old===cartridgeBuffer?sparePicture:cartridgeBuffer;
+  const field=phase==='desert'&&!overlay&&!evaluationLand?.activeSight;
+  const dt=elapsed-previousTime;
+  if(field&&hero===previousActor&&dt>0&&dt<.085&&previousPosition.distanceTo(camera.position)<1.4){
+   const pan=previousView.angleTo(camera.quaternion),turn=Math.abs(arcDelta(hero.rotation.y,previousYaw));
+   if(pan<.25&&turn<.8){
+    const motion=Math.max(pan/dt,turn/dt*.23);
+    uniforms.trail.value=.105*THREE.MathUtils.smoothstep(motion,.9,2.7);
+   }
+  }
+  previousActor=field?hero:null;previousYaw=hero?.rotation.y||0;previousTime=elapsed;
+  previousView.copy(camera.quaternion);previousPosition.copy(camera.position);
+  uniforms.frame.value=currentPicture.texture;uniforms.past.value=old.texture;
+  renderer.setRenderTarget(currentPicture);renderer.render(scene,camera);
+ }
+ freezeActor=frozen?hero:null;
+ displayMaterial.uniforms.inPause.value=frozen?1:0;
+ const flash=document.getElementById('wash').getAnimations()[0];
+ displayMaterial.uniforms.wash.value=flash?Number(flash.effect.getKeyframes()[0].opacity)*(1-(flash.effect.getComputedTiming().progress??1)):0;
+ renderer.setRenderTarget(null);renderer.render(displayScene,displayCamera);
+ if(!document.documentElement.classList.contains('signal-ready'))document.documentElement.classList.add('signal-ready');
+}
+let flameFrames;
+function flameSprite(){
+ if(!flameFrames)flameFrames=Array.from({length:4},(_,f)=>{
+ const c=document.createElement('canvas');c.width=16;c.height=24;const ctx=c.getContext('2d');
+ for(let y=1;y<23;y++){
+ const t=(y-1)/21,width=Math.sin(Math.PI*Math.pow(t,1.7))*(4.3+f*.19)+.29;
+ const mid=7.5+Math.sin(t*7+f*1.57)*(1-t)*2.5;
+ for(let x=1;x<15;x++){const r=Math.abs(x-mid)/width;if(r>1)continue;
+ ctx.fillStyle=r>.78?'#bd502b':t>.47&&r<.42?'#fff0a2':r<.71?'#ffb74b':'#e57a35';ctx.fillRect(x,y,1,1);
+ }}
+ const tex=new THREE.CanvasTexture(c);tex.magFilter=THREE.NearestFilter;tex.colorSpace=THREE.SRGBColorSpace;
+ return new THREE.SpriteMaterial({map:tex,transparent:true,alphaTest:.45,depthWrite:false});
+ });
+ const f=new THREE.Sprite(flameFrames[0]);f.scale.set(.73,1.12,1);return f;
+}

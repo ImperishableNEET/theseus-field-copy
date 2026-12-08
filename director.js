@@ -1,0 +1,177 @@
+'use strict';
+// State chooses an opportunity. Each opportunity must supply its own evidence.
+const beats=['roam','listen','answer','stir','recover'];
+const beatWeights=[
+ [4,4,1,2,0],
+ [3,5,4,1,0],
+ [1,0,0,0,1],
+ [2,1,1,3,0],
+ [3,2,1,0,4]
+];
+let conductor=null;
+function startDirector(){
+ const memory=record.director??={mapSpots:[],retreats:0,feinted:false,encounters:[]};
+ conductor={beat:'roam',clock:0,next:12,still:0,travel:0,pressure:0,rest:0,quiet:0,
+  rng:(record.seed^0x371f218d)>>>0,home:hopper,guest:null,memory,
+  knock:null,listenUntil:0,away:false,returned:false,crouchRange:0,feint:null,trace:[]};
+ for(const spot of memory.mapSpots)if(spot.built)buildSeat(spot);
+}
+function knockAtDoor(){
+ const d=conductor;if(!d||phase!=='desert'||doorOpen)return;
+ const entry=passages.find(({latch})=>Math.hypot(hero.position.x-latch.x,hero.position.z-latch.z)<2.5);
+ if(!entry)return;
+ const id=entry.wet?'wood':'sand',now=d.clock,previous=d.knock;
+ tone(113,.08,'triangle');noise(.055,.019);
+ const patterns=d.memory.knocks??={};
+ if(previous?.id===id){
+  const gap=now-previous.time;
+  if(gap>=.32&&gap<=1.6){
+   const known=patterns[id];
+   if(known&&previous.returning&&Math.abs(known.gap-gap)<.22)d.pendingListen={id,time:now};
+   if(!known)patterns[id]={gap};
+   saveBasin();d.knock=null;return;
+  }
+ }
+ d.knock={id,time:now,returning:d.lastDoorVisit!==id};
+ d.lastDoorVisit=id;
+}
+function directorRoll(d){
+ d.rng=window.fieldKernels?.random(d.rng)??((Math.imul(d.rng,1664525)+1013904223)>>>0);
+ return d.rng/4294967296;
+}
+function rememberMapStop(){
+ const d=conductor;if(!d||phase!=='desert'||d.still<.35)return;
+ const p=hero.position,spots=d.memory.mapSpots;
+ let s=spots.find(s=>Math.hypot(s.x-p.x,s.z-p.z)<2.2);
+ if(!s){if(spots.length>=24)return;s={x:p.x,z:p.z,count:0,sin:0,cos:0};spots.push(s)}
+ if(s.built||s.count>=3||s.count&&!s.departed)return;
+ s.count++;s.sin+=Math.sin(hero.rotation.y);s.cos+=Math.cos(hero.rotation.y);s.departed=false;
+ saveBasin();
+}
+function seatPoint(s){
+ const a=Math.atan2(s.sin,s.cos);
+ // Leave the habitual standing spot open. The shallow backrest records facing.
+ return {x:s.x+.95*Math.sin(a),z:s.z+.95*Math.cos(a),a};
+}
+function buildSeat(s){
+ const {x,z,a}=seatPoint(s),g=group(x,sandHeight(x,z),z);g.rotation.y=a;
+ box(0,.56,0,1.65,.22,.76,0x9d9983,g,true);
+ for(const side of [-1,1])box(side*.54,.23,0,.29,.46,.55,0x777c69,g,true);
+ box(0,.82,.29,1.5,.36,.17,0x878b78,g,true);solid(x,z,1.6,.71,a);
+}
+function seatClear(s){
+ const {x,z,a}=seatPoint(s),c=Math.cos(a),sn=Math.sin(a);
+ if(passages.some(({latch})=>Math.hypot(x-latch.x,z-latch.z)<4))return false;
+ return [-.83,0,.83].every(u=>[-.4,0,.4].every(v=>canWalk(x+c*u+sn*v,z-sn*u+c*v)))&&lakeDistance(x,z)>.96;
+}
+function protectedGround(x,z){
+ return sites.some(s=>Math.hypot(x-s.x,z-s.z)<25)||Math.hypot(x-lakeside.center.x,z-lakeside.center.z)<58||
+ passages.some(({g})=>Math.hypot(x-g.position.x,z-g.position.z)<19);
+}
+const directorSight=new THREE.Vector3();
+function behindCamera(x,z){
+ const dx=x-camera.position.x,dz=z-camera.position.z;
+ camera.getWorldDirection(directorSight);
+ return dx*directorSight.x+dz*directorSight.z < -3;
+}
+function stageGuest(d){
+ if(d.guest||d.travel<12||protectedGround(hero.position.x,hero.position.z))return false;
+ for(const t of loadedTiles.values()){
+ const s=t.site;if(s?.kind!==3||d.memory.encounters.includes(s.id))continue;
+ const x=s.x+2,z=s.z+2,dist=Math.hypot(x-hero.position.x,z-hero.position.z);
+ if(dist<22||dist>75||!behindCamera(x,z)||!canWalk(x,z)||protectedGround(x,z)||Math.hypot(x+5,z-7)<40)continue;
+ d.guest=createHopper(x,z);d.memory.encounters.push(s.id);saveBasin();return true;
+ }
+ return false;
+}
+const lookoutTarget=new THREE.Vector3(),lookoutRay=new THREE.Raycaster();
+function canSeeTower(){
+ const origin=camera.position;
+ lookoutTarget.copy(towerBody.position);lookoutTarget.y+=35*towerBody.scale.y;
+ const length=lookoutTarget.distanceTo(origin);
+ lookoutTarget.sub(origin).normalize();
+ const facing=camera.getWorldDirection(directorSight);
+ const alignment=(lookoutTarget.x*facing.x+lookoutTarget.z*facing.z)/(Math.hypot(lookoutTarget.x,lookoutTarget.z)*Math.hypot(facing.x,facing.z));
+ if(alignment<.95)return false;
+ for(let t=4;t<length;t+=4)if(origin.y+t*lookoutTarget.y<sandHeight(origin.x+t*lookoutTarget.x,origin.z+t*lookoutTarget.z)+.1)return false;
+ lookoutRay.set(origin,lookoutTarget);lookoutRay.far=length;
+ const blocked=lookoutRay.intersectObjects(fieldCamera.nearby,false)[0];
+ return !blocked||blocked.object.parent===towerBody;
+}
+function observeLookout(d,dt,step){
+ const p=hero.position;
+ if(step>=1||d.rest>0||groundBiome(p.x,p.z)!=='wood'){
+  d.climb=null;return;
+ }
+ const h=p.y;
+ const c=d.climb??={low:h,high:h,walk:0,idle:0,gaze:0,spent:false};
+ if(h<c.low||c.high-h>1.2||c.idle>18){
+  d.climb={low:h,high:h,walk:0,idle:0,gaze:0,spent:false};return;
+ }
+ if(h>c.high+.12){c.high=h;c.idle=0}else c.idle+=dt;
+ c.walk+=step;
+ if(step>.001||c.spent||c.walk<2||h-c.low<1.3){c.gaze=0;return}
+ const toward=Math.atan2(p.x-peak.x,p.z-peak.z);
+ if(Math.abs(arcDelta(viewAngle,toward))>.32){c.gaze=0;return}
+ c.gaze+=dt;
+ if(c.gaze>=1.3){
+  if(canSeeTower()){
+   record.terrain.towerLooks=Math.min(8,(record.terrain.towerLooks||0)+1);
+   c.spent=true;saveBasin();
+  }
+  c.gaze=0;
+ }
+}
+function tickDirector(dt,oldX,oldZ){
+ const d=conductor,p=hero.position;
+ const step=Math.hypot(p.x-oldX,p.z-oldZ);
+ observeGroundChoice(d,step);observeLookout(d,dt,step);
+ d.clock+=dt;d.still=step>.001?0:d.still+dt;if(step<1)d.travel+=step;
+  if(d.lastDoorVisit&&!passages.some(({latch})=>Math.hypot(p.x-latch.x,p.z-latch.z)<8))d.lastDoorVisit=null;
+ if(d.pendingListen){
+  if(step>.01||d.clock-d.pendingListen.time>2)d.pendingListen=null;
+  else if(d.clock-d.pendingListen.time>.45){d.listenUntil=d.clock+7;d.pendingListen=null}
+ }
+ const homeDist=Math.hypot(p.x+5,p.z-7);
+ if(homeDist>22){d.away=true;d.returned=false}
+ if(homeDist<10&&d.away){d.returned=true;d.away=false}
+ if(d.guest){
+ const g=d.guest.root.position,dist=Math.hypot(p.x-g.x,p.z-g.z);
+ if(dist>95&&behindCamera(g.x,g.z)){world.remove(d.guest.root,d.guest.shadow);d.guest=null;hopper=d.home}
+ else hopper=dist<homeDist?d.guest:d.home;
+ }
+ const combat=['glide','wind','recoil','stun'].includes(hopper.state);
+ if(combat){
+ d.pressure=Math.min(1,d.pressure+dt*.24);
+ d.rest=Math.max(d.rest,15);d.beat='recover';
+ }else{d.pressure=Math.max(0,d.pressure-dt*.035);d.rest=Math.max(0,d.rest-dt)}
+ for(const s of d.memory.mapSpots)if(!s.departed&&Math.hypot(p.x-s.x,p.z-s.z)>8)s.departed=true;
+ if(d.feint){
+ const f=d.feint;f.t+=dt;
+ if(guarding()||f.t>=1.8||homeDist<4.35)f.back=true;
+ f.amount=THREE.MathUtils.clamp(f.amount+dt*(f.back?-2.2:1.6),0,1);
+ const h=d.home;h.root.position.x=f.x+f.dx*.55*f.amount;h.root.position.z=f.z+f.dz*.55*f.amount;
+ if(f.back&&f.amount===0)d.feint=null;
+ }
+ if(d.clock<d.next||d.clock<d.listenUntil)return;
+ const calm=!combat&&d.rest===0&&d.pressure<.46,seat=d.memory.mapSpots.find(s=>s.count>=3&&s.departed&&!s.built&&Math.hypot(p.x-s.x,p.z-s.z)>24&&behindCamera(s.x,s.z)&&seatClear(s));
+ const canFeint=d.returned&&!d.memory.feinted&&d.memory.retreats>=2&&homeDist>5.2&&homeDist<9&&d.still>=2&&!guarding()&&d.home.state==='wait';
+ const weights=beatWeights[beats.indexOf(d.beat)].slice();
+ weights[1]*=(d.still>2?3:1)*(1+d.pressure);
+ weights[2]*=calm&&(seat||canFeint)&&d.clock>=d.quiet?2:0;
+ weights[3]*=calm&&d.travel>=12&&!d.guest&&!protectedGround(p.x,p.z)&&homeDist>28?(1-d.pressure):0;
+ if(!calm){weights.fill(0);weights[4]=1}
+ let roll=directorRoll(d)*weights.reduce((a,b)=>a+b,0);
+ const next=beats[weights.findIndex(w=>(roll-=w)<0)]||'roam';
+ d.beat=next;let act='hold';
+ if(next==='answer'){
+ if(canFeint){
+ const h=d.home.root.position,l=Math.hypot(p.x-h.x,p.z-h.z)||1;
+ d.feint={x:h.x,z:h.z,dx:(p.x-h.x)/l,dz:(p.z-h.z)/l,t:0,amount:0,back:false};
+ d.memory.feinted=true;act='oasis-feint';
+ }else if(seat){buildSeat(seat);seat.built=true;act='map-seat'}
+ saveBasin();d.quiet=d.clock+55;
+ }else if(next==='stir'&&stageGuest(d)){act='pool-watcher';d.rest=18}
+ d.trace.push({time:Math.round(d.clock),beat:next,pressure:+d.pressure.toFixed(2),act});if(d.trace.length>32)d.trace.shift();
+ d.next=d.clock+8+directorRoll(d)*6;d.travel=0;
+}

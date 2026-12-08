@@ -1,0 +1,183 @@
+'use strict';
+
+// Paint the backdrop before rasterizing the world, then lay the cartridge's
+// lettering over the completed framebuffer. Both passes write native RGB555.
+class FieldOverlays {
+ constructor(raster) {
+  this.raster = raster;
+  this.images = new WeakMap();
+  this.horizons = new WeakMap();
+  this.back = new Uint16Array(raster.pixels.length);
+  this.linear = Float32Array.from({length:256}, (_,i) => {
+   const s = i/255;
+   return s <= .04045 ? s/12.92 : ((s+.055)/1.055)**2.4;
+  });
+  this.channel = Uint8Array.from({length:4097}, (_,i) => {
+   const n = i/4096;
+   return Math.round(31*(n <= .0031308 ? 12.92*n : 1.055*n**(1/2.4)-.055));
+  });
+ }
+
+ readImage(image,width,height) {
+  const canvas = document.createElement('canvas');
+  canvas.width=width; canvas.height=height;
+  const ctx=canvas.getContext('2d',{willReadFrequently:true});
+  ctx.drawImage(image,0,0,width,height);
+  return ctx.getImageData(0,0,width,height);
+ }
+
+ texture(texture) {
+  const image=texture?.image;
+  if(!image || image.complete===false || !(image.width && image.height)) return null;
+  let cached=this.images.get(image);
+  if(!cached || cached.version!==texture.version) {
+   cached={version:texture.version,picture:this.readImage(image,image.width,image.height)};
+   this.images.set(image,cached);
+  }
+  return cached.picture;
+ }
+
+ background(scene,camera,THREE,options={}) {
+  let horizon=options.lakeHorizon || this.horizons.get(scene);
+  let root=horizon;
+  while(root?.parent) root=root.parent;
+  if(root!==scene) {
+   horizon=null;
+   scene.traverseVisible?.(object=>{
+    if(object.material?.uniforms?.inlet && object.material.uniforms.wood) horizon=object;
+   });
+   if(horizon) this.horizons.set(scene,horizon);
+  }
+  let visible=!!horizon;
+  for(let obj=horizon;obj && visible;obj=obj.parent) visible=obj.visible!==false;
+  const u=visible && horizon.material.uniforms;
+  const strength=u?.strength?.value || 0;
+  const wood=strength && this.texture(u.wood.value), inlet=strength && this.texture(u.inlet.value);
+  const bg=scene.background;
+  const sky=this.texture(bg);
+  const color=bg?.isColor ? bg.getHex(THREE.SRGBColorSpace) : scene.fog?.color?.getHex(THREE.SRGBColorSpace) || 0;
+  const m=camera.matrixWorld.elements,p=camera.projectionMatrix.elements;
+  const tint=u?.tint?.value, bearing=u?.bearing?.value;
+  const key=[color,sky && bg.uuid,sky && bg.version,!!wood,!!inlet,wood && u.wood.value.uuid,inlet && u.inlet.value.uuid,
+   strength,tint?.r,tint?.g,tint?.b,bearing?.x,bearing?.y,!!scene.fog,m[0],m[1],m[2],m[4],m[5],m[6],m[8],m[9],m[10],p[0],p[5],p[8],p[9]].join('|');
+  if(this.backKey!==key) {
+   this.paintSky(sky,color,!!scene.fog,m,p);
+   if(wood || inlet) this.paintShore(wood,inlet,tint,bearing,strength,m,p);
+   this.backKey=key;
+  }
+  this.raster.pixels.set(this.back);
+ }
+
+ paintSky(sky,color,fog,m,p) {
+  const {width,height}=this.raster, output=this.back;
+  const r=color>>16,g=color>>8&255,b=color&255;
+  for(let y=0;y<height;y++) {
+   if(sky) {
+    const row=Math.min(sky.height-1,Math.floor((y+.5)*sky.height/height))*sky.width;
+    for(let x=0;x<width;x++) {
+     const i=4*(row+Math.floor((x+.5)*sky.width/width));
+     output[y*width+x]=(sky.data[i]>>3)<<10 | (sky.data[i+1]>>3)<<5 | sky.data[i+2]>>3;
+    }
+   } else {
+    // Keep the fog join at eye level; cool only the upper sky.
+    const elevation=m[5]*((1-2*(y+.5)/height+p[9])/p[5])-m[9];
+    const f=fog ? Math.min(1,Math.max(0,elevation))*0.13 : 0;
+    const pixel=(Math.round(r*(1-f))>>3)<<10 | (Math.round(g*(1-.65*f))>>3)<<5 | Math.round(b*(1-.24*f))>>3;
+    output.fill(pixel,y*width,(y+1)*width);
+   }
+  }
+ }
+
+ paintShore(wood,inlet,tint,bearing,strength,m,p) {
+  const {width,height}=this.raster,output=this.back;
+  const smooth=(a,b,v)=>{const t=Math.min(1,Math.max(0,(v-a)/(b-a)));return t*t*(3-2*t);};
+  const firstX=(-1+1/width+p[8])/p[0],step=2/(width*p[0]);
+  const dx=step*m[0],dy=step*m[1],dz=step*m[2];
+  const linear=this.linear,channel=this.channel;
+  for(let y=0;y<height;y++) {
+   const up=(1-2*(y+.5)/height+p[9])/p[5];
+   let rx=m[0]*firstX+m[4]*up-m[8], ry=m[1]*firstX+m[5]*up-m[9], rz=m[2]*firstX+m[6]*up-m[10];
+   const maxHorizontal=Math.max(Math.abs(rx),Math.abs(rx+dx*width))+Math.max(Math.abs(rz),Math.abs(rz+dz*width));
+   if(Math.max(ry,ry+dy*width)<-.03*maxHorizontal || Math.min(ry,ry+dy*width)>.30*maxHorizontal) continue;
+   for(let x=0;x<width;x++,rx+=dx,ry+=dy,rz+=dz) {
+    const elevation=ry/Math.sqrt(rx*rx+rz*rz);
+    if(!(elevation>-.03 && elevation<.30)) continue;
+    let woodAlpha=0,bankAlpha=0,wi=0,bi=0;
+    if(wood) {
+     let s=Math.abs(2*Math.atan2(rx,rz)/Math.PI)%2;
+     if(s>1) s=2-s;
+     wi=4*(Math.min(wood.width-1,s*wood.width|0)+wood.width*Math.max(0,Math.min(wood.height-1,(.60-2.6*elevation)*wood.height|0)));
+     woodAlpha=.74*smooth(-.03,.09,elevation)*(1-smooth(.17,.28,elevation));
+    }
+    const forward=rx*bearing.x+rz*bearing.y;
+    if(inlet && forward>.01) {
+     const s=.5+(-rx*bearing.y+rz*bearing.x)/(1.8*forward),t=(elevation+.025)/.32;
+     if(s>0 && s<1 && t<1) {
+      bi=4*((s*inlet.width|0)+inlet.width*Math.max(0,Math.min(inlet.height-1,(1-t)*inlet.height|0)));
+      bankAlpha=(inlet.data[bi+3]/255)*smooth(0,.065,s)*(1-smooth(.935,1,s))*smooth(-.008,.036,elevation)*(1-smooth(.96,1,t));
+     }
+    }
+    const a=bankAlpha*strength,b=woodAlpha*(1-bankAlpha)*strength,c=1-a-b;
+    const index=y*width+x, base=output[index];
+    let pixel=0;
+    for(let k=0;k<3;k++) {
+     const shift=10-k*5, background=(base>>shift)&31, tintChannel=k===0?tint.r:k===1?tint.g:tint.b;
+     const value=c*linear[(background<<3)|(background>>2)]+tintChannel*((inlet?a*linear[inlet.data[bi+k]]:0)+(wood?b*linear[wood.data[wi+k]]:0));
+     pixel|=channel[Math.min(4096,Math.max(0,Math.round(value*4096)))]<<shift;
+    }
+    output[index]=pixel;
+   }
+  }
+ }
+
+ hud(canvas,options={}) {
+  const {width,height,pixels}=this.raster;
+  const span=options.inkSpan ?? Math.min(1,(4/3)/((options.frameWidth || width)/(options.frameHeight || height)));
+  const w=Math.max(1,Math.min(width,Math.round(span*width))),left=(width-w)>>1;
+  const pause=options.inPause ?? (options.overlay==='pause' || options.overlay==='chart');
+  const wash=Math.min(1,Math.max(0,options.wash || 0));
+  const title=options.titleMatte ?? (options.overlay==='title');
+  if(pause || wash) {
+   const level=Math.round(wash*31),key=(pause?32:0)+level;
+   if(this.filterKey!==key) {
+    const table=this.filter || new Uint16Array(32768);
+    const f=level/31;
+    for(let i=0;i<table.length;i++) {
+     const r=this.linear[Math.round((i>>10)*255/31)],g=this.linear[Math.round((i>>5&31)*255/31)],b=this.linear[Math.round((i&31)*255/31)];
+     const gray=.25*r+.60*g+.15*b;
+     const rr=pause ? .41*r+.59*gray*1.05 : r;
+     const gg=pause ? .41*g+.59*gray*.96 : g;
+     const bb=pause ? .41*b+.59*gray*.78 : b;
+     table[i]=this.channel[Math.min(4096,Math.round(4096*(rr*(1-f)+.67*f)))]<<10 | this.channel[Math.round(4096*(gg*(1-f)+.57*f))]<<5 | this.channel[Math.round(4096*(bb*(1-f)+.4*f))];
+    }
+    this.filter=table; this.filterKey=key;
+   }
+   for(let i=0;i<pixels.length;i++) pixels[i]=this.filter[pixels[i]&32767];
+  }
+  if(!canvas?.width || !canvas.height) return;
+  const revision=options.revision ?? options.inkVersion;
+  if(revision==null || this.inkRevision!==revision || this.inkSource!==canvas || this.ink?.width!==w || this.ink?.height!==height) {
+   this.ink=this.readImage(canvas,w,height);
+   this.inkRevision=revision;this.inkSource=canvas;
+  }
+  const data=this.ink.data;
+  for(let y=0;y<height;y++) {
+   const row=y*width;
+   if(title && w<width) {
+    pixels.fill(0x0422,row,row+left); pixels.fill(0x0422,row+left+w,row+width);
+   }
+   for(let x=pause&&!title?0:left;x<(pause&&!title?width:left+w);x++) {
+    const i=4*(y*w+Math.max(0,Math.min(w-1,x-left))),alpha=data[i+3];
+    if(!alpha) continue;
+    const fg=(data[i]>>3)<<10 | (data[i+1]>>3)<<5 | data[i+2]>>3;
+    if(alpha===255) {pixels[row+x]=fg;continue;}
+    const bg=pixels[row+x],complement=255-alpha;
+    pixels[row+x]=Math.round(((fg>>10)*alpha+(bg>>10)*complement)/255)<<10 |
+     Math.round(((fg>>5&31)*alpha+(bg>>5&31)*complement)/255)<<5 |
+     Math.round(((fg&31)*alpha+(bg&31)*complement)/255);
+   }
+  }
+ }
+}
+if(typeof module!=='undefined' && module.exports) module.exports={FieldOverlays};
+if(typeof globalThis!=='undefined') globalThis.FieldOverlays=FieldOverlays;
