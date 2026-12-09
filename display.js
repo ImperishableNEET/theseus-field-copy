@@ -25,7 +25,44 @@ let followHeading=true;
 try{followHeading=localStorage.getItem('theseus-camera-follow')!=='off'}catch{}
 const cameraButton=document.createElement('button');
 cameraButton.type='button';cameraButton.hidden=true;formatButton.after(cameraButton);
+const followSensitivityKey='theseus-pad-follow-percent';
+let followPercent=100;
+try{
+ const saved=Number(localStorage.getItem(followSensitivityKey));
+ if(Number.isInteger(saved)&&saved>=40&&saved<=180&&saved%10===0)followPercent=saved;
+}catch{}
+const cameraSettings=document.createElement('button');
+cameraSettings.type='button';cameraSettings.textContent='Camera settings';cameraSettings.hidden=true;
+cameraButton.before(cameraSettings);
+cameraSettings.onclick=()=>{showMenu('camera','Camera settings','Back','');followSensitivity.focus()};
+function setFollowPercent(value){
+ followPercent=Math.max(40,Math.min(180,value));
+ try{localStorage.setItem(followSensitivityKey,String(followPercent))}catch{}
+ syncCameraFollow();
+ lastInkKey=null;
+}
+const followSensitivity=document.createElement('button');
+followSensitivity.type='button';
+followSensitivity.hidden=true;
+followSensitivity.setAttribute('role','slider');
+followSensitivity.setAttribute('aria-label','Controller follow sensitivity');
+followSensitivity.setAttribute('aria-valuemin','40');
+followSensitivity.setAttribute('aria-valuemax','180');
+followSensitivity.onclick=event=>{
+ if(!event.detail)return;
+ const row=followSensitivity.getBoundingClientRect();
+ setFollowPercent(followPercent+(event.clientX<row.left+row.width/2?-10:10));
+};
+const resetFollowSensitivity=document.createElement('button');
+resetFollowSensitivity.type='button';
+resetFollowSensitivity.hidden=true;
+resetFollowSensitivity.textContent='Restore default sensitivity';
+resetFollowSensitivity.onclick=()=>{setFollowPercent(100);followSensitivity.focus()};
+cameraButton.after(followSensitivity,resetFollowSensitivity);
 function syncCameraFollow(){
+ followSensitivity.textContent='‹  Controller sensitivity · '+followPercent+'%  ›';
+ followSensitivity.setAttribute('aria-valuenow',String(followPercent));
+ followSensitivity.setAttribute('aria-valuetext',followPercent+'%');
  cameraButton.textContent='Camera follow · '+(followHeading?'On':'Off');
  cameraButton.setAttribute('aria-pressed',String(followHeading));
 }

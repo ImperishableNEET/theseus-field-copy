@@ -194,6 +194,7 @@ function buildFerry(){
  if(!Number.isFinite(memory.phase))memory.phase=side*ferryLeg;
  ferry={signal:makeLakeSignal(frame,docks),boat,pilot,elbow,pole,docks,memory,side,moving:false,passenger:false,reveal:memory.met?2:-1,crossTime:0,approach:0,away:0,saveIn:5,callTime:0,hails:[false,false]};
  boat.visible=memory.met;
+ ferry.strokes=docks.map((from,i)=>ferryStrokeTimes(from,docks[1-i]));
  const state=ferryTimetable(memory.phase);
  ferry.side=state.side;ferry.moving=state.sailing;boat.position.set(docks[state.side].x,.48,docks[state.side].z);
  docks.forEach((d,i)=>target(d.stop.x,d.stop.z,()=>{
@@ -215,6 +216,58 @@ const ferryDwell=5,ferryTravel=8,ferryLeg=ferryDwell+ferryTravel;
 function ferryTimetable(phase){
  const lap=phase%(2*ferryLeg),side=lap>=ferryLeg?1:0,leg=lap-side*ferryLeg;
  return {side,leg,sailing:leg>=ferryDwell,t:Math.max(0,(leg-ferryDwell)/ferryTravel)};
+}
+const ferryPoleSide=-.62,ferryPoleAlong=1.12,ferryPoleReach=1.12;
+function ferryCourse(from,to,t){
+ const e=t*t*(3-2*t),dx=to.x-from.x,dz=to.z-from.z;
+ return {x:from.x+dx*e+2.7*Math.sin(e*Math.PI),z:from.z+dz*e,
+  yaw:Math.atan2(dx+2.7*Math.PI*Math.cos(e*Math.PI),dz)};
+}
+function ferryPolePoint(x,z,yaw){
+ const localX=x+Math.cos(yaw)*ferryPoleSide+Math.sin(yaw)*ferryPoleAlong;
+ const localZ=z-Math.sin(yaw)*ferryPoleSide+Math.cos(yaw)*ferryPoleAlong;
+ return passagePoint(lakeside.frame,localX,localZ);
+}
+function ferryStrokeTimes(from,to){
+ const times=[];
+ function depthAt(t){
+  const {x,z,yaw}=ferryCourse(from,to,t),point=ferryPolePoint(x,z,yaw);
+  return .48-lakeBed(lakeDistance(point.x,point.z));
+ }
+ // Find the last reachable plant on departure and the first one on approach.
+ // Schedule the strokes back from that edge so the last tap marks the drop.
+ for(const end of [0,1]){
+  if(depthAt(end)>ferryPoleReach)continue;
+  let shallow=end,deep=.5;
+  for(let i=0;i<17;i++){
+   const mid=(shallow+deep)*.5;
+   if(depthAt(mid)<=ferryPoleReach)shallow=mid;else deep=mid;
+  }
+  const edge=shallow*ferryTravel,sign=end?1:-1;
+  for(let time=edge;time>=.20&&time<=ferryTravel-.17;time+=sign*.78){
+   if(depthAt(time/ferryTravel)>.10)times.push(time);
+  }
+ }
+ return times.sort((a,b)=>a-b);
+}
+function poseFerryPole(f,state,previous){
+ const b=f.boat,time=state.t*ferryTravel,oldTime=previous.t*ferryTravel;
+ let plant=0,drive=0;
+ if(state.sailing){
+  const point=ferryPolePoint(b.position.x,b.position.z,b.rotation.y);
+  for(const strike of f.strokes[state.side]){
+   const age=time-strike;
+   const contact=blendAt(age,-.22,0)*(1-blendAt(age,.08,.32));
+   if(contact>plant){plant=contact;drive=blendAt(age,0,.25)}
+   if(oldTime<strike&&time>=strike&&previous.side===state.side)shorePoleSound(point);
+  }
+  const bed=lakeBed(lakeDistance(point.x,point.z));
+  // Lift the shoe clear during the unpowered glide; the lakebed sets plant height.
+  f.pole.position.y=THREE.MathUtils.lerp(1.16,bed-b.position.y+1.9,plant);
+ }else f.pole.position.y=1.16;
+ f.pole.rotation.x=THREE.MathUtils.lerp(1.05,-.06+.51*drive,plant);
+ f.elbow.rotation.x=.36-.68*plant+.32*plant*drive-.55*Math.sin(f.callTime/1.5*Math.PI);
+ f.pilot.rotation.x=.14*plant;
 }
 window.addEventListener('pagehide',()=>{if(ferry?.memory?.met)saveBasin()});
 function updateFerry(dt){
@@ -238,7 +291,7 @@ function updateFerry(dt){
  runLakeSignal(f,state,previous,Math.min(...dist));
  const arrival=previous.side!==state.side;
  f.side=m.side=state.side;f.moving=state.sailing;f.crossTime=Math.max(0,state.leg-ferryDwell);
- const from=f.docks[f.side],to=f.docks[1-f.side],t=state.t,e=t*t*(3-2*t);
+ const from=f.docks[f.side],to=f.docks[1-f.side],t=state.t;
  // Only an incoming punt can call to a waiting passenger. Keep a full voice-length before docking.
  const landing=1-f.side;
  if(!f.passenger&&previous.side===state.side&&previous.t<.27&&t>=.27&&dist[landing]<15){
@@ -246,14 +299,12 @@ function updateFerry(dt){
   const echoDue=m.away&&!m.echo&&m.landing===landing&&dist[landing]<5;
   if(requested&&!echoDue)hailLanding(f,landing);
  }
- const dx=to.x-from.x,dz=to.z-from.z,bend=2.7*Math.sin(e*Math.PI);
- const b=f.boat;
- b.position.set(from.x+dx*e+bend+from.outward.y*5.7*f.approach,.46+.046*Math.sin(elapsed*1.8),from.z+dz*e-from.outward.x*5.7*f.approach);
+ const route=ferryCourse(from,to,t),b=f.boat;
+ b.position.set(route.x+from.outward.y*5.7*f.approach,.46+.046*Math.sin(elapsed*1.8),route.z-from.outward.x*5.7*f.approach);
  const turn=state.sailing?1:Math.min(1,state.leg/2.1);
- b.rotation.y=Math.atan2(dx+2.7*Math.PI*Math.cos(e*Math.PI),dz)+Math.PI*(1-turn*turn*(3-2*turn));
+ b.rotation.y=route.yaw+Math.PI*(1-turn*turn*(3-2*turn));
  b.rotation.z=.017*Math.sin(elapsed*1.6);
- const cycle=f.moving?f.crossTime*2.45:elapsed*.70;
- f.pole.rotation.x=-.28+.43*Math.sin(cycle);f.elbow.rotation.x=-.28+.20*Math.sin(cycle)-.55*Math.sin(f.callTime/1.5*Math.PI);f.pilot.rotation.x=.075*Math.sin(cycle);
+ poseFerryPole(f,state,previous);
  if(audio&&arrival&&(f.passenger||dist[state.side]<10)){
   const gain=f.passenger?.27:.24*(1-blendAt(dist[state.side],2,10));
   playFoley('ferryTimber',audio.currentTime,174,gain,.16);
@@ -262,22 +313,15 @@ function updateFerry(dt){
   p.set(from.stop.x,sandHeight(from.stop.x,from.stop.z),from.stop.z);m.rides++;f.away=0;f.passenger=false;
   window.evaluationCrossed?.(previous.side,state.side);
  }
- if(!f.passenger&&f.moving&&previous.sailing&&t<.94&&
-   Math.floor((cycle-.68)/(Math.PI*2))>Math.floor((previous.t*ferryTravel*2.45-.68)/(Math.PI*2)))shorePoleSound(f);
  if(f.passenger){
   const local=passagePoint(b,0,-.73),q=passagePoint(lakeside.frame,local.x,local.z);
   p.set(q.x,b.position.y+.27,q.z);
-  // The pole passes through vertical on the drive. Mark that part of each stroke.
-  const stroke=Math.floor((cycle-.68)/(Math.PI*2));
-  const previousStroke=Math.floor((previous.t*ferryTravel*2.45-.68)/(Math.PI*2));
-  if(audio&&f.moving&&t<.94&&stroke>previousStroke)
-   playFoley('ferryPole',audio.currentTime,stroke%2?204:188,.23,-.20);
  }
  if(m.rides&&!m.echo&&m.landing!==undefined&&!f.passenger){
   const d=dist[m.landing];
   if(d>20)f.away+=dt;
   if(f.away>12&&!m.away){m.away=true;saveBasin()}
-  // At the fourth pole stroke the approaching boat is still several lengths offshore.
+  // The return call belongs to the timetable, independently of the pole strikes.
   const cue=previous.side===state.side&&previous.t<.55&&t>=.55&&1-state.side===m.landing;
   if(m.away&&cue&&d<5&&ferrySay('there',-.17)){m.echo=true;saveBasin()}
  }

@@ -181,14 +181,27 @@ function fieldView(dt){
 
 let recenterYaw=null,heldTurn=0,turnTime=0;
 const pivotKeys=new Set();
-let strideBearing=null,stickX=0,stickZ=0;
+let strideBearing=null,stickX=0,stickZ=0,padStride=false,manualOrbitAt=-Infinity;
 function movementBearing(x,z){
  if(!fieldSteering())return visibleCameraBearing();
- if(!x&&!z){strideBearing=null;return viewAngle}
- const manual=keys.has('q')||keys.has('r');
+ if(!x&&!z){strideBearing=null;padStride=false;return viewAngle}
+ const manual=keys.has('q')||keys.has('r')||(gameKeyboard.padActive&&recenterYaw!==null);
  // A lateral correction while W stays held belongs to the same travel direction.
  const sharedAxis=(x*stickX>0||z*stickZ>0);
- if(strideBearing===null||!sharedAxis||manual)strideBearing=visibleCameraBearing();
+ const analogue=gameKeyboard.padActive;
+ const stillSteering=analogue&&followHeading?padStride:sharedAxis;
+ if(strideBearing===null||!stillSteering||manual)strideBearing=visibleCameraBearing();
+ else if(analogue&&followHeading){
+  // Steer against the logical orbit so a held side input can complete a circle
+  // without picking up collision-camera motion. Keep the original bearing
+  // available near straight back so a reversal can finish on a stable line.
+  const deflection=Math.abs(Math.atan2(x,-z));
+  const rear=THREE.MathUtils.clamp((deflection-Math.PI/2)/(Math.PI*.42),0,1);
+  const slack=deflection*rear*rear*(3-2*rear);
+  const offset=arcDelta(strideBearing,viewAngle);
+  strideBearing=viewAngle+THREE.MathUtils.clamp(offset,-slack,slack);
+ }
+ padStride=analogue;
  stickX=x;stickZ=z;
  return strideBearing;
 }
@@ -222,11 +235,20 @@ function followMoonwalkTurn(yawStep,dt){
  const carry=excess*(1-Math.exp(-10*dt));
  viewAngle+=carry;moonwalkYawLag-=carry;
 }
-function resetOrbit(){moonwalkYawLag=0;pivotKeys.clear();recenterYaw=null;heldTurn=0;turnTime=0;strideBearing=null}
+function followPadHeading(dt,x,z,holdFacing){
+ if(!followHeading||!gameKeyboard.padActive||!fieldSteering()||targetLocked||shieldHeld()||
+    holdFacing||moonwalking||surveyLook||guardStep.phase===1||!x&&!z||locomotion.speed<.7||
+    elapsed-manualOrbitAt<.42)return;
+ const error=arcDelta(hero.rotation.y,viewAngle);
+ const followTime=dt*followPercent/100;
+ viewAngle+=THREE.MathUtils.clamp(error*(1-Math.exp(-1.65*followTime)),-1.1*followTime,1.1*followTime);
+}
+function resetOrbit(){moonwalkYawLag=0;pivotKeys.clear();recenterYaw=null;heldTurn=0;turnTime=0;strideBearing=null;padStride=false;manualOrbitAt=-Infinity}
 function advanceOrbit(dt,x,z){
  if(swing&&swordAction.jump&&swordAction.holdCamera&&!targetLocked)return;
  if(targetLocked||!fieldSteering()){resetOrbit();return}
  const turn=Number(keys.has('q')&&!pivotKeys.has('q'))-Number(keys.has('r')&&!pivotKeys.has('r'));
+ if(turn||recenterYaw!==null)manualOrbitAt=elapsed;
  if(turn!==heldTurn){turnTime=0;heldTurn=turn}
  if(turn){
   recenterYaw=null;

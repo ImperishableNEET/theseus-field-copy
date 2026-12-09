@@ -111,10 +111,14 @@ function lakeDistance(x,z){
  const q=localPoint(lakeside.frame,x,z);
  return Math.hypot((q.x-3+.95*Math.sin(q.z*.16))/19.5,(q.z+27)/23.3);
 }
+// Keep the wading shelf intact. Only the basin below the walkable bank drops away.
+function lakeBed(radius){
+ return THREE.MathUtils.lerp(-2.05,-.25,blendAt(radius,.48,.74))+1.40*blendAt(radius,.78,1.14);
+}
 function lakeBank(x,z,height){
  const r=lakeDistance(x,z);
  if(r>1.55)return height;
- const basin=THREE.MathUtils.lerp(-.25,1.15,blendAt(r,.78,1.14));
+ const basin=lakeBed(r);
  return THREE.MathUtils.lerp(basin,height,blendAt(r,1.16,1.54));
 }
 function buildPaintedHorizon(toward){

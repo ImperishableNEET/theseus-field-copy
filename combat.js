@@ -268,27 +268,29 @@ function poseEvade(){
  }
  r.arms[0].rotation.x+=tuck*.43;r.elbows[1].rotation.x+=tuck*.69;
 }
-const shieldBash={time:.34,readyAt:0};
+const shieldBashTiming={hit:.083,release:.18,end:.25,repeat:.38};
+const shieldBash={time:shieldBashTiming.end,readyAt:0,yaw:0};
 function beginShieldBash(){
  if(!guarding()||elapsed<shieldBash.readyAt||guardStep.phase||swordCharge.input||yardTalk||ferry?.passenger)return;
- shieldBash.time=0;shieldBash.readyAt=elapsed+.62;
+ shieldBash.time=0;shieldBash.readyAt=elapsed+shieldBashTiming.repeat;
+ shieldBash.yaw=targetLocked&&guardTarget&&!guardTarget.attention?lockedMovementBearing():hero.rotation.y;
  pendingCut=false;pendingEvade=false;
- if(audio)playFoley('swish',audio.currentTime,156,.31);
+ if(audio)playFoley('swish',audio.currentTime,171,.29);
 }
 function tickShieldBash(dt){
  const before=shieldBash.time;
- shieldBash.time=Math.min(.34,before+dt);
- if(before>=.12||shieldBash.time<.12||isPinned())return;
+ shieldBash.time=Math.min(shieldBashTiming.end,before+dt);
+ if(before>=shieldBashTiming.hit||shieldBash.time<shieldBashTiming.hit||isPinned())return;
  const target=fieldSwordTarget();if(!target?.bash)return;
  const p=hero.position,dx=target.x-p.x,dz=target.z-p.z,range=Math.hypot(dx,dz);
  const height=phase==='desert'?sandHeight(p.x,p.z):p.y;
- const facing=-Math.sin(hero.rotation.y)*dx-Math.cos(hero.rotation.y)*dz;
+ const facing=-Math.sin(shieldBash.yaw)*dx-Math.cos(shieldBash.yaw)*dz;
  if(range>1.78||facing<range*.76||Math.abs(target.y-height-.7)>.65||!friendlySight(target)||!target.bash())return;
- shieldKick=.48;flashShieldEdge();
- if(audio)playFoley('rimKnock',audio.currentTime,201,.56);
+ shieldKick=.65;flashShieldEdge();
+ if(audio)playFoley('rimKnock',audio.currentTime,176,.70);
 }
 function resetCombat(){
- shieldBash.time=.34;shieldBash.readyAt=0;
+ shieldBash.time=shieldBashTiming.end;shieldBash.readyAt=0;
  clearSwordCharge();resetSpinGesture();
  moonwalking=false;shieldBackwalk=false;moonwalkTurnaround=false;moonwalkSide=0;
  pendingCut=false;pendingEvade=false;targetLocked=false;if(lockPip)lockPip.visible=false;
@@ -364,7 +366,7 @@ function jumpCutArc(){
 }
 function guardIsSet(dx,dz){
  const length=Math.hypot(dx,dz);
- return guarding()&&(shieldBash.time<.07||shieldBash.time>.25)&&guardStep.phase!==1&&guardBlend>.42&&
+ return guarding()&&(shieldBash.time<.04||shieldBash.time>=.15)&&guardStep.phase!==1&&guardBlend>.42&&
   (-Math.sin(hero.rotation.y)*dx-Math.cos(hero.rotation.y)*dz)>.39*length;
 }
 function releaseCombatLock(){
@@ -395,7 +397,15 @@ function updateCombatFacing(dt){
 }
 function stepCombatMovement(dt,motion,travelX,travelZ){
  const p=hero.position;
- if(shieldBash.time<.27){motion.speed=0;return true}
+ if(shieldBash.time<shieldBashTiming.release){
+  motion.speed=0;
+  const from=shieldBash.time,to=from+dt,hit=shieldBashTiming.hit;
+  const stride=.28*(blendAt(to,.015,hit)-blendAt(from,.015,hit));
+  const x=p.x-Math.sin(shieldBash.yaw)*stride,z=p.z-Math.cos(shieldBash.yaw)*stride;
+  const target=targetLocked&&!guardTarget?.attention?guardTarget:null;
+  if(stride&&canWalk(x,z)&&(!target||Math.hypot(target.x-x,target.z-z)>.82)){p.x=x;p.z=z}
+  return true;
+ }
  if(guardStep.phase){
   if(guardStep.phase===3){
    const step=guardStep,speed=6.4,span=.22;

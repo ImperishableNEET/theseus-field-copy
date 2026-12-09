@@ -460,15 +460,22 @@ function animateHero(dt,distance,running){
  const free=Math.sin(gait-.32)*weight,shieldArm=Math.sin(gait-.14)*weight;
  arms[0].rotation.set(.48-shieldArm*(.18+.10*run)*guard+.73*guardBlend-.4*shieldKick,0,.08+.12*guardBlend);
  elbows[0].rotation.x=.51+.28*guardBlend+.035*free;
- if(shieldBash.time<.34){
-  const drive=blendAt(shieldBash.time,.025,.12)*(1-blendAt(shieldBash.time,.14,.32));
-  arms[0].rotation.x+=.48*drive;arms[0].rotation.z-=.13*drive;
-  elbows[0].rotation.x-=.56*drive;body.rotation.y+=.24*drive;
+ const bashTime=shieldBash.time,bashing=bashTime<shieldBashTiming.end;
+ const drive=blendAt(bashTime,.018,shieldBashTiming.hit)*(1-blendAt(bashTime,.105,shieldBashTiming.end));
+ arms[0].position.z=-.01-.12*drive;
+ if(bashing){
+  const gather=Math.sin(Math.PI*blendAt(bashTime,0,.057));
+  arms[0].rotation.x+=.65*drive-.14*gather;
+  arms[0].rotation.z-=.19*drive;
+  elbows[0].rotation.x-=.68*drive;
+  body.position.z-=.11*drive;
+  body.rotation.x+=.17*drive;
+  body.rotation.y+=.29*drive;
  }
- if(guarding()&&r.shieldCarry<.25)r.shieldRest=.68;
+ if((guarding()||bashing)&&r.shieldCarry<.25)r.shieldRest=.68;
  else r.shieldRest=Math.max(0,r.shieldRest-dt);
- const onBack=swordStowed&&!guarding()&&r.shieldRest===0;
- const carry=r.shieldCarry=THREE.MathUtils.clamp(r.shieldCarry+(onBack?dt/.38:-dt/.26),0,1);
+ const onBack=swordStowed&&!guarding()&&!bashing&&r.shieldRest===0;
+ const carry=r.shieldCarry=THREE.MathUtils.clamp(r.shieldCarry+(onBack?dt/.38:-dt/(bashing?.075:.26)),0,1);
  const blend=carry*carry*(3-2*carry),lift=Math.sin(Math.PI*blend);
  arms[0].rotation.x=THREE.MathUtils.lerp(arms[0].rotation.x,.19-free*.41,blend)+.88*lift;
  arms[0].rotation.z-=.58*lift;

@@ -102,12 +102,11 @@ function sampleLakeNavigation(dt){
  }
  n.origin=near;n.entered=near;
 }
-function shorePoleSound(f){
+function shorePoleSound(source){
  const n=lakeside.navigation;if(!n||!audio||!soundOn||overlay||audio.state!=='running')return;
- const source=passagePoint(lakeside.frame,f.boat.position.x,f.boat.position.z);
  const dx=source.x-hero.position.x,dz=source.z-hero.position.z,r=Math.hypot(dx,dz);
  if(r>41)return;
- const gain=.23*(1-blendAt(r,5,42));if(gain<.018)return;
+ const gain=.31*(1-blendAt(r,5,42));if(gain<.018)return;
  const pan=THREE.MathUtils.clamp((dx*camera.matrixWorld.elements[0]+dz*camera.matrixWorld.elements[2])/(r||1),-.92,.92);
  playFoley('ferryPole',audio.currentTime,193,gain,pan);n.heardUntil=elapsed+1.55;
 }
