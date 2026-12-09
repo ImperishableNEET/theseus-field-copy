@@ -302,7 +302,7 @@ function buildQuarry(){
  const dog=box(1.7,.77,.23,.67,.12,.19,0xc28c56,cradle);
  const gateBody=solid(65.8,20,3.27,.55,.42);
  const q=quarryWorks={root,carts,sheave,hook,leaf,dog,gateBody,travel:0,up:1,rest:4,open:record.quarrySlabDown?1:0};
- q.hitUntil=-1;buildHeadgate(q);
+ q.hitUntil=-1;buildHeadgate(q);buildHeadraceEncounter(q);
  if(record.quarrySlabDown)obstacles=obstacles.filter(o=>o!==gateBody);
  for(const z of [18.65,21.35])target(67.15,z,()=>record.quarrySlabDown?'':'E Â· Pull the iron dog',()=>{
   record.quarrySlabDown=true;saveBasin();tone(167,.14,'triangle');noise(.24,.06);
@@ -336,7 +336,7 @@ function tickQuarry(dt){
  const q=quarryWorks;if(!q)return;
  q.rolling=false;
  if(Math.abs(hero.position.x-40)>115||Math.abs(hero.position.z-25)>105)return;
- updateHeadgate(q,dt);
+ updateHeadgate(q,dt);tickHeadraceEncounter(q,dt);
  if(q.open<1&&record.quarrySlabDown){
   q.open=Math.min(1,q.open+dt*1.28);
   if(q.open===1){obstacles=obstacles.filter(o=>o!==q.gateBody);noise(.20,.085)}
@@ -394,4 +394,114 @@ function settleFieldApproach(landmark){
  }
  // The inland yard's regular entrance is a safe landing on unusual old saves.
  hero.position.set(0,sandHeight(0,23),23);hero.rotation.y=viewAngle=0;streamTiles(hero.position);
+}
+
+// A short shelf between the running iron and the headrace. The apron at its
+// upper end leaves room for a wide dodge; the pale curb shows the narrow line.
+function buildHeadraceEncounter(q){
+ quarryStrip(q.root,inclinePath([[29,-4.05],[35,-4.05],[39,-4.05],[42,-4.25]]),0,1.72,0xa89678);
+ quarryStrip(q.root,inclinePath([[29,-4.98],[39,-4.98]]),0,.16,0xd0bc98);
+ quarryStrip(q.root,inclinePath([[39,-4.01],[42,-4.26]]),0,2.6,0xa89678);
+ if(record.headraceCrawlerCleared)return;
+ const home=quarryRailPoint(37.5,-4.18),root=group(home.x,sandHeight(home.x,home.z),home.z,q.root);
+ const shell=group(0,.55,0,root),plates=[],feet=[];
+ rock(0,-.09,-.14,.48,.25,.79,0x493e35,shell);
+ for(let i=0;i<3;i++){
+  const plate=rock(0,.09,.40-i*.38,.58-i*.05,.28,.35,0x8b7c61,shell);plates.push(plate);
+ }
+ for(const side of [-1,1]){
+  const jaw=box(side*.21,-.06,-.76,.24,.14,.51,0x524438,shell);jaw.rotation.y=side*.21;
+  for(const z of [-.47,-.04,.39]){
+   const foot=box(side*.51,-.30,z,.48,.13,.15,0x685642,shell);feet.push({foot,side,z});
+  }
+ }
+ const eye=box(0,.014,-.87,.21,.08,.065,0xc08750,shell);
+ const shadow=rock(0,.009,0,.78,.018,.96,0x685941,root);
+ q.crawler={root,shell,plates,feet,eye,shadow,home,health:3,state:'watch',time:0,aimX:0,aimZ:0,recover:0};
+}
+function headraceCrawler(){
+ const q=quarryWorks,c=q?.crawler;
+ return phase==='desert'&&q?.root.parent===world&&c&&c.state!=='spent'?c:null;
+}
+function headraceGuardTarget(){
+ const c=headraceCrawler();
+ if(!c)return null;
+ const r=c.root.position,p=hero.position;
+ return Math.hypot(p.x-r.x,p.z-r.z)<8&&friendlySight(r)?r:null;
+}
+function headraceState(c,state){
+ c.state=state;c.time=0;
+}
+function exposeHeadraceCrawler(c,duration){
+ c.recover=duration;headraceState(c,'open');
+}
+function headraceSwordTarget(){
+ const c=headraceCrawler();
+ if(!c)return null;
+ const p=hero.position,r=c.root.position;
+ const beside=Math.sin(c.root.rotation.y)*(p.x-r.x)+Math.cos(c.root.rotation.y)*(p.z-r.z)>-.22;
+ return {x:r.x,y:r.y+.58,z:r.z,radius:.68,hard:c.state!=='open'&&!beside,
+ bash(){
+  if(c.state==='spent'||c.state==='open')return false;
+  exposeHeadraceCrawler(c,1.05);return true;
+ },
+ hit(){
+  if(c.state!=='open'&&!beside)return;
+  if(--c.health>0){exposeHeadraceCrawler(c,.82);return}
+  headraceState(c,'spent');record.headraceCrawlerCleared=true;saveBasin();
+  tone(94,.23,'triangle');
+ }};
+}
+function tickHeadraceEncounter(q,dt){
+ const c=q.crawler;if(!c||!c.root.visible)return;
+ const p=hero.position,r=c.root.position;
+ const dx=p.x-r.x,dz=p.z-r.z,dist=Math.hypot(dx,dz);
+ c.time+=dt;
+ if(c.state==='watch'){
+  const across=((p.x-13)*14-(p.z-21)*46)/quarryRun;
+  if(dist<5.5&&dist>.001&&across<-2.6&&across>-7.2&&friendlySight(r)&&!benchRest&&!yardTalk){
+   c.aimX=dx/dist;c.aimZ=dz/dist;c.root.rotation.y=Math.atan2(-dx,-dz);
+   headraceState(c,'wind');
+   if(audio)playFoley('block',audio.currentTime,142,.25);
+  }
+ }else if(c.state==='wind'&&c.time>=.62){
+  headraceState(c,'lunge');
+  if(audio)playFoley('swish',audio.currentTime,166,.34);
+ }else if(c.state==='lunge'){
+  const x=r.x+c.aimX*dt*8,z=r.z+c.aimZ*dt*8;
+  const lane=((x-13)*14-(z-21)*46)/quarryRun;
+  if(lane>-2.48||lane<-5.9||!canWalk(x,z)||c.time>=.53){
+   exposeHeadraceCrawler(c,1.4);
+  }else{
+   r.x=x;r.z=z;
+   if(Math.hypot(p.x-x,p.z-z)<1.04&&friendlySight(r)){
+    if(guardIsSet(-c.aimX,-c.aimZ)){
+     shieldKick=1;flashShieldEdge();
+     if(audio)playFoley('rimKnock',audio.currentTime,188,.7);
+     exposeHeadraceCrawler(c,1.55);
+    }else if(!fieldConditionProtected()){
+     if(bruiseFieldCondition())retreatFieldCondition(c.home);
+     noise(.13,.04);exposeHeadraceCrawler(c,1.15);
+    }
+   }
+  }
+ }else if(c.state==='open'&&c.time>=c.recover){
+  headraceState(c,'return');
+ }else if(c.state==='return'){
+  const hx=c.home.x-r.x,hz=c.home.z-r.z,left=Math.hypot(hx,hz);
+  const step=Math.min(1,dt*3.4/Math.max(.001,left));
+  r.x+=hx*step;r.z+=hz*step;
+  if(step===1)headraceState(c,'watch');
+ }else if(c.state==='spent'){
+  c.root.scale.y=1-.75*blendAt(c.time,0,.5);
+  if(c.time>.55)c.root.visible=false;
+ }
+ const winding=c.state==='wind'?blendAt(c.time,0,.58):0,open=c.state==='open'?1:0;
+ c.shell.position.y=.55-.20*winding;
+ c.shell.rotation.x=.24*winding-.32*open;
+ c.plates.forEach((plate,i)=>{plate.rotation.x=(.10+i*.12)*open});
+ c.eye.scale.set(1+winding*.65,1+winding*.65,1);
+ for(const {foot,side,z} of c.feet)
+  foot.rotation.y=side*(.2*winding+((c.state==='return'||c.state==='lunge')?.44*Math.sin(c.time*36+z*4):0));
+ r.y=sandHeight(r.x,r.z);
 }

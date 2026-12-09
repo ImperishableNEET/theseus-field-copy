@@ -422,9 +422,9 @@ function animateHero(dt,distance,running){
    contact.goal.z+=.12*plant;
    contact.pitch=THREE.MathUtils.lerp(contact.pitch,0,plant);
   }
-  if(attack){
+  if(attack&&!swordAction.running){
    const t=swordAction.time,reach=blendAt(t,.064,.217),gather=blendAt(t,.336,.525);
-   const goal=r.contacts[i].goal,step=(swordAction.running?.32:.23)*reach*(1-gather);
+   const goal=r.contacts[i].goal,step=.23*reach*(1-gather);
    goal.z=THREE.MathUtils.lerp(goal.z,i===0?-step:step*.80,attackBlend);
    goal.y+=i===0?.095*Math.sin(Math.PI*reach):.067*Math.sin(Math.PI*gather);
   }
@@ -433,6 +433,11 @@ function animateHero(dt,distance,running){
   const transfer=blendAt(swordAction.time,.08,.223)*(1-blendAt(swordAction.time,.332,.518));
   body.position.y-=attackBlend*.078;
   body.position.x-=transfer*.062;
+  if(swordAction.running){
+   const drive=blendAt(swordAction.time,.055,.145)*(1-blendAt(swordAction.time,.23,.39));
+   body.rotation.x+=.16*drive;
+   chest.rotation.z+=(swordAction.returnCut?-.12:.12)*drive;
+  }
   chest.rotation.y+=attackBlend*(attack[1]*.32-.14*recoil);
  }
  // Load the stance knee on a hard cut rather than dragging an unreachable sole.
@@ -455,6 +460,11 @@ function animateHero(dt,distance,running){
  const free=Math.sin(gait-.32)*weight,shieldArm=Math.sin(gait-.14)*weight;
  arms[0].rotation.set(.48-shieldArm*(.18+.10*run)*guard+.73*guardBlend-.4*shieldKick,0,.08+.12*guardBlend);
  elbows[0].rotation.x=.51+.28*guardBlend+.035*free;
+ if(shieldBash.time<.34){
+  const drive=blendAt(shieldBash.time,.025,.12)*(1-blendAt(shieldBash.time,.14,.32));
+  arms[0].rotation.x+=.48*drive;arms[0].rotation.z-=.13*drive;
+  elbows[0].rotation.x-=.56*drive;body.rotation.y+=.24*drive;
+ }
  if(guarding()&&r.shieldCarry<.25)r.shieldRest=.68;
  else r.shieldRest=Math.max(0,r.shieldRest-dt);
  const onBack=swordStowed&&!guarding()&&r.shieldRest===0;

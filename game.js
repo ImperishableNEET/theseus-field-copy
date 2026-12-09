@@ -170,17 +170,27 @@ let forwardKeyAt=-Infinity,thrustInput=null;
 function keyboardForward(){
  return keys.has('w')||keys.has('arrowup');
 }
+function lockedThrustStance(){
+ return targetLocked&&guardTarget&&!guardTarget.attention;
+}
 function keyboardSwordReach(){
- if(!keyboardForward()||['a','d','s','arrowleft','arrowright','arrowdown'].some(k=>keys.has(k)))return 0;
+ if(!keyboardForward()||keys.has('s')||keys.has('arrowdown'))return 0;
+ if(lockedThrustStance())return .88;
+ if(['a','d','arrowleft','arrowright'].some(k=>keys.has(k)))return 0;
  if(performance.now()-forwardKeyAt<=115)return 1.05;
  return shieldHeld()||targetLocked ? .78 : 0;
 }
 function padSwordReach(){
  if(keys.has('arrowup'))return keyboardSwordReach();
  const x=gameKeyboard.padX,forward=-gameKeyboard.padZ;
+ // A target supplies the attack line. A forward diagonal can still ask for the point.
+ if(lockedThrustStance())return forward>=.24&&Math.abs(x)<=forward*1.25?.88:0;
  if(forward<.43||Math.abs(x)>forward*.68)return null;
  if(forward>=.78&&performance.now()-padNeutralTime<=115)return 1.05;
  return shieldHeld()||targetLocked||moonwalkTurnaround ? .52+.26*forward : null;
+}
+function swordInputReach(input){
+ return input==='pad'?padSwordReach():(moonwalking||moonwalkTurnaround?0:keyboardSwordReach());
 }
 function fieldMouseActive(event){
  return !overlay&&!yardTalk&&!benchRest&&!event.target.closest('button,dialog');
@@ -348,7 +358,11 @@ screenEl.addEventListener('mousedown',event=>{
  else if(!targetLocked){requestTargetLock();mouseOwnsLock=targetLocked}
 });
 function pressFieldSword(input){
-  if(swordStowed&&canChargeSword()){setSwordStowed(false);return}
+  if(shieldBash.time<.27)return;
+  if(swordStowed&&canChargeSword()){
+   setSwordStowed(false);
+   if(!lockedThrustStance()||!swordInputReach(input))return;
+  }
   lateThrustUntil=-Infinity;
   if(canChargeSword()){
    const {x,z}=gameKeyboard.movement(keys);
@@ -362,7 +376,7 @@ function pressFieldSword(input){
    }
   }
   thrustInput=input;
-  pendingThrustReach=input==='pad'?padSwordReach():(moonwalking||moonwalkTurnaround?0:keyboardSwordReach());
+  pendingThrustReach=swordInputReach(input);
   if(moonwalkTurnaround||moonwalking||(swing&&swordAction.glideCut)){
    pendingCut=false;
    if(!swing&&!guardStep.phase&&!heroToolBusy()&&!benchRest&&!yardTalk)beginSwordCut(0,false,false,true,pendingThrustReach);
@@ -371,10 +385,11 @@ function pressFieldSword(input){
   if(guardStep.phase===1&&(guardStep.kind==='hop'||guardStep.kind==='flip')){
    if(guardStep.duration-guardStep.time<=.10)guardStep.cutOnLanding=true;
   }else{
-   pendingCut=elapsed+.31;
+   const runningFollowup=swing&&swordAction.running&&!swordAction.returnCut&&!swordAction.spin;
+   pendingCut=elapsed+Math.max(.31,runningFollowup?swordTiming.recover+.08-swordAction.time:0);
    const neutral=(input!=='pad'||Math.hypot(gameKeyboard.padX,gameKeyboard.padZ)<.43)&&
     !['w','a','s','d','arrowup','arrowleft','arrowdown','arrowright'].some(k=>keys.has(k));
-   if(neutral&&canChargeSword()&&!guardStep.phase&&!pendingThrustReach)
+   if((neutral||lockedThrustStance())&&canChargeSword()&&!guardStep.phase&&!pendingThrustReach)
     lateThrustUntil=performance.now()+100;
   }
   return;
@@ -411,7 +426,7 @@ function strike(link=false){
 function pause(){
  if(overlay)return;
  showMenu('pause','Paused','Resume','');
- const bindings=[['WASD / arrows','Move'],['Space','Act / roll'],['E','Examine / talk'],['L click','Sword / hold for spin'],[mouseOptions.swap?'M click / F':'R click / F','Shield'],[mouseOptions.swap?'R click / Z':'M click / Z','Target lock'],['X / G','Evade / instant spin'],['Shift','Walk + shield'],['V','Look around']];
+ const bindings=[['WASD / arrows','Move'],['Space','Act / roll'],['E','Examine / talk'],['L click','Sword / hold for spin'],[mouseOptions.swap?'M click / F':'R click / F','Shield'],[mouseOptions.swap?'R click / Z':'M click / Z','Target lock'],['X / G','Evade / instant spin'],['Shift','Walk + shield'],['V','Look around'],['Guard + I','Shield bash']];
  if(phase==='desert'||phase==='pyramid'){
   bindings[0]=['WASD / arrows','Move'];
   bindings.push(['Q / R','Turn / shield pivot'],['C','Recenter']);
@@ -422,7 +437,7 @@ function pause(){
   [fieldPad.cap('b'),'Sword / hold for spin'],[fieldPad.cap('shield'),'Guard'],
   [fieldPad.cap('lock'),'Target lock'],[fieldPad.cap('downC'),'Recenter'],
   [fieldPad.cap('leftC')+' / '+fieldPad.cap('rightC'),'Turn view'],[fieldPad.cap('upC'),'Look around'],
-  [fieldPad.cap('map'),equippedItem()],[fieldPad.cap('start'),'Resume']
+  [fieldPad.cap('map'),equippedItem()],[fieldPad.cap('shield')+' + '+fieldPad.cap('map'),'Shield bash'],[fieldPad.cap('start'),'Resume']
  ]:bindings;
  for(const [key,action] of padBindings){
   const row=document.createElement('span'),binding=document.createElement('b');
@@ -490,7 +505,7 @@ function fieldKeyDown(e){
   else if(swordStowed&&canChargeSword())setSwordStowed(false);
   return;
  }
- if(k==='i'){useEquippedItem();return}
+ if(k==='i'){if(shieldHeld())beginShieldBash();else useEquippedItem();return}
 
  if((k===' '||k==='e')&&targetLocked&&guardTarget?.attention){
   const selected=lockedInteraction();
@@ -564,7 +579,9 @@ function stepHero(dt,x,z,running,cornerSpeed=1,holdFacing=false){
  if(!swing&&swordCharge.time>=.18&&!guardStep.phase){m.speed=0;return}
  const guard=guarding();
  if(stepCombatMovement(dt,m,x,z))return;
- const top=moonwalking?(manualGlide.active?manualGlide.speed:2.8):guard?2.2:(targetLocked||holdFacing)?4.1:running?(phase==='desert'?10:7):5;
+ const gearStowed=swordStowed&&rig.shieldCarry===1;
+ const runSpeed=(phase==='desert'?10:7)*(gearStowed?1.06:1);
+ const top=moonwalking?(manualGlide.active?manualGlide.speed:2.8):guard?2.2:(targetLocked||holdFacing)?4.1:running?runSpeed:5;
  if(input){
   x/=input;z/=input;
   if(manualGlide.launch){
@@ -742,12 +759,15 @@ function balanceMoonwalk(dt,x,z){
 }
 function move(dt){
  tickSwordCharge(dt);
- if(performance.now()<=lateThrustUntil&&(thrustInput==='pad'?padSwordReach():keyboardSwordReach())===1.05){
-  if(pendingCut)pendingThrustReach=1.05;
-  else if(swing&&swordAction.time<swordTiming.ready&&!swordAction.hit&&!swordAction.blocked&&
-          !swordAction.spin&&!swordAction.jump&&!swordAction.sliding&&!swordAction.glideCut)
-   setSwordReach(1.05);
-  lateThrustUntil=-Infinity;
+ if(performance.now()<=lateThrustUntil){
+  const reach=swordInputReach(thrustInput);
+  if(reach===1.05||(reach&&lockedThrustStance())){
+   if(pendingCut)pendingThrustReach=reach;
+   else if(swing&&swordAction.time<swordTiming.ready&&!swordAction.hit&&!swordAction.blocked&&
+           !swordAction.spin&&!swordAction.jump&&!swordAction.sliding&&!swordAction.glideCut)
+    setSwordReach(reach);
+   lateThrustUntil=-Infinity;
+  }
  }
  if(pendingCut){
   if(elapsed>pendingCut)pendingCut=false;
@@ -819,7 +839,7 @@ function move(dt){
  {
   let heading=targetLocked?lockedMovementBearing():(guarding()||holdFacing||moonwalking)?hero.rotation.y:movementBearing(x,z);
   if(guarding()||holdFacing)strideBearing=null;
-  const steerRun=z<0&&!gameKeyboard.padActive&&!moonwalkTurnaround&&fieldSteering()&&!targetLocked&&!shieldHeld()&&!swing&&(!guardStep.phase||guardStep.kind==='roll');
+  const steerRun=z<0&&!gameKeyboard.padActive&&!moonwalkTurnaround&&fieldSteering()&&!targetLocked&&!shieldHeld()&&(!swing||(swordAction.running&&!swordAction.blocked&&!swordAction.spin))&&(!guardStep.phase||guardStep.kind==='roll');
   if(pendingEvade?.cutUntil&&elapsed>pendingEvade.cutUntil)pendingEvade=false;
   if(pendingEvade&&swing&&!swordAction.jump&&!swordAction.blocked&&!swordAction.hold&&swordAction.time>=swordTiming.recover+.054){
    swing=0;sweptWorld=null;pendingCut=false;

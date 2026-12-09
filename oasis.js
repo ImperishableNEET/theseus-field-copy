@@ -39,7 +39,10 @@ function encounterSwordTarget(){
  if(h?.vanes)return runnerSwordTarget();
  if(!h||phase!=='desert'||!['skid','stun','wind','wait'].includes(h.state))return null;
  const {x,y,z}=h.root.position;
- return {x,y:y+h.shell.position.y,z,radius:.73,hit(){
+ return {x,y:y+h.shell.position.y,z,radius:.73,bash(){
+  if(!['wind','wait'].includes(h.state))return false;
+  h.stun=1.0;hopperState('stun');return true;
+ },hit(){
   if(++h.wounds>=2||(h.state==='stun'||h.state==='skid')){hopperState('fallen');tone(87,.34)}
   else{h.stun=1.35;hopperState('stun');tone(120,.16)}
  }};
@@ -162,7 +165,10 @@ function runnerSwordTarget(){
  const h=hopper;
  if(!h||phase!=='desert'||!['wind','wait','glide','stun'].includes(h.state))return null;
  const {x,y,z}=h.root.position;
- return {x,y:y+.62,z,radius:.60,hard:true,hit(){
+ return {x,y:y+.62,z,radius:.60,hard:true,bash(){
+  if(!['wind','glide','wait'].includes(h.state))return false;
+  skimState(h,'stun');return true;
+ },hit(){
   skimState(h,'stun');
  }};
 }

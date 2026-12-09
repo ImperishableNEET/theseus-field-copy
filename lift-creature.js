@@ -58,7 +58,10 @@ function liftCreatureSwordTarget(){
  const r=c.root.position,p=hero.position;
  const rear=Math.sin(c.root.rotation.y)*(p.x-r.x)+Math.cos(c.root.rotation.y)*(p.z-r.z)>.27;
  const exposed=c.state==='trapped'||c.state==='shaken'||(c.state==='rest'&&rear)||c.cracked&&rear;
- return {x:r.x,y:r.y+.62,z:r.z,radius:.72,hard:!exposed,hit(){
+ return {x:r.x,y:r.y+.62,z:r.z,radius:.72,hard:!exposed,bash(){
+  if(c.state!=='wind')return false;
+  c.exposure=.75;setLiftCreatureState(c,'shaken');return true;
+ },hit(){
   if(!exposed){
    shieldKick=Math.max(shieldKick,.33);
 

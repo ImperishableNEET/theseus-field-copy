@@ -84,7 +84,17 @@ const sweepRoot=new THREE.Vector3(),sweepSpan=new THREE.Vector3(),sweepTarget=ne
 let moonwalking=false,shieldBackwalk=false,moonwalkTurnaround=false,moonwalkSide=0,moonwalkSideReversal=false,moonwalkTravel=0,moonwalkLine=0,moonwalkView=0;
 let guardTarget=null,targetLocked=false,lockPip=null,lockBearing=0;
 function focusCombatTarget(){
- return phase==='lift'?liftCreatureGuardTarget():encounterGuardTarget();
+ if(phase==='lift')return liftCreatureGuardTarget();
+ const quarry=headraceGuardTarget(),roamer=encounterGuardTarget();
+ return nearerCombatTarget(quarry,roamer);
+}
+function nearerCombatTarget(a,b){
+ if(!a||!b)return a||b;
+ const {x,z}=hero.position;
+ return (a.x-x)**2+(a.z-z)**2<=(b.x-x)**2+(b.z-z)**2?a:b;
+}
+function fieldSwordTarget(){
+ return phase==='lift'?liftCreatureSwordTarget():nearerCombatTarget(headraceSwordTarget(),encounterSwordTarget());
 }
 function friendlyLabel(t){
  if(!t?.attention||t.r<=0)return '';
@@ -258,7 +268,27 @@ function poseEvade(){
  }
  r.arms[0].rotation.x+=tuck*.43;r.elbows[1].rotation.x+=tuck*.69;
 }
+const shieldBash={time:.34,readyAt:0};
+function beginShieldBash(){
+ if(!guarding()||elapsed<shieldBash.readyAt||guardStep.phase||swordCharge.input||yardTalk||ferry?.passenger)return;
+ shieldBash.time=0;shieldBash.readyAt=elapsed+.62;
+ pendingCut=false;pendingEvade=false;
+ if(audio)playFoley('swish',audio.currentTime,156,.31);
+}
+function tickShieldBash(dt){
+ const before=shieldBash.time;
+ shieldBash.time=Math.min(.34,before+dt);
+ if(before>=.12||shieldBash.time<.12||isPinned())return;
+ const target=fieldSwordTarget();if(!target?.bash)return;
+ const p=hero.position,dx=target.x-p.x,dz=target.z-p.z,range=Math.hypot(dx,dz);
+ const height=phase==='desert'?sandHeight(p.x,p.z):p.y;
+ const facing=-Math.sin(hero.rotation.y)*dx-Math.cos(hero.rotation.y)*dz;
+ if(range>1.78||facing<range*.76||Math.abs(target.y-height-.7)>.65||!friendlySight(target)||!target.bash())return;
+ shieldKick=.48;flashShieldEdge();
+ if(audio)playFoley('rimKnock',audio.currentTime,201,.56);
+}
 function resetCombat(){
+ shieldBash.time=.34;shieldBash.readyAt=0;
  clearSwordCharge();resetSpinGesture();
  moonwalking=false;shieldBackwalk=false;moonwalkTurnaround=false;moonwalkSide=0;
  pendingCut=false;pendingEvade=false;targetLocked=false;if(lockPip)lockPip.visible=false;
@@ -274,12 +304,13 @@ function lineThrustReady(){
 function setSwordReach(padReach){
  const {glideCut,jump}=swordAction;
  swordAction.padReach=padReach;
+ if(padReach)swordAction.running=false;
  swordAction.thrustLine=padReach?(glideCut?moonwalkLine:targetLocked&&guardTarget?lockedMovementBearing():hero.rotation.y):
   glideCut&&padReach!==null&&lineThrustReady()?moonwalkLine:null;
  swordAction.shieldThrust=swordAction.thrustLine!==null&&shieldHeld();
  swordAction.thrustPitch=0;
  if(swordAction.thrustLine!==null&&targetLocked){
-  const target=phase==='lift'?liftCreatureSwordTarget():encounterSwordTarget();
+  const target=fieldSwordTarget();
   if(target){
    const range=Math.hypot(target.x-hero.position.x,target.z-hero.position.z);
    swordAction.thrustPitch=THREE.MathUtils.clamp(Math.atan2(target.y-hero.position.y-1.15,range),-.64,.54);
@@ -290,13 +321,16 @@ function setSwordReach(padReach){
 function beginSwordCut(slideSpeed=0,link=false,jump=false,glideCut=false,padReach=0){
  if((swing&&!link)||isPinned()||guardStep.phase||(phase==='desert'&&ferry?.passenger))return false;
  setSwordStowed(false);
+ const runningLink=link&&swordAction.running;
  if(link)cutPoseAt(swordAction.time,swordLinkPose);
  swordAction.spin=0;
  swordAction.returnCut=link;swordAction.jump=jump;swordAction.glideCut=glideCut;
  setSwordReach(padReach);
  swordAction.blocked=false;
  swordAction.slideSpeed=slideSpeed;swordAction.sliding=slideSpeed>0;
- swordAction.running=!jump&&!link&&!swordAction.sliding&&!keys.has('shift')&&locomotion.speed>5.7;
+ const move=gameKeyboard.movement(keys);
+ swordAction.running=!jump&&(!link||runningLink)&&!glideCut&&!swordAction.sliding&&
+  swordAction.thrustLine===null&&!shieldHeld()&&!targetLocked&&Math.hypot(move.x,move.z)>.4&&locomotion.speed>5.7;
  swordWalls.length=0;
  swing=swordTiming.end;swordAction.time=0;swordAction.previous=0;
  swordAction.hold=0;swordAction.hit=false;swordAction.hitAt=-1;swordAction.entered=false;
@@ -330,7 +364,7 @@ function jumpCutArc(){
 }
 function guardIsSet(dx,dz){
  const length=Math.hypot(dx,dz);
- return guarding()&&guardStep.phase!==1&&guardBlend>.42&&
+ return guarding()&&(shieldBash.time<.07||shieldBash.time>.25)&&guardStep.phase!==1&&guardBlend>.42&&
   (-Math.sin(hero.rotation.y)*dx-Math.cos(hero.rotation.y)*dz)>.39*length;
 }
 function releaseCombatLock(){
@@ -346,7 +380,7 @@ function lockedMovementBearing(){
 function guardCameraTarget(){
  if(!targetLocked||!guardTarget)return null;
  // Guard faces the takeoff point during a jump. The camera follows the animal.
- return !guardTarget.attention&&phase==='desert'&&hopper?.state==='air'?hopper.root.position:guardTarget;
+ return !guardTarget.attention&&phase==='desert'&&hopper?.state==='air'&&guardTarget!==headraceGuardTarget()?hopper.root.position:guardTarget;
 }
 function updateCombatFacing(dt){
  if(targetLocked){
@@ -361,6 +395,7 @@ function updateCombatFacing(dt){
 }
 function stepCombatMovement(dt,motion,travelX,travelZ){
  const p=hero.position;
+ if(shieldBash.time<.27){motion.speed=0;return true}
  if(guardStep.phase){
   if(guardStep.phase===3){
    const step=guardStep,speed=6.4,span=.22;
@@ -450,7 +485,7 @@ function stepCombatMovement(dt,motion,travelX,travelZ){
     }
     p.x=px;p.z=pz;
    }
-   if(guardStep.time>=guardStep.duration){
+   if(guardStep.time+1e-8>=guardStep.duration){
     if(guardStep.vault&&!canWalk(p.x,p.z)){p.x=guardStep.sx;p.z=guardStep.sz}
     const stick=gameKeyboard.movement(keys);
     const continuing=(guardStep.kind==='hop'||guardStep.kind==='cartwheel')?stick.x*guardStep.side>0:guardStep.gainer?stick.z<0:stick.z>0;
@@ -478,6 +513,8 @@ function stepCombatMovement(dt,motion,travelX,travelZ){
   if(!swordAction.hold&&!swordAction.blocked)return false;
   motion.speed=0;return true;
  }
+ // A running cut rides the locomotion step. Hard contact still stops the hero.
+ if(swordAction.running&&!swordAction.blocked)return false;
  if(swordAction.time>=swordTiming.recover+.045&&!swordAction.sliding&&!swordAction.jump)return false;
  motion.speed=0;
  if(swordAction.hold>0)return true;
@@ -508,7 +545,7 @@ function stepCombatMovement(dt,motion,travelX,travelZ){
   }
   return true;
  }
- const distance=swordAction.padReach||(swordAction.running?1.02:swordAction.returnCut?.31:.55);
+ const distance=swordAction.padReach||(swordAction.returnCut?.31:.55);
  const advance=distance*(blendAt(t+dt,.065,.27)-blendAt(t,.065,.27));
  if(targetLocked&&guardTarget&&Math.hypot(p.x-guardTarget.x,p.z-guardTarget.z)<.92)return true;
  if(advance){
@@ -525,6 +562,7 @@ function readSwordEdge(root,tip){
  if(swing&&swordAction.spin>1)tip.sub(root).multiplyScalar(swordAction.spin===3?1.45:1.19).add(root);
 }
 function advanceCombat(dt){
+ tickShieldBash(dt);
  const window=swordAction.window??swordTiming;
  if(phase==='desert'&&sweptWorld===world&&swordAction.time>=window.edge)sweptWorld=null;
  if(!swing)return;
@@ -556,7 +594,7 @@ function resolveSwordContact(){
  readSwordEdge(contactRoot,contactTip);
  const a=swordAction.previous,b=swordAction.time;
  const active=!swordAction.hit&&a<window.edge&&b>=window.ready;
- const target=active?(phase==='lift'?liftCreatureSwordTarget():encounterSwordTarget()):null;
+ const target=active?fieldSwordTarget():null;
  if(active){
   // Sample only the live edge. A nearer wall takes the cut before an enemy behind it.
   const first=THREE.MathUtils.clamp((window.ready-a)/(b-a||1),0,1);
