@@ -141,6 +141,11 @@ html,body{background:#080b10}
 #menu[data-screen="pause"] #pause-slip{position:static;justify-self:start;margin-left:calc(var(--tv)*.05);font-size:calc(3.25*var(--pause-unit));line-height:1.08}
 #menu[data-screen="pause"] #pause-slip [lang=ja]{font-size:calc(5.5*var(--pause-unit))}
 
+#menu[data-screen="camera"] #credit{display:none}
+#menu[data-screen="camera"] #keys:empty{display:none}
+#menu[data-screen="camera"]:not(:has(#heading img)) button{font-size:min(5cqh,5cqw);padding:.22em .6em}
+#menu[data-screen="camera"] #pause-slip{display:block;position:absolute;left:calc(var(--tv-left) + var(--tv)*.055);bottom:4%;font:normal min(3.4cqh,3.4cqw)/1.15 Register,Development,sans-serif;color:#ded6bf}
+#menu[data-screen="camera"] #pause-slip [lang=ja]{font-size:1.55em}
 .dialogue-live{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 #area{font-style:normal;letter-spacing:0}
 #hud #slots{letter-spacing:.015em}

@@ -192,14 +192,8 @@ function movementBearing(x,z){
  const stillSteering=analogue&&followHeading?padStride:sharedAxis;
  if(strideBearing===null||!stillSteering||manual)strideBearing=visibleCameraBearing();
  else if(analogue&&followHeading){
-  // Steer against the logical orbit so a held side input can complete a circle
-  // without picking up collision-camera motion. Keep the original bearing
-  // available near straight back so a reversal can finish on a stable line.
-  const deflection=Math.abs(Math.atan2(x,-z));
-  const rear=THREE.MathUtils.clamp((deflection-Math.PI/2)/(Math.PI*.42),0,1);
-  const slack=deflection*rear*rear*(3-2*rear);
-  const offset=arcDelta(strideBearing,viewAngle);
-  strideBearing=viewAngle+THREE.MathUtils.clamp(offset,-slack,slack);
+  // Scenery can displace the camera without changing the intended orbit.
+  strideBearing=viewAngle;
  }
  padStride=analogue;
  stickX=x;stickZ=z;
@@ -244,7 +238,11 @@ function followPadHeading(dt,x,z,holdFacing){
  if(!followHeading||!gameKeyboard.padActive||!fieldSteering()||targetLocked||shieldHeld()||
     holdFacing||moonwalking||surveyLook||guardStep.phase===1||!x&&!z||locomotion.speed<.7||
     elapsed-manualOrbitAt<.42)return;
- easeFollowBehind(dt);
+ // Let the camera retreat with a player running toward it. Blend the orbit
+ // back in as the thumb moves around toward either side of the stick.
+ const rearAngle=Math.atan2(gameKeyboard.padZ,Math.abs(gameKeyboard.padX));
+ const orbitWeight=1-blendAt(rearAngle,Math.PI/12,Math.PI*3/8);
+ easeFollowBehind(dt*orbitWeight);
 }
 let idleCameraTime=0;
 function followIdleHeading(dt,x,z){
@@ -255,8 +253,9 @@ function followIdleHeading(dt,x,z){
   return;
  }
  idleCameraTime+=dt;
- if(idleCameraTime<7)return;
- easeFollowBehind(dt);
+ if(idleCameraTime<=7)return;
+ const ramp=blendAt(idleCameraTime,7,8.2);
+ easeFollowBehind(dt*.55*ramp);
 }
 function resetOrbit(){idleCameraTime=0;moonwalkYawLag=0;pivotKeys.clear();recenterYaw=null;heldTurn=0;turnTime=0;strideBearing=null;padStride=false;manualOrbitAt=-Infinity}
 function advanceOrbit(dt,x,z){

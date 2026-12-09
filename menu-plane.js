@@ -86,7 +86,7 @@ function paintCartridgeMenu(ctx,w,h,menu){
   for(let y=b.y+8;y<b.bottom-3;y+=14){ctx.beginPath();ctx.arc(b.x+6,y,2.2,0,2*Math.PI);ctx.fill()}
  }
  menuLettering(ctx,notes);
- if(field)menuLettering(ctx,document.getElementById('pause-slip'));
+ if(field||menu.dataset.screen==='camera')menuLettering(ctx,document.getElementById('pause-slip'));
  menuLettering(ctx,document.getElementById('credit'),'#b9b49d');
 }
 function paintCartridgeChart(ctx,w,h,dialog){
