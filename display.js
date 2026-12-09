@@ -45,7 +45,7 @@ const followSensitivity=document.createElement('button');
 followSensitivity.type='button';
 followSensitivity.hidden=true;
 followSensitivity.setAttribute('role','slider');
-followSensitivity.setAttribute('aria-label','Controller follow sensitivity');
+followSensitivity.setAttribute('aria-label','Camera follow sensitivity');
 followSensitivity.setAttribute('aria-valuemin','40');
 followSensitivity.setAttribute('aria-valuemax','180');
 followSensitivity.onclick=event=>{
@@ -58,9 +58,23 @@ resetFollowSensitivity.type='button';
 resetFollowSensitivity.hidden=true;
 resetFollowSensitivity.textContent='Restore default sensitivity';
 resetFollowSensitivity.onclick=()=>{setFollowPercent(100);followSensitivity.focus()};
-cameraButton.after(followSensitivity,resetFollowSensitivity);
+const idleRecenterKey='theseus-idle-recenter';
+let idleRecenter=true;
+try{idleRecenter=localStorage.getItem(idleRecenterKey)!=='off'}catch{}
+const idleRecenterButton=document.createElement('button');
+idleRecenterButton.type='button';
+idleRecenterButton.hidden=true;
+idleRecenterButton.onclick=()=>{
+ idleRecenter=!idleRecenter;
+ idleCameraTime=0;
+ try{localStorage.setItem(idleRecenterKey,idleRecenter?'on':'off')}catch{}
+ syncCameraFollow();
+};
+cameraButton.after(followSensitivity,resetFollowSensitivity,idleRecenterButton);
 function syncCameraFollow(){
- followSensitivity.textContent='‹  Controller sensitivity · '+followPercent+'%  ›';
+ idleRecenterButton.textContent='Idle recenter · '+(idleRecenter?'On':'Off');
+ idleRecenterButton.setAttribute('aria-pressed',String(idleRecenter));
+ followSensitivity.textContent='‹  Follow sensitivity · '+followPercent+'%  ›';
  followSensitivity.setAttribute('aria-valuenow',String(followPercent));
  followSensitivity.setAttribute('aria-valuetext',followPercent+'%');
  cameraButton.textContent='Camera follow · '+(followHeading?'On':'Off');

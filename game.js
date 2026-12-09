@@ -128,7 +128,7 @@ function showMenu(mode,title,label,caption){
  if(mode==='pause')itemSlotButton.textContent=(fieldPad.usingPad()?fieldPad.cap('map'):'I')+' item · '+equippedItem();
  for(const button of mouseOptionButtons)button.hidden=mode!=='mouse';
  moonwalking=false;shieldBackwalk=false;moonwalkTurnaround=false;moonwalkSide=0;guardStep.cutOnLanding=false;gameKeyboard.resetStick();cameraSettings.hidden=formatButton.hidden=mode!=='pause';cameraButton.hidden=mode!=='camera';pendingCut=false;pendingEvade=false;resetOrbit();overlay=mode;$('menu').dataset.screen=mode;document.getElementById("heading").removeAttribute('aria-label');keys.clear();$('menu').hidden=false;$('heading').textContent=title;$('start').textContent=label;$('keys').textContent=caption;$('start').focus();
- followSensitivity.hidden=resetFollowSensitivity.hidden=mode!=='camera';
+ followSensitivity.hidden=resetFollowSensitivity.hidden=idleRecenterButton.hidden=mode!=='camera';
  syncCameraFollow();
  $('hint').hidden=true;$('wander').hidden=true;$('scatter').hidden=true;syncRateSwitch();
 }
@@ -789,6 +789,7 @@ function move(dt){
   }
  }
  let {x,z}=gameKeyboard.movement(keys);
+ followIdleHeading(dt,x,z);
  updatePadMoonwalk(dt,{x,z});
  const padPlant=padMoonwalk.state==='center'||padMoonwalk.state==='planted';
  if(padPlant){x=0;z=0}

@@ -235,15 +235,30 @@ function followMoonwalkTurn(yawStep,dt){
  const carry=excess*(1-Math.exp(-10*dt));
  viewAngle+=carry;moonwalkYawLag-=carry;
 }
-function followPadHeading(dt,x,z,holdFacing){
- if(!followHeading||!gameKeyboard.padActive||!fieldSteering()||targetLocked||shieldHeld()||
-    holdFacing||moonwalking||surveyLook||guardStep.phase===1||!x&&!z||locomotion.speed<.7||
-    elapsed-manualOrbitAt<.42)return;
+function easeFollowBehind(dt){
  const error=arcDelta(hero.rotation.y,viewAngle);
  const followTime=dt*followPercent/100;
  viewAngle+=THREE.MathUtils.clamp(error*(1-Math.exp(-1.65*followTime)),-1.1*followTime,1.1*followTime);
 }
-function resetOrbit(){moonwalkYawLag=0;pivotKeys.clear();recenterYaw=null;heldTurn=0;turnTime=0;strideBearing=null;padStride=false;manualOrbitAt=-Infinity}
+function followPadHeading(dt,x,z,holdFacing){
+ if(!followHeading||!gameKeyboard.padActive||!fieldSteering()||targetLocked||shieldHeld()||
+    holdFacing||moonwalking||surveyLook||guardStep.phase===1||!x&&!z||locomotion.speed<.7||
+    elapsed-manualOrbitAt<.42)return;
+ easeFollowBehind(dt);
+}
+let idleCameraTime=0;
+function followIdleHeading(dt,x,z){
+ if(!idleRecenter||!followHeading||!fieldSteering()||x||z||locomotion.speed>.05||
+    keys.has('q')||keys.has('r')||recenterYaw!==null||targetLocked||shieldHeld()||
+    surveyLook||guardStep.phase||swing||isPinned()||yardTalk||benchRest||heroToolBusy()){
+  idleCameraTime=0;
+  return;
+ }
+ idleCameraTime+=dt;
+ if(idleCameraTime<7)return;
+ easeFollowBehind(dt);
+}
+function resetOrbit(){idleCameraTime=0;moonwalkYawLag=0;pivotKeys.clear();recenterYaw=null;heldTurn=0;turnTime=0;strideBearing=null;padStride=false;manualOrbitAt=-Infinity}
 function advanceOrbit(dt,x,z){
  if(swing&&swordAction.jump&&swordAction.holdCamera&&!targetLocked)return;
  if(targetLocked||!fieldSteering()){resetOrbit();return}
