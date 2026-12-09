@@ -73,7 +73,7 @@ function sampleTerrain(t){
  const k=.95+.05*Math.sin(z*.22+x*.095+.8*Math.sin(x*.07));
  t.tint[v*3]=Math.round(color.r*k*255);t.tint[v*3+1]=Math.round(color.g*k*255);t.tint[v*3+2]=Math.round(color.b*k*255);
  const shore=lakeDistance(x,z);
- t.protectedGround[v]=stream?2:Number((shore>.70&&shore<1.30)||evaluationPathClearance(x,z)||freightGroundWeight(x,z)>.18||!!quarryBed(x,z)||sites.some(s=>Math.abs(x-s.x)<15&&Math.abs(z-s.z)<15));
+ t.protectedGround[v]=stream?2:Number((shore>.70&&shore<1.30)||evaluationPathClearance(x,z)||freightGroundWeight(x,z)>.18||!!quarryBed(x,z)||settlementReserve(x,z)||sites.some(s=>Math.abs(x-s.x)<15&&Math.abs(z-s.z)<15));
  }
  const mat=new THREE.MeshLambertMaterial({vertexColors:true,map:rippleTexture(),flatShading:true});
  t.ground=new THREE.Mesh(new THREE.BufferGeometry(),mat);
@@ -227,7 +227,7 @@ function aqueductCamera(){
  camera.lookAt(m.archX,m.y+.5,m.archZ);camera.updateMatrixWorld();return true;
 }
 function makeAqueductMark(s,g){
- const bay=(Math.max(0,Math.floor(s.count/2)-2)+.5-s.count/2)*3.2;
+ const bay=aqueductBay(s);
  const arch=passagePoint(g,bay*s.scale,0);
  const length=Math.hypot(peak.x-arch.x,peak.z-arch.z);
  const range=12*s.scale,x=arch.x+(arch.x-peak.x)/length*range,z=arch.z+(arch.z-peak.z)/length*range;
@@ -372,7 +372,11 @@ function buildLandmark(s,root,bodies){
   cap.position.z+=.48;cap.position.y+=.12;cap.rotation.z=-.19;
  }
  }
- const center=(Math.floor(s.count/2)-s.count/2)*3.2+1.6;
+ const center=aqueductBay(s);
+ parts.bores=[0,1].map(i=>{
+  const p=passagePoint(g,(center+i*3.2)*s.scale,0);
+  return aqueductMouth(root,p.x,p.z,s.angle,s.scale,bodies);
+ });
  parts.grate=group(center,0,0,g);
  for(let i=0;i<6;i++)box((i-2.5)*.34,1.15,0,.17,2.3,.24,brass,parts.grate);
  box(0,2.1,0,2.05,.23,.26,brass,parts.grate);
@@ -485,10 +489,16 @@ function mechanismPose(t){
  const ease=progress*progress*(3-2*progress),value=THREE.MathUtils.lerp(t.previous,state,ease);
  if(s.kind>=14){poseFieldFind(t,state,progress,ease);return}
  switch(mechanismKind(s)){
- case 0:
+ case 0:{
+  const shift=e?.bearingShift?1:0,bore=parts.bores[shift];
+  parts.boreShift=shift;
+  parts.grate.position.x=parts.flow.position.x=aqueductBay(s)+shift*3.2;
+  parts.gateBody.x=bore.g.position.x;parts.gateBody.z=bore.g.position.z;
+  setAqueductMouth(parts.bores[1],record.aqueductLink===s.id&&shift===1);
   parts.grate.position.y=2.7*value;parts.flow.visible=value>.05;parts.flow.scale.z=4.6*Math.max(.001,value);
   poseLandmarkGate(parts,value>.77);
   break;
+ }
  case 1:
   parts.ribs.forEach((rib,i)=>{const side=i%2?1:-1;
    rib.rotation.z=side*(.41+(i===t.plucked?.24:.035)*Math.sin(progress*29-i*.62)*(1-progress));
@@ -573,7 +583,10 @@ function useLandmark(t,part){
  else if(s.kind===6)entry.mechanism=Math.min(2,t.previous+1);
  else entry.mechanism=1-t.previous;
  if(s.kind===16&&entry.mechanism)soundWell(s);
- if(s.kind!==2&&s.kind<14)tone(s.kind===1?127+Math.floor(part/2)*29:[88,183,0,427,210,72,246,310,75,117,64,105][mechanismKind(s)],s.kind===1?1.1:.48,s.kind===5||s.kind>=8?'triangle':'sine');
+ if(s.kind===0){
+  record.aqueductLink??=s.id;entry.bearingWorked=true;
+  if(audio)playFoley('chain',audio.currentTime,175,.21);
+ }else if(s.kind!==2&&s.kind<14)tone(s.kind===1?127+Math.floor(part/2)*29:[88,183,0,427,210,72,246,310,75,117,64,105][mechanismKind(s)],s.kind===1?1.1:.48,s.kind===5||s.kind>=8?'triangle':'sine');
  if(s.kind===7&&entry.mechanism){
   entry.sighting=bearingDirection(entry.waterSight?t.parts.waterBearing:t.parts.bearing);
   tell((entry.waterSight?'Weir bearing · ':'Station bearing · ')+entry.sighting);
@@ -611,7 +624,10 @@ function streamTiles(p){
   target(s.x+(x*cs+z*sn)*s.scale,s.z+(z*cs-x*sn)*s.scale,label,()=>useLandmark(t,part),r*s.scale);
   t.controls.push(targets.at(-1));
  };
- if(s.kind===3){
+ if(s.kind===0){
+  for(const side of [-1,1])for(const index of [0,1])
+   control(aqueductBay(s)+index*3.2,side*1.55,1.65,()=>t.parts.boreShift===index?landmarkLabel(s):'');
+ }else if(s.kind===3){
   for(let n=0;n<s.count;n++){
    const a=n*turn/s.count;
    control(5*Math.cos(a),3.3*Math.sin(a),2.6,()=>t.parts.lamps[n].visible?'E · Snuff wick':'E · Light wick',n);
@@ -631,7 +647,7 @@ function streamTiles(p){
   const mark=t.parts.mark;
   target(mark.x,mark.z,()=>aqueductView?'E · Step back':'E · Take bearing',()=>{
    if(aqueductView){aqueductView.actor.visible=true;aqueductView=null;fieldCamera.actor=null;return}
-   const entry=recordAqueductVisit(s);entry.bearingTaken=true;chartSelection=s.id;saveBasin();
+   const entry=recordAqueductVisit(s);entry.bearingTaken=true;record.aqueductLink??=s.id;mechanismPose(t);chartSelection=s.id;saveBasin();
    aqueductView={actor:hero,world,mark,x:hero.position.x,z:hero.position.z};resetOrbit();
   },1.3);
   t.controls.push(targets.at(-1));
@@ -650,10 +666,12 @@ function layTrail(t){
 function surveyDesert(p){
  streamTiles(p);
  for(const t of loadedTiles.values())if(t.currentFlecks)runCurrentFlecks(t,Math.floor(elapsed*9));
+ for(const t of loadedTiles.values())if(t.site?.kind===0&&t.parts.boreShift!==Number(Boolean(record.survey[t.site.id]?.bearingShift)))
+  mechanismPose(t);
  for(const t of loadedTiles.values())if(t.site&&t.started>=0){
   mechanismPose(t);if(elapsed-t.started>=.91)t.started=-10;
  }
- const workingPlace=closeFreightPlace(p);
+ const workingPlace=settlementPlace(p)||closeFreightPlace(p);
  const nearby=workingPlace||sites.find(s=>Math.hypot(p.x-s.x,p.z-s.z)<13)||
  (Math.hypot(p.x-peak.x,p.z-peak.z)<19?{...peak,name:'Semaphore exchange',id:'peak'}:null);
  let s=nearby;
@@ -740,7 +758,7 @@ function drawChartRelief(ctx,w,h,mx,mz,scale){
 }
 function drawChart(){
  const c=$('mapcanvas'),ctx=c.getContext('2d'),p=hero.position,d=record.survey[chartSelection],w=c.width,h=c.height;
- $('chartname').textContent=d.name;
+ $('chartname').textContent=d.name+'  ·  '+fieldAlmanac();
  // Survey distances are paces east and north from the permanent shore benchmark.
  const origin=record.survey.shore,plotH=h-44;
  const midX=(p.x+d.x)/2,midZ=(p.z+d.z)/2;
@@ -755,17 +773,17 @@ function drawChart(){
  drawLearnedRoad(ctx,X,Z);
  ctx.strokeStyle='#bb9d61';ctx.setLineDash([3,6]);ctx.beginPath();ctx.moveTo(X(p.x),Z(p.z));ctx.lineTo(X(d.x),Z(d.z));ctx.stroke();ctx.setLineDash([]);
  for(const s of Object.values(record.survey)){ctx.fillStyle='#bb9d61';ctx.fillRect(X(s.x)-2,Z(s.z)-2,5,5)}
- // Leave an unruled patch under the lettering, as on a printed survey sheet.
  ctx.font='600 26px Register, sans-serif';
  const nameWidth=Math.min(w-20,Math.ceil(ctx.measureText(d.name).width));
  const labelX=Math.round(Math.max(6,Math.min(w-nameWidth-6,X(d.x)+9)));
  const labelY=Math.round(Math.max(32,Math.min(plotH-6,Z(d.z)-10)));
- ctx.fillStyle='#20231f';ctx.fillRect(labelX-3,labelY-23,nameWidth+7,29);
+ ctx.strokeStyle='#20231f';ctx.lineWidth=2;ctx.lineJoin='round';
+ ctx.strokeText(d.name,labelX,labelY,w-20);
  ctx.fillStyle='#ffe4a8';ctx.fillText(d.name,labelX,labelY,w-20);
  ctx.save();ctx.translate(X(p.x),Z(p.z));ctx.rotate(-viewAngle);ctx.fillStyle='#a4d6c6';ctx.beginPath();ctx.moveTo(0,-8);ctx.lineTo(5,6);ctx.lineTo(0,3);ctx.lineTo(-5,6);ctx.fill();ctx.restore();
  ctx.font='600 26px Register, sans-serif';
  const intervalLabel='Contours  '+contourInterval+' paces';
- ctx.fillStyle='#20231f';ctx.fillRect(7,4,Math.ceil(ctx.measureText(intervalLabel).width)+10,61);
+ ctx.strokeText(intervalLabel,12,58);
  ctx.fillStyle='#f5e6bc';ctx.fillText('N',12,29);
  ctx.beginPath();ctx.moveTo(44,8);ctx.lineTo(52,20);ctx.lineTo(46,20);ctx.lineTo(46,30);ctx.lineTo(42,30);ctx.lineTo(42,20);ctx.lineTo(36,20);ctx.fill();
  ctx.fillText(intervalLabel,12,58);drawSurveyRule(ctx,w,scale);

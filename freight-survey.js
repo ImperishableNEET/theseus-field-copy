@@ -75,7 +75,7 @@ function buildFreightSurvey(){
    ?'M. Fen, Bell Foundry. The fork in the rule matches the nick you saw on the casting bed.'
    :receiptText,6);
  },record.liftFreightDelivered?1.23:0);
- const sackTarget=targets.at(-1);
+ const sackTarget=targets.at(-1);sackTarget.attention=true;
 
  // A low, fixed bench lies in the dry eastern lane, off the old central reach.
  for(const x of [-.64,.64]){
@@ -121,6 +121,7 @@ function buildFreightSurvey(){
   saveBasin();
   tell(matchedText,6);
  },1.48);
+ targets.at(-1).attention=true;
 
  // Use two existing, physically hung bells. Their ordinary examination stays independent.
  const bellCast=geometries.get('foundry bell casting');

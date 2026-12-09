@@ -163,7 +163,20 @@ function fieldView(dt){
  if(c.guardWeight)c.look.lerp(c.guardLook,c.guardWeight);
  if(cut||(!short&&!c.switching&&c.guardWeight===0))c.focus.copy(c.look);
  else c.focus.lerp(c.look,1-Math.exp(-dt*12));
- camera.lookAt(c.focus);
+ const swingHoldsView=swing&&swordAction.jump&&swordAction.holdCamera&&!targetLocked;
+ const airborneDance=guardStep.phase===1&&guardStep.danceDirection;
+ const glideHoldsView=(moonwalkTurnaround||moonwalkSide||airborneDance)&&!targetLocked&&!keys.has('q')&&!keys.has('r')&&recenterYaw===null;
+ if(swingHoldsView||glideHoldsView){
+  const yaw=swingHoldsView?swordAction.cameraBearing:airborneDance?guardStep.press.danceView:moonwalkView;
+  const radius=Math.hypot(c.focus.x-camera.position.x,c.focus.z-camera.position.z);
+  camera.lookAt(camera.position.x-Math.sin(yaw)*radius,c.focus.y,camera.position.z-Math.cos(yaw)*radius);
+ }else{
+  camera.lookAt(c.focus);
+  if(moonwalkTurnaround||moonwalkSide||airborneDance){
+   moonwalkView=visibleCameraBearing();
+   if(airborneDance)guardStep.press.danceView=moonwalkView;
+  }
+ }
 }
 
 let recenterYaw=null,heldTurn=0,turnTime=0;
@@ -211,6 +224,7 @@ function followMoonwalkTurn(yawStep,dt){
 }
 function resetOrbit(){moonwalkYawLag=0;pivotKeys.clear();recenterYaw=null;heldTurn=0;turnTime=0;strideBearing=null}
 function advanceOrbit(dt,x,z){
+ if(swing&&swordAction.jump&&swordAction.holdCamera&&!targetLocked)return;
  if(targetLocked||!fieldSteering()){resetOrbit();return}
  const turn=Number(keys.has('q')&&!pivotKeys.has('q'))-Number(keys.has('r')&&!pivotKeys.has('r'));
  if(turn!==heldTurn){turnTime=0;heldTurn=turn}

@@ -96,6 +96,7 @@ function windLiftCar(landing){
  saveBasin();
  mountWindingHandle(drive,1.1);
  liftCreatureOnCrank();liftWorkSound('crank');
+ if(audio)playFoley('windingRatchet',audio.currentTime+toolBeat.wind.reach,158,.28,.10);
 }
 function buildLiftMachinery(r){
  const galleryInk=0x827662,timber=0x78533c,frameIron=0x464e45;

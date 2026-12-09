@@ -167,6 +167,7 @@ function viewLakeside(p){
  const d=Math.hypot(p.x-lakeside.center.x,p.z-lakeside.center.z);
  lakeHorizon.visible=d<106;
  if(!lakeHorizon.visible)return;
+ lakeHorizon.material.uniforms.tint.value.copy(skyNightTint).lerp(skyDayTint,world.userData.atmosphere.light);
  lakeHorizon.material.uniforms.strength.value=1-blendAt(d,60,106);
  const home=lakeside.position;
  if(Math.hypot(p.x-home.x,p.z-home.z)<8&&!record.survey.boathouse){

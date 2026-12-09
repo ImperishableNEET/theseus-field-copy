@@ -1,51 +1,107 @@
 'use strict';
 let yardTalk=null,freightKitchen=null;
-function talkAt(name,anchor,...pages){
- if(!pages.length)return;
- yardTalk={name,anchor,pages,index:0,world};
- $('notice').textContent=name+' — '+pages[0];
+const talkSize=11.25,talkLineWidth=257,talkLinesPerPage=3;
+const talkMeasure=document.createElement('canvas').getContext('2d');
+const talkSegmenter=typeof Intl.Segmenter==='function'?new Intl.Segmenter(undefined,{granularity:'grapheme'}):null;
+const instantTalk=matchMedia('(prefers-reduced-motion: reduce)');
+let nextTalkId=0;
+function talkCharacters(text){
+ return talkSegmenter?Array.from(talkSegmenter.segment(text),part=>part.segment):Array.from(text);
+}
+function paginateTalk(speeches){
+ talkMeasure.font=talkSize+'px Register, sans-serif';
+ const pages=[];
+ for(const speech of speeches){
+  const lines=[];
+  for(const paragraph of speech.split('\n')){
+   let line='';
+   for(const word of paragraph.trim().split(/\s+/u)){
+    const joined=line?line+' '+word:word;
+    if(talkMeasure.measureText(joined).width<=talkLineWidth){line=joined;continue}
+    if(line){lines.push(line);line=''}
+    for(const letter of talkCharacters(word)){
+     if(line&&talkMeasure.measureText(line+letter).width>talkLineWidth){lines.push(line);line=''}
+     line+=letter;
+    }
+   }
+   lines.push(line);
+  }
+  for(let i=0;i<lines.length;i+=talkLinesPerPage){
+   const rows=lines.slice(i,i+talkLinesPerPage).map(talkCharacters);
+   const letters=rows.flat();
+   pages.push({rows,letters,announcement:lines.slice(i,i+talkLinesPerPage).join(' ')});
+  }
+ }
+ return pages;
+}
+function talkAt(name,anchor,...speeches){
+ if(!speeches.length)return;
+ setSwordStowed(true);
+ const pages=paginateTalk(speeches);
+ const rows=Math.max(...pages.map(page=>page.rows.length));
+ yardTalk={name,anchor,pages,rows,range:targetLocked&&guardTarget?.attention?Math.max(3.35,Math.hypot(hero.position.x-anchor.x,hero.position.z-anchor.z)+1.5):3.35,index:0,id:++nextTalkId,world};
+ keys.clear();pendingCut=false;pendingEvade=false;gameKeyboard.resetStick();
+ locomotion.speed=0;
+ startTalkPage(yardTalk);
  messageTime=Infinity;
+}
+function startTalkPage(talk){
+ const page=talk.pages[talk.index];
+ talk.visible=instantTalk.matches?page.letters.length:0;
+ talk.delay=0;
+ $('dialogue-live').textContent=talk.name+' — '+page.announcement;
+ $('notice').textContent='';
 }
 function closeYardTalk(){
  if(!yardTalk)return;
- yardTalk=null;$('notice').textContent='';messageTime=0;
+ yardTalk=null;$('dialogue-live').textContent='';messageTime=0;
+ keys.clear();gameKeyboard.resetStick();
 }
 function turnTalkPage(){
- if(!yardTalk)return;
- const t=yardTalk;
- if(++t.index>=t.pages.length){closeYardTalk();return}
- $('notice').textContent=t.name+' — '+t.pages[t.index];
-}
-function tickYardTalk(){
  const t=yardTalk;if(!t)return;
- if(t.world!==world||phase!=='desert'||Math.hypot(hero.position.x-t.anchor.x,hero.position.z-t.anchor.z)>3.35)
-  closeYardTalk();
+ const end=t.pages[t.index].letters.length;
+ if(t.visible<end){t.visible=end;return}
+ if(++t.index>=t.pages.length){closeYardTalk();return}
+ startTalkPage(t);
+}
+function tickYardTalk(dt){
+ const t=yardTalk;if(!t)return;
+ if(t.world!==world||phase!=='desert'||isPinned()||Math.hypot(hero.position.x-t.anchor.x,hero.position.z-t.anchor.z)>t.range){
+  closeYardTalk();return;
+ }
+ const letters=t.pages[t.index].letters;
+ t.delay-=dt;
+ while(t.visible<letters.length&&t.delay<=0){
+  const letter=letters[t.visible++];
+  t.delay+=/[.!?…]/u.test(letter)?.15:/[,;:]/u.test(letter)?.084:/\s/u.test(letter)?.007:.026;
+ }
 }
 function paintYardTalk(ctx,w,h){
  const t=yardTalk;if(!t)return;
- const active=Math.min(w,h*4/3),unit=active/320;
- const width=active*.86,x=(w-width)*.5,textX=x+8*unit;
- const font=10*unit,textWidth=width-22*unit;
- ctx.save();ctx.font=font+'px Register,serif';ctx.textAlign='left';ctx.textBaseline='top';
- const lines=[''];
- for(const word of t.pages[t.index].split(/\s+/)){
-  let i=lines.length-1;
-  if(lines[i]&&ctx.measureText(lines[i]+' '+word).width>textWidth){lines.push('');i++}
-  lines[i]+=(lines[i]?' ':'')+word;
- }
- const lineHeight=font*1.22,height=lineHeight*lines.length+24*unit,bottom=h-11*unit,top=bottom-height;
- // A cropped band like the dialogue matte on the video monitor. Two
- // fixed tones and a single hard light edge stay legible at 240 lines.
- ctx.fillStyle='rgba(26,31,25,.94)';ctx.fillRect(x,top,width,height);
- ctx.fillStyle='#a09268';ctx.fillRect(x+3*unit,top,width-6*unit,unit);
- ctx.fillStyle='#d8bd80';ctx.font='italic '+(font*1.06)+'px Survey,serif';
+ const unit=Math.min(w,h*4/3)/320,width=284*unit,left=(w-width)/2;
+ const bottom=h-10*unit,top=bottom-(28+13*t.rows)*unit,textX=left+9*unit;
+ const page=t.pages[t.index],complete=t.visible===page.letters.length;
+ ctx.save();ctx.textAlign='left';ctx.textBaseline='top';
+ ctx.fillStyle='rgba(21,25,20,.97)';ctx.fillRect(left,top,width,bottom-top);
+ ctx.fillStyle='#a28b60';ctx.fillRect(left,top,width,unit);
+ ctx.fillStyle='#e5c888';ctx.font=(11*unit)+'px Survey, serif';
  ctx.fillText(t.name,textX,top+4*unit);
- ctx.fillStyle='#f1e7cc';ctx.font=font+'px Register,serif';
- lines.forEach((line,i)=>ctx.fillText(line,textX,top+17*unit+i*lineHeight));
- if(t.index+1<t.pages.length){
-  const ax=x+width-8*unit,ay=bottom-6*unit;
-  ctx.fillStyle='#e9ce87';ctx.beginPath();ctx.moveTo(ax-2.5*unit,ay-unit);
-  ctx.lineTo(ax+2.5*unit,ay-unit);ctx.lineTo(ax,ay+1.5*unit);ctx.fill();
+ ctx.fillStyle='#fff1ce';ctx.font=(talkSize*unit)+'px Register, sans-serif';
+ let available=t.visible;
+ for(const [i,row] of page.rows.entries()){
+  if(available<=0)break;
+  ctx.fillText(row.slice(0,available).join(''),textX,top+(19+i*13)*unit);
+  available-=row.length;
+ }
+ if(complete){
+  const x=left+width-10*unit,y=bottom-8*unit;
+  ctx.fillStyle='#dfc183';ctx.beginPath();
+  if(t.index<t.pages.length){
+   ctx.moveTo(x-3*unit,y-1.5*unit);ctx.lineTo(x+3*unit,y-1.5*unit);ctx.lineTo(x,y+2*unit);
+  }else{
+   ctx.moveTo(x-2*unit,y);ctx.lineTo(x,y-2*unit);ctx.lineTo(x+2*unit,y);ctx.lineTo(x,y+2*unit);
+  }
+  ctx.closePath();ctx.fill();
  }
  ctx.restore();
 }

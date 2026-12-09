@@ -51,7 +51,8 @@ function enterIntake(side){
   record.intakeFitting=!visited&&(record.seed&32)?'float':'bank';
   saveBasin();
  }
- rememberIntakeDoor(side);
+ if(side!=='shaft')rememberIntakeDoor(side);
+ prepareLakeShaft();
  intakeVisit={outside:parkOutdoorWorld('intake','Intake chamber',0x28302b)};
  lights(0xbac9c2,1.35);
  // Near wall is cut away for the fixed gallery camera. The high mineral stripe
@@ -100,20 +101,30 @@ function enterIntake(side){
  intakeVisit.wheel=wheel;
  target(wheelX,wheelZ+.47,()=>record.intakeDrained||
   (floating&&!onIntakePontoon(hero.position.x,hero.position.z))?'':'E · Turn drain wheel',()=>{
-  if(record.intakeDrained)return;record.intakeDrained=true;saveBasin();if(audio&&scoreBus&&soundOn)playStem('chain',audio.currentTime,158,.38,-.18);
+  if(record.intakeDrained)return;
+  record.intakeDrained=true;saveBasin();
+  if(audio){
+   const now=audio.currentTime;
+   playFoley('windingRatchet',now,176,.32,.23);
+   playFoley('drainDraw',now+.24,184,.38,-.20);
+  }
  },2);
  box(0,0,0,10.3,.04,8.95,0x576e66,water);
  for(let i=0;i<5;i++)box(.35+(i%3)*.93,.027,-3.65+i*.66,.72+i%2*.55,.008,.047,0x8d9a88,water);
- hero.position.set(side==='intake'?-3.8:1.6,side==='intake'?2.1:0,side==='intake'?4.65:-5.18);
+ intakeShaftRungs();
+ if(side==='shaft')hero.position.set(3.22,2.1,4.05);
+ else hero.position.set(side==='intake'?-3.8:1.6,side==='intake'?2.1:0,side==='intake'?4.65:-5.18);
  hero.rotation.y=side==='intake'?0:Math.PI;intakeCamera();
 }
 function tickIntake(dt){
  const v=intakeVisit;
  advanceAwayFerry(dt);
  if(record.intakeDrained&&v.water.position.y>v.dryLevel){
-  const drop=Math.min(dt*.52,v.water.position.y-v.dryLevel);
+  const remaining=v.water.position.y-v.dryLevel;
+  const drop=Math.min(dt*.52,remaining);
   v.water.position.y-=drop;v.wheel.rotation.z+=drop*4.7;
   if(v.pontoon)v.pontoon.position.y=v.water.position.y+.62;
+  if(remaining>.48&&remaining-drop<=.48&&audio)playFoley('drainTail',audio.currentTime,184,.26,-.20);
  }
 }
 function intakeCamera(){
@@ -122,6 +133,9 @@ function intakeCamera(){
  camera.lookAt(p.x*.78,p.y+.60,p.z-1.5);
 }
 function leaveIntake(side){
+ if(side==='shaft'){
+  const outside=intakeVisit.outside;intakeVisit=null;resumeOutdoorWorld(outside,lakeShaftExit());return;
+ }
  rememberIntakeDoor(side);
  const outside=intakeVisit.outside,door=intakeShore[side];
  const house=lakeside.house.getWorldPosition(new THREE.Vector3());

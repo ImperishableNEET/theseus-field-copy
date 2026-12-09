@@ -37,12 +37,13 @@ function settleAqueductVisits(d,p,dt){
  d.bearingCheck-=dt;if(d.bearingCheck>0)return;d.bearingCheck=1;
  for(const id of d.aqueducts){
   const entry=record.survey[id];
-  if(Math.hypot(p.x-entry.x,p.z-entry.z)<145)continue;
+  const paired=record.aqueductLink===id&&(entry.bearingTaken||entry.bearingWorked);
+  if(Math.hypot(p.x-entry.x,p.z-entry.z)<(paired?65:145))continue;
   // Spend at most one opportunity per excursion, even if the tile reloads.
   // A recovery beat or another recent answer leaves this bearing alone.
   const calm=d.rest<=0&&d.beat!=='recover'&&d.clock>=d.quiet;
   const chance=(entry.bearingTaken?.78:.36)*(d.beat==='stir'?.65:1);
-  if(calm&&directorRoll(d)<chance){entry.bearingShift=1;d.quiet=d.clock+40}
+  if(paired||(calm&&directorRoll(d)<chance)){entry.bearingShift=1;d.quiet=d.clock+40}
   delete entry.bearingVisit;d.aqueducts.delete(id);saveBasin();
  }
 }
@@ -99,7 +100,7 @@ function playDoorTap(latch,p){
  tap.type='triangle';
  tap.frequency.setValueAtTime(212,now);tap.frequency.exponentialRampToValueAtTime(106,now+.085);
  level.gain.setValueAtTime(.027,now);level.gain.exponentialRampToValueAtTime(.0001,now+.1);
- tap.connect(level).connect(pan).connect(audio.destination);
+ tap.connect(level).connect(pan).connect(audioMaster);
  tap.onended=()=>{tap.disconnect();level.disconnect();pan.disconnect()};
  tap.start(now);tap.stop(now+.1);
 }
@@ -142,15 +143,37 @@ function behindCamera(x,z){
  camera.getWorldDirection(directorSight);
  return dx*directorSight.x+dz*directorSight.z < -3;
 }
+// Nests sit beside the spoil cut, and on the exposed chalk beyond the tomb.
+const fieldNests=[
+ {id:'quarry-spoil',x:42,z:24.5},
+ {id:'tomb-scree',x:-43,z:-68}
+];
 function stageGuest(d){
- if(d.guest||d.travel<12||protectedGround(hero.position.x,hero.position.z))return false;
- for(const t of loadedTiles.values()){
- const s=t.site;if(s?.kind!==3||d.memory.encounters.includes(s.id))continue;
- const x=s.x+2,z=s.z+2,dist=Math.hypot(x-hero.position.x,z-hero.position.z);
- if(dist<22||dist>75||!behindCamera(x,z)||!canWalk(x,z)||protectedGround(x,z)||Math.hypot(x+5,z-7)<40)continue;
- d.guest=createHopper(x,z);d.memory.encounters.push(s.id);saveBasin();return true;
+ const p=hero.position,old=d.guest?.root.position;
+ if(old&&(Math.hypot(old.x-p.x,old.z-p.z)<40||(!behindCamera(old.x,old.z)&&Math.hypot(old.x-p.x,old.z-p.z)<85)))return false;
+ let nearest=null,best=old?Math.min(130,Math.hypot(old.x-p.x,old.z-p.z)-18):130;
+ function consider(id,x,z){
+  const dist=Math.hypot(x-p.x,z-p.z);
+  if(dist>=best||d.memory.encounters.includes(id)||!canWalk(x,z)||
+     (typeof settlementReserve==='function'&&settlementReserve(x,z)))return;
+  // Stream the animal beyond sight, or behind the camera on a fast arrival.
+  if(d.clock>1&&(dist<18||dist<45&&!behindCamera(x,z)))return;
+  nearest={id,x,z};best=dist;
  }
- return false;
+ for(const nest of fieldNests)consider(nest.id,nest.x,nest.z);
+ for(const tile of loadedTiles.values()){
+  const s=tile.site;
+  if(!s||![1,3,15].includes(s.kind))continue;
+  // Scavengers sit outside the ribs, on the lamp pool bank, or beside shell beds.
+  const offset=(s.kind===3?7.8:s.kind===1?3.8:5.1)*s.scale;
+  const x=s.x+Math.cos(s.angle)*offset,z=s.z-Math.sin(s.angle)*offset;
+  if(!protectedGround(x,z))consider(s.id,x,z);
+ }
+ if(!nearest)return false;
+ if(old){world.remove(d.guest.root,d.guest.shadow);hopper=d.home}
+ d.guest=createRunner(nearest.x,nearest.z);
+ d.guest.nestId=nearest.id;
+ return true;
 }
 const lookoutTarget=new THREE.Vector3(),lookoutRay=new THREE.Raycaster();
 function canSeeTower(){
@@ -196,15 +219,22 @@ function tickDirector(dt,oldX,oldZ){
  settleAqueductVisits(d,p,dt);
  observeGroundChoice(d,step);observeLookout(d,dt,step);
  d.clock+=dt;d.still=step>.001?0:d.still+dt;if(step<1)d.travel+=step;
- const homeDist=Math.hypot(p.x+5,p.z-7);
+ const homeDist=Math.hypot(p.x-d.home.root.position.x,p.z-d.home.root.position.z);
  if(homeDist>22){d.away=true;d.returned=false}
  if(homeDist<10&&d.away){d.returned=true;d.away=false}
  if(d.guest){
  const g=d.guest.root.position,dist=Math.hypot(p.x-g.x,p.z-g.z);
- if(dist>95&&behindCamera(g.x,g.z)){world.remove(d.guest.root,d.guest.shadow);d.guest=null;hopper=d.home}
+ if(d.guest.state==='fallen'&&!d.memory.encounters.includes(d.guest.nestId)){
+  d.memory.encounters.push(d.guest.nestId);saveBasin();
+ }
+ if(dist>145||(dist>95&&behindCamera(g.x,g.z))){world.remove(d.guest.root,d.guest.shadow);d.guest=null;hopper=d.home}
  else hopper=dist<homeDist?d.guest:d.home;
  }
- const combat=['glide','wind','recoil','stun'].includes(hopper.state);
+ if(d.clock>=(d.nextNestCheck??0)){
+  d.nextNestCheck=d.clock+1;
+  if(stageGuest(d)&&Math.hypot(p.x-d.guest.root.position.x,p.z-d.guest.root.position.z)<homeDist)hopper=d.guest;
+ }
+ const combat=['glide','wind','set','air','skid','pin','recoil','stun'].includes(hopper.state);
  if(combat){
  d.pressure=Math.min(1,d.pressure+dt*.24);
  d.rest=Math.max(d.rest,15);d.beat='recover';

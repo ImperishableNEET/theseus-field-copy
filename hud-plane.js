@@ -1,5 +1,25 @@
 'use strict';
 const hudNode=id=>document.getElementById(id);
+// Sample the final area after movement has resolved overlapping site and biome labels.
+const borderCaption={candidate:'',name:'',since:0,entered:-Infinity,exit:null,ink:0};
+function updateBorderCaption(){
+ if(overlay)return;
+ const node=hudNode('area'),name=node.textContent,c=borderCaption;
+ if(name!==c.candidate){c.candidate=name;c.since=elapsed}
+ const stable=elapsed-c.since>=.14;
+ if(name===c.name)c.exit=null;
+ if(stable&&name!==c.name&&c.exit===null)c.exit={at:elapsed,ink:c.ink};
+ let strength=Math.max(0,Math.min(1,(elapsed-c.entered)/.085,(3.6-(elapsed-c.entered))/.85));
+ if(c.exit){
+  strength=Math.min(strength,c.exit.ink/16*Math.max(0,1-(elapsed-c.exit.at)/.18));
+  if(strength<=0&&stable){
+   c.name=name;c.entered=elapsed;c.exit=null;strength=0;
+  }
+ }
+ c.ink=c.name?Math.round(strength*16):0;
+ const opacity=String(name===c.name?c.ink/16:0);
+ if(node.style.opacity!==opacity)node.style.opacity=opacity;
+}
 function hudBearing(){
  const e=camera.matrix.elements;
  return Math.round(Math.atan2(e[8],e[10])*72/(Math.PI*2));
@@ -7,8 +27,8 @@ function hudBearing(){
 function hudPlaneKey(){
  const deck=hudNode('hud'),sense=hudNode('compass'),hint=hudNode('hint'),sound=hudNode('sound');
  const menu=!hudNode('menu').hidden;
- return [innerWidth,innerHeight,document.fonts.status,fieldConditionKey(),yardTalk?.index,yardTalk?.name,deck.hidden,menu,overlay,
-  hudNode('area').textContent,hudNode('slots').textContent,sense.hidden?'':hudBearing(),
+ return [innerWidth,innerHeight,document.fonts.status,fieldConditionKey(),yardTalk?.id,yardTalk?.index,yardTalk?.visible,deck.hidden,menu,overlay,
+  borderCaption.ink,borderCaption.ink?borderCaption.name:'',hudNode('slots').textContent,sense.hidden?'':hudBearing(),
   hint.hidden?'':hint.textContent,hudNode('notice').textContent,
   menu?soundOn:'',menu&&sound.matches(':hover,:focus-visible'),
   typeof screenIcons!=='undefined'&&screenIcons.complete].join('|');
@@ -22,11 +42,11 @@ function hudType(ctx,node,family){
 function hudInk(ctx,text,x,y,color,maxWidth){
  // The edge travels with the typeset ink at either cartridge resolution.
  const scale=ctx.getTransform();
- ctx.fillStyle='#202018';ctx.fillText(text,x+1/scale.a,y+1/scale.d,maxWidth);
+ ctx.fillStyle='#28251c';ctx.fillText(text,x+.75/scale.a,y+1/scale.d,maxWidth);
  ctx.fillStyle=color;ctx.fillText(text,x,y,maxWidth);
 }
-function hudCaption(ctx,node,centered,maxWidth,family='Survey'){
- const r=screenRect(node),value=node.textContent.trim();if(!value||!r.width)return;
+function hudCaption(ctx,node,centered,maxWidth,family='Survey',value=node.textContent.trim()){
+ const r=screenRect(node);if(!value||!r.width)return;
  const size=hudType(ctx,node,family),lines=[''];
  for(const word of value.split(/\s+/)){
   const last=lines.length-1,next=lines[last]?lines[last]+' '+word:word;
@@ -58,7 +78,7 @@ function paintActionLine(ctx,node,w){
  const r=screenRect(node),size=hudType(ctx,node,'Survey');
  const commands=node.textContent.trim().split(/\s{2,}/);
  const rows=commands.map(line=>{
-  const match=line.match(/^((?:Hold )?(?:E|Space|Click|Q \/ R)) · (.+)$/);
+  const match=line.match(/^((?:Hold )?(?:[A-Z]|Space|Click|Q \/ R|START|C-\w+(?: \/ C-\w+)?|D-pad \w+)) · (.+)$/);
   return match?{key:match[1],text:match[2]}:{text:line.replace(/ · /g,'  ·  ')};
  });
  const lineHeight=size*1.43;
@@ -89,7 +109,7 @@ function paintHudPlane(ctx,w,h){
  ctx.save();
  const menu=!hudNode('menu').hidden;
  if(!menu&&overlay!=='chart'&&!hudNode('hud').hidden){
-  const area=hudNode('area');hudCaption(ctx,area,false,w*.72);
+  if(borderCaption.ink){ctx.save();ctx.globalAlpha*=borderCaption.ink/16;hudCaption(ctx,hudNode('area'),false,w*.72,'Survey',borderCaption.name);ctx.restore()}
   const compass=hudNode('compass');if(!compass.hidden)hudCompass(ctx,compass);
   for(const item of hudNode('slots').children){
    const r=screenRect(item),size=hudType(ctx,item,'Register'),icon=size*1.70;

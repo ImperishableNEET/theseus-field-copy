@@ -425,7 +425,7 @@ function buildSemaphore(){
 }
 function desert(night=false,spawn=null){
  const wasBasin=record!==undefined;
- loadBasin();record.items=inventory.slice();saveBasin();rememberShore(true);reset('desert');nightSky=night;viewAngle=0;ruins=[];visit=null;
+ loadBasin();record.items=inventory.slice();saveBasin();rememberShore(true);reset('desert');startFieldTime(night);nightSky=night;viewAngle=0;ruins=[];visit=null;
  seed=record.seed;lights(night?0xbac8e6:0xffe6bf,night?1.12:1.78);
  const sky=night?0x434c66:0xceb699;scene.background=new THREE.Color(sky);scene.fog=new THREE.FogExp2(sky,.0085);
  resetExpanse();conductor=null;
@@ -433,7 +433,7 @@ function desert(night=false,spawn=null){
  buildSemaphore();makeLakeside();buildFerry();
  evaluationWest=ferry.docks[0].stop.x<ferry.docks[1].stop.x?0:1;
  buildEvaluationLandscape(evaluationWest);
- intakeShore=buildIntakeShore(enterIntake);
+ intakeShore=buildIntakeShore(enterIntake);buildLakeNavigation();
  for(const site of sites){
   const first=world.children.length;ruin(site);dressCourt(site);
   const built=ruins.at(-1);built.casters=world.children.slice(first);bakeRuinLight(built);
@@ -457,7 +457,7 @@ function desert(night=false,spawn=null){
  for(let i=0;i<95;i++){
  const x=random()*164-82,z=random()*156-98;
  if(sites.some(s=>Math.abs(x-s.x)<12&&Math.abs(z-s.z)<12)||Math.hypot(x,z-12)<10||Math.hypot(x-peak.x,z-peak.z)<9)continue;
- const h=.2+random()*.48;if(freightGroundWeight(x,z)>.69||quarryBed(x,z))continue;
+ const h=.2+random()*.48;if(freightGroundWeight(x,z)>.69||quarryBed(x,z)||settlementReserve(x,z))continue;
  rock(x,sandHeight(x,z)-.18,z,h*2,h,h*1.36,0xa38968);
  }
  // Half-buried stelae give the bells and the semaphore a line of approach.
@@ -468,10 +468,10 @@ function desert(night=false,spawn=null){
  masonry(2,1.15,8,1.1,2.6,.76,true);
  target(2,9,'E · Read the shore stone',()=>tell('Waterworks district. Main well west. Gauge house northwest. Signal shop beyond the foundry.',6));
  if(spawn?.evaluation)spawn=evaluationSpawn();
- buildInlandRoad();buildQuarry();buildBrakeBench();buildFreightKitchen();buildFreightSurvey();buildFreightMemory();
+ buildInlandRoad();buildQuarry();buildSettlements();buildAqueductOutfall();buildBrakeBench();buildFreightKitchen();buildFreightSurvey();buildFreightMemory();
  if(spawn?.randomField)spawn=randomFieldApproach();
  makeHero(spawn?.x??0,spawn?.z??23);streamTiles(hero.position);
- if(spawn?.landmark)settleFieldApproach(spawn.landmark);installFieldShadow();hopper=createHopper(-5,7);startDirector();
+ if(spawn?.landmark)settleFieldApproach(spawn.landmark);installFieldShadow();hopper=createHopper(-5,12.7);startDirector();
  if(night){const moon=rock(-52,33,-105,4,4,2,0xe9dbba);moon.material.emissive.setHex(0xb6b6a0)}
  $('area').textContent='The salt basin';
  if(!wasBasin||!spawn){$('wash').animate([{opacity:.55},{opacity:0}],{duration:700});noise(.12,.035)}

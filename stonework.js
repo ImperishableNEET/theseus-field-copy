@@ -130,7 +130,7 @@ function cutStone(x,y,z,w,h,d,color,parent=world,style='ashlar'){
  const geometry=geo(key,()=>mortaredGeometry(w,h,d,style,variant,base+h/2));
  const matKey='cut-limestone/'+style+'/'+color;
  if(!materials.has(matKey))materials.set(matKey,new THREE.MeshLambertMaterial({color,map:style==='monolith'?paintedLimestone():courseTexture(style),vertexColors:true,flatShading:true}));
- const part=new THREE.Mesh(geometry,materials.get(matKey));part.position.set(x,y,z);part.scale.set(w,h,d);parent.add(part);return part;
+ const part=new THREE.Mesh(geometry,materials.get(matKey));part.position.set(x,y,z);part.scale.set(w,h,d);part.userData.swordWall=h>=1.38&&Math.min(w,d)>=.35;parent.add(part);return part;
 }
 
 // The shaft, belt course and capital share a silhouette. Mortar and runoff are painted.

@@ -83,11 +83,11 @@ document.fonts.addEventListener('loadingdone',()=>inkRevision++);
 screenIcons.onload=()=>inkRevision++;
 function updateScreenInk(){
  const w=frameBounds.width,h=frameBounds.height;
- const key=[w,h,overlay,inkRevision,evaluationInkKey(),hudPlaneKey(),menuPlaneKey()].join('|');
+ const key=[w,h,overlay,inkRevision,hudPlaneKey(),menuPlaneKey()].join('|');
  if(key===lastInkKey)return;
  // Typeset inside the active 4:3 television image, including on wide monitors.
- const fine=overlay==='title'||overlay==='chart'||overlay==='evaluated';
- const rows=fine?480:240,active=Math.min(w,h*4/3),left=(w-active)*.5;
+ const fine=Boolean(overlay||yardTalk);
+ const rows=fine?480:360,active=Math.min(w,h*4/3),left=(w-active)*.5;
  const height=Math.min(h,rows),width=Math.max(1,Math.round(active*height/h));
  if(screenInk.width!==width||screenInk.height!==height){inkTexture.dispose();screenInk.width=width;screenInk.height=height}
  displayMaterial.uniforms.beamRows.value=Math.min(h,240);
@@ -95,7 +95,7 @@ function updateScreenInk(){
  displayMaterial.uniforms.titleMatte.value=overlay==='title'?1:0;
  inkContext.setTransform(width/active,0,0,height/h,-left*width/active,0);inkContext.clearRect(left,0,active,h);
  if(overlay==='intake-photo')paintIntakePhoto(inkContext,w,h);
- else {paintMenuPlane(inkContext,w,h);paintHudPlane(inkContext,w,h);if(phase!=='intake')paintEvaluation(inkContext,w,h)}
+ else {paintMenuPlane(inkContext,w,h);paintHudPlane(inkContext,w,h)}
  inkTexture.needsUpdate=true;lastInkKey=key;
 }
 const displayMaterial=new THREE.ShaderMaterial({

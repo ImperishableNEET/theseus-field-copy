@@ -65,7 +65,7 @@ function ferrySay(line,side=0){
  if(ferrySpeech)ferrySpeech.stop();
  const source=audio.createBufferSource(),level=audio.createGain(),pan=audio.createStereoPanner();
  source.buffer=ferryBuffers[line];level.gain.value=.70;pan.pan.value=side;
- source.connect(level).connect(pan).connect(audio.destination);
+ source.connect(level).connect(pan).connect(audioMaster);
  source.onended=()=>{source.disconnect();level.disconnect();pan.disconnect();if(ferrySpeech===source)ferrySpeech=null};
  ferrySpeech=source;source.start();return true;
 }
@@ -192,7 +192,7 @@ function buildFerry(){
  const memory=record.ferry??={met:false,side:0,rides:0};
  const side=memory.side===1?1:0;
  if(!Number.isFinite(memory.phase))memory.phase=side*ferryLeg;
- ferry={signal:makeLakeSignal(frame,docks),boat,pilot,elbow,pole,docks,memory,side,moving:false,passenger:false,reveal:memory.met?2:-1,crossTime:0,approach:0,away:0,stroke:-1,saveIn:5,callTime:0,hails:[false,false]};
+ ferry={signal:makeLakeSignal(frame,docks),boat,pilot,elbow,pole,docks,memory,side,moving:false,passenger:false,reveal:memory.met?2:-1,crossTime:0,approach:0,away:0,saveIn:5,callTime:0,hails:[false,false]};
  boat.visible=memory.met;
  const state=ferryTimetable(memory.phase);
  ferry.side=state.side;ferry.moving=state.sailing;boat.position.set(docks[state.side].x,.48,docks[state.side].z);
@@ -205,7 +205,7 @@ function buildFerry(){
    if(!ferry.callTime){tone(405,.47,'triangle');ferry.callTime=1.5}
    return;
   }
-  ferry.passenger=true;ferry.stroke=-1;ferrySay('there',.12);
+  setSwordStowed(true);ferry.passenger=true;ferrySay('there',.12);
   if(memory.landing===undefined)memory.landing=i;
   saveBasin();
  },3));
@@ -254,15 +254,24 @@ function updateFerry(dt){
  b.rotation.z=.017*Math.sin(elapsed*1.6);
  const cycle=f.moving?f.crossTime*2.45:elapsed*.70;
  f.pole.rotation.x=-.28+.43*Math.sin(cycle);f.elbow.rotation.x=-.28+.20*Math.sin(cycle)-.55*Math.sin(f.callTime/1.5*Math.PI);f.pilot.rotation.x=.075*Math.sin(cycle);
+ if(audio&&arrival&&(f.passenger||dist[state.side]<10)){
+  const gain=f.passenger?.27:.24*(1-blendAt(dist[state.side],2,10));
+  playFoley('ferryTimber',audio.currentTime,174,gain,.16);
+ }
  if(arrival&&f.passenger){
   p.set(from.stop.x,sandHeight(from.stop.x,from.stop.z),from.stop.z);m.rides++;f.away=0;f.passenger=false;
   window.evaluationCrossed?.(previous.side,state.side);
  }
+ if(!f.passenger&&f.moving&&previous.sailing&&t<.94&&
+   Math.floor((cycle-.68)/(Math.PI*2))>Math.floor((previous.t*ferryTravel*2.45-.68)/(Math.PI*2)))shorePoleSound(f);
  if(f.passenger){
   const local=passagePoint(b,0,-.73),q=passagePoint(lakeside.frame,local.x,local.z);
   p.set(q.x,b.position.y+.27,q.z);
-  const stroke=Math.floor(cycle/(Math.PI*2));
-  if(f.moving&&stroke!==f.stroke){f.stroke=stroke;noise(.13,.021)}
+  // The pole passes through vertical on the drive. Mark that part of each stroke.
+  const stroke=Math.floor((cycle-.68)/(Math.PI*2));
+  const previousStroke=Math.floor((previous.t*ferryTravel*2.45-.68)/(Math.PI*2));
+  if(audio&&f.moving&&t<.94&&stroke>previousStroke)
+   playFoley('ferryPole',audio.currentTime,stroke%2?204:188,.23,-.20);
  }
  if(m.rides&&!m.echo&&m.landing!==undefined&&!f.passenger){
   const d=dist[m.landing];

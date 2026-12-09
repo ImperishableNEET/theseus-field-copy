@@ -17,7 +17,7 @@ function resetHeroTool(){
 }
 function beginHeroTool(mode,x,z,handleModel){
  if((mode!=='take'&&mode!=='wind')||!hero||!rig||!sword||heroToolBusy()||swing||isPinned())return false;
- resetHeroTool();
+ resetHeroTool();setSwordStowed(true);
  const a=heroTool={mode,actor:hero,stage:world,blade:sword,bladeVisible:sword.visible,
   clock:0,x,z,mounted:mode==='wind'?handleModel:null,source:mode==='take'?handleModel:null,temporary:null};
  if(mode==='take'){

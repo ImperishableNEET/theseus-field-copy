@@ -1,7 +1,144 @@
 'use strict';
 let hopper=null;
-function isPinned(){return false}
+function isPinned(){return phase==='desert'&&hopper?.state==='pin'}
 function createHopper(x,z){
+ const root=group(x,sandHeight(x,z),z),shell=group(0,1,0,root);
+ rock(0,0,0,.79,.69,.68,0x723d33,shell);rock(0,.25,.16,.8,.49,.58,0x95573a,shell);
+ rock(0,.015,-.48,.54,.48,.25,0x3f3024,shell);rock(0,.022,-.6,.44,.39,.21,0xe6c376,shell);
+ const gaze=group(0,.02,-.55,shell);root.rotation.y=Math.PI;
+ const iris=rock(0,0,-.221,.2,.27,.088,0x954524,gaze);rock(0,-.007,-.284,.076,.23,.047,0x201c17,gaze);
+ rock(-.053,.108,-.313,.041,.046,.026,0xffedc6,gaze);
+ const limbs=[];
+ for(const side of [-1,1])for(const end of [-1,1]){
+ const joint=group(side*.46,-.06,end*.3,shell);joint.rotation.y=end*side*.5;
+ const knee=group(side*.68,.44,0,joint),foot=group(side*.46,-1.26,0,knee);
+ const thigh=rock(side*.34,.22,0,.49,.095,.11,0xad7653,joint);thigh.rotation.z=side*.57;
+ rock(0,0,0,.13,.12,.13,0x593b32,knee);
+ const shin=rock(side*.23,-.62,0,.095,.76,.095,0x56392c,knee);shin.rotation.z=side*.35;
+ rock(0,-.04,-.06,.13,.085,.18,0xb79963,foot);limbs.push({joint,knee,side,end});
+ }
+ const shadow=rock(x,sandHeight(x,z),z,1.18,.02,.78,0x71684f);
+ const furrows=[-.46,.46].map(()=>rock(x,0,z,.062,.018,.05,0x836b4c));
+ furrows.forEach(mark=>mark.visible=false);
+ return {root,shell,iris,gaze,limbs,shadow,furrows,state:'wait',clock:0,fromX:x,fromZ:z,toX:x,toZ:z,escape:0,wounds:0};
+}
+function hopperState(state){hopper.state=state;hopper.clock=0}
+function springBack(distance,stun){
+ const h=hopper,p=hero.position,d=Math.hypot(h.fromX-p.x,h.fromZ-p.z);
+ const ux=d>.02?(h.fromX-p.x)/d:-Math.sin(hero.rotation.y),uz=d>.02?(h.fromZ-p.z)/d:-Math.cos(hero.rotation.y);
+ h.fromX=h.root.position.x;h.fromZ=h.root.position.z;h.toX=p.x+ux*distance;h.toZ=p.z+uz*distance;h.stun=stun;hopperState('recoil');
+}
+function encounterGuardTarget(){
+ if(phase!=='desert'||!hopper||hopper.state==='fallen')return null;
+ // A jumping eye can cross the hero centre. Keep the shield on its approach.
+ if(hopper.state==='air')return {x:hopper.fromX,z:hopper.fromZ};
+ return hopper.root.position;
+}
+function encounterSwordTarget(){
+ const h=hopper;
+ if(h?.vanes)return runnerSwordTarget();
+ if(!h||phase!=='desert'||!['skid','stun','wind','wait'].includes(h.state))return null;
+ const {x,y,z}=h.root.position;
+ return {x,y:y+h.shell.position.y,z,radius:.73,hit(){
+  if(++h.wounds>=2||(h.state==='stun'||h.state==='skid')){hopperState('fallen');tone(87,.34)}
+  else{h.stun=1.35;hopperState('stun');tone(120,.16)}
+ }};
+}
+function updateHopper(dt){
+ const h=hopper;if(!h)return;if(h.vanes){updateRunner(dt);return}
+ const p=hero.position,r=h.root.position;h.clock+=dt;
+ const dx=p.x-r.x,dz=p.z-r.z,dist=Math.hypot(dx,dz);
+ let lift=0,compression=0,spread=0,lean=0;
+ if(h.state==='wait'||h.state==='wind'){
+ const aim=Math.atan2(-dx,-dz);
+ if(h.state==='wind')h.root.rotation.y=aim;
+ h.gaze.rotation.y=THREE.MathUtils.clamp(arcDelta(aim,h.root.rotation.y),-.88,.88);
+ if(h.state==='wait'&&dist<4.35&&!conductor.feint&&!fieldConditionProtected()&&!ferry?.passenger){conductor.crouchRange=dist;hopperState('wind');if(audio)playFoley('filmFlutter',audio.currentTime,182,.24)}
+ if(h.state==='wind'){
+ compression=Math.min(1,h.clock/.6);spread=compression*.13;
+ if(dist>5.15&&dist-conductor.crouchRange>1){
+ if(h===conductor.home){conductor.returned=false;conductor.memory.retreats=Math.min(2,conductor.memory.retreats+1);saveBasin()}
+ hopperState('wait');
+ }
+ else if(h.clock>=.53){
+ h.fromX=r.x;h.fromZ=r.z;h.toX=p.x;h.toZ=p.z;
+ h.ux=-Math.sin(aim);h.uz=-Math.cos(aim);
+ h.loadedSide=Math.sin(aim-hero.rotation.y)>=0?1:-1;
+ h.furrows.forEach(mark=>mark.visible=false);hopperState('set');
+ }}
+ }else if(h.state==='set'){
+ // The pale eye and lifted pair of knees settle on one side before takeoff.
+ const load=Math.min(1,h.clock/.09);
+ compression=1;spread=.13;lean=h.loadedSide*.38*load;
+ if(h.clock>=.34){hopperState('air');tone(253,.12,'triangle')}
+ }else if(h.state==='air'){
+ const t=Math.min(1,h.clock/.48);
+ r.x=THREE.MathUtils.lerp(h.fromX,h.toX,t);r.z=THREE.MathUtils.lerp(h.fromZ,h.toZ,t);
+ lift=1.72*4*t*(1-t);spread=-Math.sin(t*Math.PI)*.6;
+ if(t===1){
+ const range=Math.hypot(p.x-r.x,p.z-r.z);
+ const sx=h.fromX-p.x,sz=h.fromZ-p.z;
+ if(range>1.05){h.skidX=r.x;h.skidZ=r.z;hopperState('skid')}
+ else if(guardIsSet(sx,sz)){
+ shieldKick=1;flashShieldEdge();if(audio)playFoley('rimKnock',audio.currentTime,209,.61);springBack(1.85,1.75)
+ }else if(ferry?.passenger||fieldConditionProtected()){
+ h.stun=.95;hopperState('stun');
+ }else if(bruiseFieldCondition()){
+ retreatFieldCondition({x:h.fromX,z:h.fromZ});
+ h.stun=2.2;hopperState('stun');noise(.17,.055);
+ }else{h.escape=0;h.pushPulse=0;hopperState('pin');noise(.17,.055)}
+ }
+ }else if(h.state==='skid'){
+ const duration=.36,t=Math.min(1,h.clock/duration),distance=1.14*t*(2-t);
+ const x=h.skidX+h.ux*distance,z=h.skidZ+h.uz*distance;
+ const clear=canWalk(x,z);
+ if(clear){r.x=x;r.z=z}
+ const length=Math.hypot(r.x-h.skidX,r.z-h.skidZ);
+ h.furrows.forEach((mark,i)=>{
+  const side=(i?1:-1)*.48,mx=(r.x+h.skidX)*.5+h.uz*side,mz=(r.z+h.skidZ)*.5-h.ux*side;
+  mark.position.set(mx,sandHeight(mx,mz)+.025,mz);mark.rotation.y=h.root.rotation.y;
+  mark.scale.z=length*.5;mark.visible=length>.12;
+ });
+ compression=.88;spread=.31;lean=-h.loadedSide*.25*(1-t);
+ if(t===1||!clear){h.stun=.65;hopperState('stun')}
+ }else if(h.state==='pin'){
+ r.x=p.x;r.z=p.z;compression=.67;spread=-.15;
+ h.pushPulse=Math.max(0,(h.pushPulse||0)-dt*6);
+ compression-=.27*h.pushPulse;
+ spread+=.22*h.pushPulse;
+ h.escape+=dt*.19;
+ if(h.escape>=1){springBack(3.4,1.6)}
+ }else if(h.state==='recoil'){
+ const t=Math.min(1,h.clock/.29);r.x=THREE.MathUtils.lerp(h.fromX,h.toX,t);r.z=THREE.MathUtils.lerp(h.fromZ,h.toZ,t);lift=.82*4*t*(1-t);
+ if(t===1)hopperState('stun');
+ }else if(h.state==='stun'){
+ compression=.55;lean=.13*Math.sin(h.clock*13);
+ if(h.clock>=h.stun){h.shell.rotation.z=0;hopperState('wait')}
+ }else if(h.state==='fallen'){
+ h.root.scale.y=Math.max(.08,1-h.clock*2.6);h.root.visible=h.clock<.55;h.shadow.visible=h.root.visible;
+ }
+ const ground=sandHeight(r.x,r.z);r.y=ground+lift;
+ h.shell.position.y=1.08-.42*compression+(h.state==='wait'?0:.035*Math.sin(elapsed*3));
+ h.shell.rotation.z=lean;
+ h.shell.position.x=-lean*.84;
+ h.iris.scale.x=h.state==='set'?.14:h.state==='wind'?.24:.2;
+ for(const {joint,knee,side,end} of h.limbs){
+ joint.rotation.z=side*(spread-.19*compression+(h.state==='wait'?0:.032*Math.sin(elapsed*4+end)));
+ knee.rotation.z=side*(.18*compression-spread*.47)+(h.state==='set'&&side===h.loadedSide?side*.88:0);
+ if(h===conductor.home&&conductor.feint&&side===1&&end===-1)joint.rotation.z+=.32*Math.sin(Math.PI*conductor.feint.amount);
+ }
+ h.shadow.position.set(r.x,ground+.008,r.z);h.shadow.scale.x=1.18-lift*.13;
+}
+function combatHint(){
+ if(!hopper||phase!=='desert')return '';
+ if(hopper.vanes)return ['wind','glide'].includes(hopper.state)?'Z · Face a runner   Hold F · Shield':'';
+ if(isPinned())return 'Tap Space · Push free';
+ if(hopper.state==='wind'||hopper.state==='air')return 'Z · Face the eye   Hold F · Shield';
+ if(hopper.state==='stun'&&Math.hypot(hero.position.x-hopper.root.position.x,hero.position.z-hopper.root.position.z)<2.5)return 'Click · Strike now';
+ return '';
+}
+
+function createRunner(x,z){
  const root=group(x,sandHeight(x,z),z),frame=group(0,.30,0,root);
  // Two bone runners carry a pair of folding seed vanes across wet salt.
  for(const side of [-1,1]){
@@ -21,22 +158,19 @@ function createHopper(x,z){
  return {root,frame,vanes,shadow,state:'wait',clock:0,homeX:x,homeZ:z,ux:0,uz:1,touched:false};
 }
 function skimState(h,state){h.clock=0;h.state=state}
-function encounterGuardTarget(){
- return phase==='desert'&&hopper?.state!=='fallen'?hopper?.root.position:null;
-}
-function encounterSwordTarget(){
+function runnerSwordTarget(){
  const h=hopper;
  if(!h||phase!=='desert'||!['wind','wait','glide','stun'].includes(h.state))return null;
  const {x,y,z}=h.root.position;
  return {x,y:y+.62,z,radius:.60,hard:true,hit(){
-  skimState(h,'stun');tone(264,.14,'triangle');noise(.07,.022);
+  skimState(h,'stun');
  }};
 }
-function updateHopper(dt){
+function updateRunner(dt){
  const h=hopper;if(!h)return;
  const r=h.root.position,p=hero.position,dx=p.x-r.x,dz=p.z-r.z,dist=Math.hypot(dx,dz);
  h.clock+=dt;
- if(h.state==='wait'&&dist<4.35&&!conductor.feint&&!fieldConditionProtected()&&!ferry?.passenger){skimState(h,'wind');h.trainedRange=dist;tone(379,.28,'sine')}
+ if(h.state==='wait'&&dist<4.35&&!conductor.feint&&!fieldConditionProtected()&&!ferry?.passenger){skimState(h,'wind');h.trainedRange=dist;if(audio)playFoley('filmFlutter',audio.currentTime,196,.24)}
  if(h.state==='wind'){
   r.y=sandHeight(r.x,r.z);h.root.rotation.y=Math.atan2(-dx,-dz);
   if(dist>5.1&&dist-h.trainedRange>1){
@@ -53,7 +187,7 @@ function updateHopper(dt){
   if(h.state==='glide'&&!h.touched&&contact<1.03&&!ferry?.passenger){
    h.touched=true;
    if(guardIsSet(-h.ux,-h.uz)){
-    shieldKick=1;flashShieldEdge();skimState(h,'recoil');tone(651,.17,'triangle');
+    shieldKick=1;flashShieldEdge();skimState(h,'recoil');if(audio)playFoley('rimKnock',audio.currentTime,222,.57);
    }else{
     // A runner skims past the boots. Its crossbar knocks the surveyor sideways.
     const side=(p.x-r.x)*h.uz-(p.z-r.z)*h.ux<0?-1:1;
@@ -83,8 +217,4 @@ function updateHopper(dt){
  h.vanes.forEach((v,i)=>{v.rotation.z=(i?1:-1)*(spread+(h===conductor.home&&conductor.feint&&i===1?.29*conductor.feint.amount:0))});
  h.frame.rotation.x=h.state==='glide'?.07*Math.sin(h.clock*15):.035*Math.sin(elapsed*1.7);
  r.y=sandHeight(r.x,r.z);h.shadow.position.set(r.x,r.y+.012,r.z);
-}
-function combatHint(){
- if(!hopper||phase!=='desert')return '';
- return hopper.state==='wind'||hopper.state==='glide'?'Z · Face a runner   Hold F · Shield':'';
 }

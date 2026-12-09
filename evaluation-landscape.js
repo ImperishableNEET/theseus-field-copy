@@ -348,6 +348,12 @@ function makeLandingSights(e){
   mark.visible=!!((record.lakeTest?.marks||0)&(1<<i));e.tallies.push(mark);
  }
  solid(bx,bz,2.68,.18,az);
+ const boardSide={x:bx+.72*Math.sin(az),z:bz+.72*Math.cos(az)};
+ target(boardSide.x,boardSide.z,'E · Read the landing board',()=>talkAt('Landing board',boardSide,
+  record.lakeTest?.closed?'Ferry and sight checked. Board signed off.':'Set the brass sight on the tower before the boat comes in.',
+  'The reflection washed out at the steps. Try it from down in the water.',
+  'If you hear the call through the fog, stay put. He knows where the landing is.'),1.9);
+
  const back=e.boardBack=new THREE.Vector3(bx-.13*Math.sin(az),board.position.y+1.86,bz-.13*Math.cos(az));
  const roof=e.roofTarget=lakeside.house.localToWorld(new THREE.Vector3(1.65,4.22,.04));
  const west=placeWestTowerSight(e);

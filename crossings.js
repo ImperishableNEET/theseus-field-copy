@@ -43,12 +43,7 @@ function updateHorizon(p){
   towerBody.position.x+=Math.cos(s.angle)*offset;
   towerBody.position.z-=Math.sin(s.angle)*offset;
  }
- const v=latitude(p.x,p.z),palette=nightSky?moonlight:daylight;
- scene.background.copy(palette[0]).lerp(palette[1],blendAt(v,300,405)).lerp(palette[2],blendAt(v,595,710));const mix=frontierMix(p.x,p.z);
- scene.background.lerp(frontierSky[(nightSky?2:0)+(mix<0?1:0)],Math.abs(mix)*.88);
- const upland=uplandMix(p.x,p.z);
- scene.background.lerp(uplandSky[(nightSky?2:0)+(upland<0?1:0)],Math.abs(upland)*.88);
- scene.fog.color.copy(scene.background);
+ updateFieldSky(p,latitude(p.x,p.z),frontierMix(p.x,p.z),uplandMix(p.x,p.z));
  const region=district(p.x,p.z);
  if(!currentLandmark&&!visit)$('area').textContent=region||(Math.hypot(p.x,p.z)>105?'The outer sands':'The salt basin');
 }

@@ -18,23 +18,21 @@ const freightCall=[
 ];
 const liftWorkCues={
  pickup:[[0,'block',5,.12,-.09],[.075,'wire',17,.15,.12]],
- gate:[[0,'clinker',-7,.15,-.26],[.083,'block',2,.13,-.20],[.19,'block',0,.10,.03],[.32,'heel',-4,.16,.15]],
- crank:[[0,'block',2,.14,-.14],[.095,'husk',5,.11,0],[.20,'clinker',-9,.12,.16]],
- arrival:[[0,'heel',-7,.18,0],[.071,'clinker',-3,.13,.23],[.24,'bronze',12,.085,.17]],
  clear:[[0,'clinker',-12,.15,0],[.28,'tine',0,.125,-.16],[.52,'tine',5,.11,.17],[.86,'reed',0,.13,0]],
  departure:freightCall,
  keeper:freightCall.slice(0,3),
  carrier:freightCall.slice(3).map(([offset,...note])=>[offset-.65,...note])
 };
 const liftScoreVoices=new Map();
-let liftVoiceScene='',liftYardCallTime=0,liftLocalBar=0;
+let liftVoiceScene='',yardHeard=false,liftYardCallTime=0,liftLocalBar=0;
 const liftWorkSoundTime={};
 const instrumentBank=new Map();
-// Short, deliberately bandwidth-limited instrument samples. All pitched samples have a 196 Hz root.
-const sampleRoots={pluck:261.626,bow:261.626,glassTone:311.127};
+// Short, deliberately bandwidth-limited instrument samples. Synthesized voices use a 196 Hz root. Recorded pitches are measured at the playback sample rate.
+const sampleRoots={pluck:523,bow:522.4};
 function instrumentSample(name){
  if(instrumentBank.has(name))return instrumentBank.get(name);
- const packed=fieldSamples[name==='glassTone'?'glass':name];
+ if(name==='glassTone')return instrumentSample('glass');
+ const packed=fieldSamples[name];
  if(packed&&name!=='glass'){
   const bytes=atob(packed),sample=audio.createBuffer(1,bytes.length,16000),out=sample.getChannelData(0);
   for(let i=0;i<bytes.length;i++){
@@ -43,15 +41,21 @@ function instrumentSample(name){
   }
   instrumentBank.set(name,sample);return sample;
  }
- const rate=16000,length={gut:.67,reed:1.10,glass:1.58,bronze:1.16,heel:.15,breath:.22,clinker:.69,tine:1.53,husk:.23,wire:.47,block:.14}[name];
+ const rate=16000,length={swish:.17,gut:.67,reed:1.10,glass:1.58,bronze:1.16,heel:.15,breath:.22,clinker:.69,tine:1.53,husk:.23,wire:.47,block:.14}[name];
  const sample=audio.createBuffer(1,Math.ceil(length*rate),rate),out=sample.getChannelData(0);
- let random=123456,previous=0;
+ let random=123456,previous=0,low=0,high=0;
  for(let i=0;i<out.length;i++){
   const t=i/rate,a=t*196*Math.PI*2;
   random=(Math.imul(random,1664525)+1013904223)>>>0;
   const hiss=random/2147483648-1;
   let v;
   switch(name){
+   case 'swish':{
+    const phase=t/length,envelope=Math.sin(Math.PI*phase**.65)**2;
+    low+=(.24+.44*envelope)*(hiss-low);
+    high+=.15*(low-high);
+    v=(low-high)*envelope;break;
+   }
    case 'clinker':v=(Math.sin(a)+.48*Math.sin(1.51*a)*Math.exp(-12*t)+.44*Math.sin(3.87*a)*Math.exp(-20*t))*Math.exp(-6*t)+.42*hiss*Math.exp(-80*t);break;
    case 'tine':v=(Math.sin(a)+.32*Math.sin(a*2.014+.13*Math.sin(27*t))+.23*Math.sin(a*5.41)*Math.exp(-13*t))*Math.exp(-2.8*t);break;
    case 'wire':v=(Math.sin(a)+.58*Math.sin(2.006*a)*Math.exp(-7*t)+.34*Math.sin(4.05*a)*Math.exp(-17*t))*Math.exp(-8*t);break;
@@ -69,25 +73,36 @@ function instrumentSample(name){
  }
  instrumentBank.set(name,sample);return sample;
 }
-function playStem(name,time,pitch,gain,pan=0,voices=null){
+function playStem(name,time,pitch,gain,pan=0,voices=null,bus=scoreBus){
  if(gain<.001||(voices&&voices.size>=9))return;
  const source=audio.createBufferSource(),level=audio.createGain(),position=audio.createStereoPanner();
  source.buffer=instrumentSample(name);source.playbackRate.value=pitch/(sampleRoots[name]||196);
  level.gain.value=gain;position.pan.value=pan;
- source.connect(level).connect(position).connect(scoreBus);
+ source.connect(level).connect(position).connect(bus);
  const dispose=()=>{
   source.disconnect();level.disconnect();position.disconnect();voices?.delete(source);
  };
  voices?.set(source,dispose);
  source.onended=dispose;
  source.start(time);
+ if(bus===scoreBus&&(name==='bow'||name==='pluck')){
+  // Downward transposition also lengthens the recording. Release before it masks the next phrase.
+  const hold=name==='bow'?.49:.27,tail=name==='bow'?.23:.16;
+  level.gain.setValueAtTime(gain,time+hold);
+  level.gain.exponentialRampToValueAtTime(.00001,time+hold+tail);
+  source.stop(time+hold+tail+.01);
+ }
+}
+function playFoley(name,time,pitch,gain,pan=0){
+ if(audio?.state==='running'&&soundOn&&!overlay)
+  playStem(name,time,pitch,gain,pan,null,audioMaster);
 }
 let waterVoice=null;
 function waterBed(gain,rate,pan){
  if(!waterVoice&&gain>.0005){
   const source=audio.createBufferSource(),level=audio.createGain(),position=audio.createStereoPanner();
   source.buffer=instrumentSample('water');source.loop=true;level.gain.value=0;
-  source.connect(level).connect(position).connect(audio.destination);source.start();
+  source.connect(level).connect(position).connect(audioMaster);source.start();
   waterVoice={source,level,position};
  }
  if(!waterVoice)return;
@@ -114,7 +129,7 @@ function waterPerspective(active,outside){
     pan=THREE.MathUtils.clamp((dx*camera.matrixWorld.elements[0]+dz*camera.matrixWorld.elements[2])/(range+1),-.75,.75);
    }
   }
-  if(ferry?.callTime>0||(conductor&&conductor.clock<conductor.listenUntil))gain*=.4;
+  if(ferrySpeech||(conductor&&conductor.clock<conductor.listenUntil))gain*=.4;
  }
  waterBed(gain,rate,pan);
 }
@@ -134,7 +149,7 @@ function liftSequence(notes,time,strength=1,transposition=0){
 }
 function liftWorkSound(kind){
  if(!audio||audio.state!=='running'||!scoreBus||!soundOn||overlay
-    ||(phase!=='desert'&&phase!=='lift')||!Object.hasOwn(liftWorkCues,kind))return;
+    ||(phase!=='desert'&&phase!=='lift')||!(Object.hasOwn(liftWorkCues,kind)||['gate','crank','arrival'].includes(kind)))return;
  if(liftVoiceScene!==phase){
   clearLiftVoices();
   liftVoiceScene=phase;
@@ -143,15 +158,27 @@ function liftWorkSound(kind){
  if(now<(liftWorkSoundTime[kind]??0))return;
  liftWorkSoundTime[kind]=now+(kind==='departure'?4:.75);
  if(kind==='departure'||kind==='clear')clearLiftVoices();
- if(kind==='gate'||kind==='crank')liftStem('chain',now+.012,kind==='gate'?174:208,.32,-.12);
- if(kind==='arrival')liftStem('drum',now+.035,158,.22,.16);
+ // The ratchet catches before the timber takes the load.
+ if(kind==='gate'||kind==='crank'){
+  if(kind==='gate'){playFoley('gateShut',now,188,.43,-.09);return}
+  playFoley('chain',now,kind==='gate'?166:215,.28,-.12);
+  playFoley('block',now+(kind==='gate'?.24:.11),kind==='gate'?128:202,.23,.05);
+  return;
+ }
+ if(kind==='arrival'){
+  playFoley('drum',now,145,.26,.16);
+  playFoley('chain',now+.065,181,.13,.13);
+  return;
+ }
  if(phase==='desert')liftYardCallTime=now+(kind==='departure'?20:8);
  liftSequence(liftWorkCues[kind],now+.018);
 }
 function liftYardScore(x,z,time,quiet){
- if(typeof inlandRoad==='undefined'||inlandRoad?.parent!==world||quiet)return;
+ if(typeof inlandRoad==='undefined'||inlandRoad?.parent!==world){yardHeard=false;return}
  const distance=Math.hypot(x-inlandLift.x,z-inlandLift.z-4);
- if(distance>19||time<liftYardCallTime)return;
+ if(distance>26)yardHeard=false;
+ if(distance>19||yardHeard||quiet||time<liftYardCallTime)return;
+ yardHeard=true;
  const gain=(1-distance/27)*.70;
  const answer=record.liftFreightDelivered||record.headraceDrawn;
  if(answer){
@@ -373,7 +400,71 @@ function nextFieldBar(player,seed){
  }
  return {notes,take,line};
 }
-function playFieldBar(part,player,weight,step,root){
+// A single desert performance spans ten bars. Its opening pickup comes back over
+// a different bass, and only the second statement reaches the low tonic.
+const basinAir = [
+ [[3,2,.64],[6,7,1]],
+ [[1,9,.79],[4,7,.62],[6,4,.55]],
+ [],
+ [[0,2,.87],[5,-3,.59]],
+ [[2,0,.63]],
+ [],
+ [[4,2,.54],[7,7,.85]],
+ [[2,12,.94],[5,9,.58]],
+ [[0,4,.79],[3,2,.54],[7,-12,.63]],
+ []
+];
+function playBasinAir(player,weight,step,root){
+ const measure=player.basinMeasure;
+ if(measure===undefined)return false;
+ const melody=basinAir[measure];
+ const note=melody.find(([beat])=>beat===step);
+ const sustained=measure===3||measure===4||measure===7;
+ if(note){
+  const [beat,degree,touch]=note;
+  const pitch=root*2**(degree/12);
+  if(sustained)playPipe(nextPulse,pitch,(beat===0?2.4:1.3)*.30,weight*touch*.094,-.10);
+  else playStem('pluck',nextPulse,pitch,weight*touch*.16,-.10);
+ }
+ if((measure===1||measure===6||measure===8)&&step===(measure===6?2:0)){
+  const bass=measure===1?-17:measure===6?-15:-12;
+  playStem('bow',nextPulse,root*2**(bass/12),weight*.067,.15);
+ }
+ return Boolean(note);
+}
+// Each phrase occupies a whole measure of the region's own meter. Empty
+// measures are rests. Negative degrees are intervals below the home note.
+const fieldMelodies={
+ wood:{voices:['pipe','bow'],bass:'pluck',turn:4,
+  bars:[[[0,-5,2.7],[4,-2,.7],[5,0,1.5]],[],[[1,3,2],[4,2,2]],[[2,-2,2.7]],
+   [[0,-5,2],[3,0,1],[5,5,1]],[[0,3,3]],[],[[2,-2,1],[4,-5,2]]],bassNotes:[[1,3,-12],[4,0,-17],[7,1,-12]]},
+ chalk:{voices:['glassTone','pluck'],bass:'bow',turn:3,
+  bars:[[[1,7],[6,14]],[[0,12],[7,9]],[],[[0,7],[2,5],[6,2]],[[4,0]],[]],bassNotes:[[1,0,-5],[4,2,-12]]},
+ copper:{voices:['wire','bow'],bass:'block',turn:4,
+  bars:[[[0,0],[1,7],[4,5]],[[2,2],[5,0]],[],[[3,-5],[6,2]],[[1,4],[4,9]],[[0,7]],[[5,0]],[]],bassNotes:[[0,3,-7],[3,1,-5],[5,4,-12]]},
+ frost:{voices:['pipe','glassTone'],bass:'bow',turn:4,
+  bars:[[[3,12,3]],[],[[0,14,2],[5,9,2]],[],[[2,7],[6,14]],[[4,12]],[],[]],bassNotes:[[2,2,-5],[5,0,0]]},
+ basalt:{voices:['bronze','pipe'],bass:'drum',turn:3,
+  bars:[[[0,-12],[3,-5],[7,-9]],[[1,-12],[6,-10]],[],[[0,-5,3],[5,-2,2]],[[3,-9,2],[7,-12,2]],[]],bassNotes:[[0,0,-12],[1,5,-7],[4,1,-12]]},
+ orchard:{voices:['pluck','pipe'],bass:'gut',turn:3,
+  bars:[[[0,4],[2,7],[3,9]],[[1,7],[4,2]],[],[[0,4,1],[2,5,2]],[[1,2,2],[4,0,2]],[]],bassNotes:[[0,0,-12],[1,0,-5],[4,0,-12]]}
+};
+function playRegionalAir(part,player,weight,step,root){
+ const tune=fieldMelodies[player.name],measure=player.measure;
+ if(measure===undefined)return false;
+ const line=tune.bars[measure],note=line.find(([at])=>at===step);
+ const bass=tune.bassNotes.find(([bar,at])=>bar===measure&&at===step);
+ if(bass)playStem(tune.bass,nextPulse,root*2**(bass[2]/12),weight*.082,.18);
+ if(!note)return false;
+ const voice=tune.voices[Number(measure>=tune.turn)],pitch=root*2**(note[1]/12);
+ const attack=weight*(line[0]===note ? .16 : .115);
+ if(voice==='pipe')playPipe(nextPulse,pitch,(note[2]??1)*part.clock,attack*.76,-.14);
+ else playStem(voice,nextPulse,pitch,attack,-.14);
+ return true;
+}
+function playFieldBar(part,player,weight,step,root,answer=false){
+ if(player.name==='sand'&&!answer)return playBasinAir(player,weight,step,root);
+ if(!answer&&fieldMelodies[player.name])return playRegionalAir(part,player,weight,step,root);
  const phrase=player.phrase;
  if(!phrase)return;
  const {name}=player,[gain,pan]=fieldStyle[name];
@@ -381,18 +472,23 @@ function playFieldBar(part,player,weight,step,root){
  // Let a return phrase change articulation while retaining the biome's melody.
  const secondVoice={sand:'pluck',wood:'bow',chalk:'glassTone',orchard:'pluck',basalt:'drum',copper:'pluck',frost:'glassTone'};
  const voice=phrase.line===1?secondVoice[name]:part.voice;
- if(note)playStem(voice,nextPulse,root*2**(note[1]/12),weight*gain*(note[2]??.8),pan);
- if(phrase.line!==0)return;
+ if(note){
+  // On a border the second instrument answers on a shared root or fifth.
+  const pitch=answer?[ -12,-5,0,7,12,19 ].reduce((a,b)=>Math.abs(b-note[1])<Math.abs(a-note[1])?b:a):note[1];
+  playStem(voice,nextPulse,root*2**(pitch/12),weight*gain*(note[2]??.8),pan);
+ }
+ if(answer||phrase.line!==0)return Boolean(note);
  if(step===0&&name==='frost'&&(phrase.take===0||phrase.take===3))
   playPipe(nextPulse,root*.5,part.clock*2,weight*.055,-.19);
  if(step===0&&name==='basalt'&&phrase.take===3)
   playPipe(nextPulse,root*.5,part.clock*1.6,weight*.045,.24);
  if(step===0&&name==='orchard'&&(phrase.take===0||phrase.take===4))
   playStem('reed',nextPulse,root*(phrase.take===0?.75:.5),weight*.055,-.23);
- if(!player.walking)return;
+ if(!player.walking)return Boolean(note);
  if(name==='copper'&&step===0)playStem('block',nextPulse,root*.81,weight*.050,.25);
  if(name==='basalt'&&step===8)playStem('heel',nextPulse,142,weight*.044,.24);
  if(name==='orchard'&&step===2)playStem('husk',nextPulse,202,weight*.037,-.31);
+ return Boolean(note);
 }
 let fieldLead,fieldLayers=[],fieldAccent=null,fieldAccentUntil=0,fieldWaypoint=null;
 // Save the next performance, so reloading on a familiar bank does not restart its opening tune.
@@ -400,8 +496,10 @@ let fieldRecord=null,scoreChanged=false;
 window.addEventListener('pagehide',()=>{if(scoreChanged&&fieldRecord===record)saveBasin()});
 function loadFieldCards(){
  if(fieldRecord===record)return;
+ fieldPlayers.get(scoreProfiles.sand).basinMeasure=undefined;
  fieldRecord=record;scoreChanged=false;
  for(const player of fieldPlayers.values()){
+  player.measure=undefined;
   const card=record.fieldCards?.[player.name];
   player.order=[];player.index=0;player.cycle=0;player.previous=-1;player.line=0;player.gap=0;player.phrase=null;
   if(!card||!Array.isArray(card.order)||card.order.length!==player.takes.length||
@@ -423,6 +521,16 @@ function prepareFieldBar(parts,lead,seed,quiet){
  fieldLayers.length=Math.min(2,fieldLayers.length);
  for(const [part] of fieldLayers){
   const player=fieldPlayers.get(part);
+  if(player.name==='sand'&&part===lead){
+   if(!quiet)player.basinMeasure=((player.basinMeasure??-1)+1)%basinAir.length;
+   player.phrase=null;
+   continue;
+  }
+  if(part===lead&&fieldMelodies[player.name]){
+   if(!quiet)player.measure=((player.measure??-1)+1)%fieldMelodies[player.name].bars.length;
+   player.phrase=null;
+   continue;
+  }
   player.phrase=quiet?null:nextFieldBar(player,seed);
   if(player.phrase?.line===0){
    record.fieldCards??={};
@@ -468,13 +576,31 @@ function fieldAccentNote(now,previous,x,z,root,quiet){
  return true;
 }
 
+// Start on the actual change of berth or sailing state. A five-second
+// stop has room for a pickup. The crossing has a bowed bass and a long answer.
+let lakeCueMode='',lakeCuePulse=0;
+function playLakeCue(mode,clock){
+ if(mode!==lakeCueMode){lakeCueMode=mode;lakeCuePulse=0}
+ const beat=lakeCuePulse++,root=220;
+ if(mode==='crossing'){
+  const low=[[0,-12],[8,-17],[16,-10]].find(([at])=>at===beat);
+  if(low)playStem('bow',nextPulse,root*2**(low[1]/12),.17,-.22);
+  const note=[[1,0,3.2],[5,5,1.6],[9,7,3.5],[15,4,2],[19,2,2.7]].find(([at])=>at===beat);
+  if(note)playPipe(nextPulse,root*2**(note[1]/12),clock*note[2],.146,.10);
+ }else{
+  const at=beat%32;
+  const note=[[0,12],[3,7],[5,9],[9,5],[22,7]].find(([pulse])=>pulse===at);
+  if(note)playStem('pluck',nextPulse,root*2**(note[1]/12),at===0?.18:.12,-.16);
+ }
+}
+
 function updateMusic(){
  if(!scoreBus){
-  scoreBus=audio.createGain();scoreBus.gain.value=0;scoreBus.connect(audio.destination);
+  scoreBus=audio.createGain();scoreBus.gain.value=0;scoreBus.connect(audioMaster);
   const buffer=audio.createBuffer(1,audio.sampleRate*2,audio.sampleRate),samples=buffer.getChannelData(0);
   for(let i=0;i<samples.length;i++)samples[i]=Math.random()*2-1;
   const wind=audio.createBufferSource(),air=audio.createBiquadFilter();air.type='lowpass';air.frequency.value=570;
-  wind.buffer=buffer;wind.loop=true;windGain=audio.createGain();windGain.gain.value=0;wind.connect(air).connect(windGain).connect(audio.destination);wind.start();
+  wind.buffer=buffer;wind.loop=true;windGain=audio.createGain();windGain.gain.value=0;wind.connect(air).connect(windGain).connect(audioMaster);wind.start();
  }
  const now=audio.currentTime,outside=phase==='desert',insideLift=phase==='lift';
  if(liftVoiceScene!==phase||(liftScoreVoices.size&&(!soundOn||overlay||audio.state!=='running'))){
@@ -484,12 +610,13 @@ function updateMusic(){
  waterPerspective(soundOn&&!overlay,outside);
  const active=soundOn&&!overlay&&(outside||insideLift||scoreProfiles[phase]);
  const listening=outside&&conductor&&conductor.clock<conductor.listenUntil;
- scoreBus.gain.setTargetAtTime(active?(listening?.16:1):0,now,listening?.27:.12);
- if(!active){nextPulse=0;lastMusicPoint=null;airTake=null;lastAirTime=null;fieldAccent=null;return}
+ scoreBus.gain.setTargetAtTime(active?(ferrySpeech?.20:listening?.16:1):0,now,listening?.27:.12);
+ if(!active){lakeCueMode='';nextPulse=0;lastMusicPoint=null;airTake=null;lastAirTime=null;fieldAccent=null;return}
+ if(phase!==scoreScene)nextPulse=0;
  if(nextPulse>now+.085)return;
  if(!nextPulse||nextPulse<now)nextPulse=now+.018;
  const entering=phase!==scoreScene;
- if(entering){scoreScene=phase;stepInBar=0;lastMusicPoint=null;scoreHunt=0;scoreStride=0;fieldAccent=null;liftLocalBar=0}
+ if(entering){lakeCueMode='';scoreScene=phase;stepInBar=0;lastMusicPoint=null;scoreHunt=0;scoreStride=0;fieldAccent=null;liftLocalBar=0}
  const {x,z}=hero.position;
  let parts=[[insideLift?liftScoreProfile:scoreProfiles[phase],1]];
  if(outside){
@@ -515,23 +642,24 @@ function updateMusic(){
  const shore=outside?1-blendAt(lakeDistance(x,z),.8,1.7):0;
  const air=fieldAir(outside,open,shore,listening||fight);
  if(outside){
-  const lakesidePhrase=shore>.48&&!listening&&!air&&!fight;
-  if(lakesidePhrase&&!(ferry?.callTime>0)){
-   const measure=bar%8;
-   // An outward call on plucked strings, and an answer an octave below as the boat leaves.
-   const phrase=measure===0?[[0,0],[3,5],[5,2]]:measure===3?[[2,-7],[5,-10]]:[];
-   for(const [at,note] of phrase)if(at===step)
-    playStem(measure===0?'pluck':'bow',nextPulse,261.63*2**(note/12),measure===0?.105:.062,measure===0?-.25:.20);
-  }
+  const nearDock=ferry?.docks.some(d=>Math.hypot(x-d.stop.x,z-d.stop.z)<12);
+  const lakesidePhrase=(shore>.48||nearDock||ferry?.passenger)&&!listening&&!air&&!fight;
+  if(lakesidePhrase){
+   const crossing=ferry?.moving&&(ferry.passenger||Math.min(...ferry.docks.map(d=>Math.hypot(x-d.stop.x,z-d.stop.z)))<17);
+   playLakeCue(crossing?'crossing':'berth',lead.clock);
+  }else lakeCueMode='';
   const quiet=Boolean(listening||air||fight||lakesidePhrase);
   if(step===0&&audio.state==='running')liftYardScore(x,z,nextPulse,quiet);
   if(step===0)prepareFieldBar(parts,lead,seed,quiet);
   const accent=fieldAccentNote(now,previous,x,z,lead.root*night,quiet);
   if(!quiet&&!accent){
+   let leadSounded=false;
    for(const [part] of fieldLayers){
+    const answer=part!==lead;
+    if(answer&&(leadSounded||step===0||step<lead.meter/2))continue;
     const biomeWeight=parts.find(([profile])=>profile===part)[1];
     const strength=biomeWeight*(1-.62*scoreHunt)*(part===scoreProfiles.sand?1-.43*open:1);
-    if(strength>.02)playFieldBar(part,fieldPlayers.get(part),strength,step,part.root*night);
+    if(strength>.02)leadSounded=playFieldBar(part,fieldPlayers.get(part),strength*(answer?.55:1),step,lead.root*night,answer);
    }
   }
  }
@@ -558,10 +686,8 @@ function updateMusic(){
  }
  if(!listening){
   const frequency=lead.root*night;
-  if(!insideLift&&!air&&(!outside||fight)&&(step===1||step===5||scoreStride>.72&&step===3)&&scoreStride>.20)
-   playStem(step===5?'breath':'heel',nextPulse,step===5?220:180,.095*scoreStride*(1-open),step===5?.32:-.27);
-  if(scoreHunt>.12&&(step%2===0||step===3))
-   playStem('bronze',nextPulse,frequency*(step===3?.53:.51),scoreHunt*.14,.04);
+  if(fight&&scoreHunt>.12&&step===0)
+   playStem('bow',nextPulse,frequency*.5,scoreHunt*.10,.04);
   if(!outside&&phase==='relay'&&step===6){
    const turns=bar;
    playStem('bronze',nextPulse,frequency*2**((turns%3)*.25),.10,.55);

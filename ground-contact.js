@@ -2,6 +2,83 @@
 const grassPatches=new Map();
 const grassMaterial=new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide,flatShading:true});
 let nextRustle=0;
+const traversalMix={
+ bootSand:[3,.115],bootGrass:[3,.105],bootStone:[3,.145],
+ bootWater:[3,.185],bootTimber:[3,.136],coatTurn:[2,.145],
+ reedBrush:[3,.077],reedCut:[2,.124],strapTight:[1,.082],strapLoose:[1,.067],
+ gritSlide:[3,.089],stoneSlide:[3,.082]
+};
+function playTraversalCue(kind,effort,side=0){
+ const [takes,gain]=traversalMix[kind];
+ // Match the ambient and combat Foley's mixer and mute behavior.
+ if(!fieldSamples[kind+'0'])return false;
+ if(audio?.state!=='running'||!soundOn||overlay)return true;
+ const variants=rig.traversalVariants??={};
+ const count=variants[kind]??0;
+ variants[kind]=count+1;
+ const pitch=[192,201,196,189,204][count%5];
+ playFoley(kind+(count%takes),audio.currentTime,pitch-Math.round(effort*3),gain*effort,side*.055);
+ return true;
+}
+function fieldBootMaterial(x,z){
+ const biome=groundBiome(x,z);
+ if(biome==='basalt'||(biome==='chalk'&&Math.abs(Math.sin(sandHeight(x,z)*1.17))<.42))return 'bootStone';
+ if(biome==='wood'||biome==='orchard')return 'bootGrass';
+ return 'bootSand';
+}
+function interiorBootMaterial(x,z){
+ if(phase==='lift')return onLiftDeck(x,z)||onGalleryStair(x,z)?'bootTimber':'bootStone';
+ if(phase!=='intake')return 'bootStone';
+ if(onIntakePontoon(x,z))return 'bootTimber';
+ const waterY=intakeVisit.water.position.y;
+ return z>=-6.725&&z<=2.225&&intakeHeight(z)<waterY?'bootWater':'bootStone';
+}
+function tickTraversalFoley(distance){
+ const wasEvading=rig.wasEvading,evading=guardStep.phase===1;
+ const landing=wasEvading&&(guardStep.phase===2||guardStep.phase===3);
+ rig.wasEvading=evading;
+ if(isPinned()||ferry?.passenger)return;
+ if(guardBlend>.60&&!rig.shieldStrapTaut){
+  rig.shieldStrapTaut=true;
+  playTraversalCue('strapTight',1,-1);
+ }else if(guardBlend<.22&&rig.shieldStrapTaut){
+  rig.shieldStrapTaut=false;
+  playTraversalCue('strapLoose',.74,-1);
+ }
+ if(evading&&(!wasEvading||!rig.evadeCloth)){
+  rig.evadeCloth=guardStep.time>=guardStep.duration*(guardStep.kind==='roll'?.24:.12);
+  if(rig.evadeCloth)playTraversalCue('coatTurn',guardStep.kind==='roll'?1:.68,guardStep.side);
+ }
+ if(!evading)rig.evadeCloth=false;
+ const deepStone=phase==='crypt'||phase==='pyramid';
+ const interior=phase==='intake'||phase==='lift'||deepStone;
+ if(landing&&(interior||phase==='desert')){
+  const {x,z}=hero.position;
+  const kind=interior?interiorBootMaterial(x,z):wetGround(x,z)?'bootWater':fieldBootMaterial(x,z);
+  playTraversalCue(kind,guardStep.kind==='roll'?.89:1.24);
+  rig.bootFoleyAfter=elapsed+.09;
+ }
+ if((interior||phase==='desert')&&moonwalking&&!evading&&distance>.0001&&distance<1){
+  // The flat sole changes at each half-cycle of the visible glide.
+  const transfer=Math.floor(gait/Math.PI+.5);
+  if(transfer!==rig.glideTransfer&&elapsed>=(rig.bootFoleyAfter??0)){
+   const {x,z}=hero.position;
+   const ground=interior?interiorBootMaterial(x,z):wetGround(x,z)?'bootWater':fieldBootMaterial(x,z);
+   const cue=ground==='bootStone'?'stoneSlide':ground==='bootSand'||ground==='bootGrass'?'gritSlide':ground;
+   playTraversalCue(cue,.43+.29*blendAt(rig.speed,2,6),transfer%2===0?-1:1);
+  }
+  rig.glideTransfer=transfer;
+ }else rig.glideTransfer=undefined;
+ if(!interior)return;
+ const planted=rig.indoorPlant??=[false,false];
+ for(const [i,contact] of rig.contacts.entries()){
+  const down=!moonwalking&&distance>.0001&&distance<1&&(deepStone?contact.stance:contact.held);
+  if(!evading&&down&&!planted[i]&&elapsed>=(rig.bootFoleyAfter??0)){
+   playTraversalCue(interiorBootMaterial(contact.x,contact.z),.70+.42*blendAt(rig.speed,2,8),2*i-1);
+  }
+  planted[i]=down;
+ }
+}
 // Remember cut stems when streamed terrain is unloaded and later rebuilt.
 const cutStems=new Set(), bladeRoot=new THREE.Vector3(),bladeEnd=new THREE.Vector3();
 const oldBladeRoot=new THREE.Vector3(),oldBladeEnd=new THREE.Vector3();
@@ -74,7 +151,10 @@ function cutGrass(dt){
  }
  oldBladeRoot.copy(bladeRoot);oldBladeEnd.copy(bladeEnd);
  if(swing<=0)sweptWorld=null;
- if(severed&&elapsed>=cutSoundAt){noise(.085,.057);cutSoundAt=elapsed+.12}
+ if(severed&&elapsed>=cutSoundAt){
+  if(!playTraversalCue('reedCut',1))noise(.085,.057);
+  cutSoundAt=elapsed+.12;
+ }
 }
 // Keep the crown positions of real reeds in the distant silhouette. At arm's
 // length the same vertices expand into all nine articulated blades.
@@ -166,7 +246,8 @@ function brushGrass(dt,oldX,oldZ){
  if(dirty)g.attributes.position.needsUpdate=true;
  }
  if(length>.004&&length<1&&brush>.23&&elapsed>=nextRustle){
- noise(.065,.012+brush*.018);nextRustle=elapsed+(keys.has('shift')?.18:.32);
+  if(!playTraversalCue('reedBrush',.35+brush*.55))noise(.065,.012+brush*.018);
+  nextRustle=elapsed+(.42-.16*blendAt(rig.speed,2,8));
  }
 }
 const surfaceRipples=Array.from({length:12},()=>new THREE.Vector4(0,0,-1000,0));
@@ -279,6 +360,7 @@ function rippleMaterial(material){
  return material;
 }
 function wetGround(x,z){
+ if(inQuarryWater(x,z))return true;
  const surfaces=[];
  if(Math.abs(x+6)<7&&Math.abs(z-8.4)<4)surfaces.push(oasisSurface);
  const tile=loadedTiles.get(Math.floor(x/tileSize+.5)+','+Math.floor(z/tileSize+.5));

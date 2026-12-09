@@ -35,6 +35,7 @@ function flashShieldEdge(){
  rig.shield.localToWorld(shieldInkPoint.set(-.09,.04,-.12));emitContactCel(shieldInkPoint,true);
 }
 function tickContactCels(dt){
+ tickSwordTrace(dt);
  for(let i=inkBursts.length-1;i>=0;i--){
   const b=inkBursts[i];b.age+=dt;
   if(b.age>=.147||b.world!==world){b.mesh.removeFromParent();inkBursts.splice(i,1);continue}
@@ -42,4 +43,45 @@ function tickContactCels(dt){
   if(frame!==b.frame){b.frame=frame;b.mesh.geometry=contactCel(b.hard,frame)}
   b.mesh.quaternion.copy(camera.quaternion);
  }
+}
+
+// Four samples of the outer blade edge, stored in the world's coordinates.
+const swordTraceRows=Array.from({length:5},()=>({a:new THREE.Vector3(),b:new THREE.Vector3(),t:0}));
+const swordTraceVerts=new Float32Array(4*6*3);
+const swordTraceGeo=new THREE.BufferGeometry();
+swordTraceGeo.setAttribute('position',new THREE.BufferAttribute(swordTraceVerts,3).setUsage(THREE.DynamicDrawUsage));
+const swordTraceInk=new THREE.MeshBasicMaterial({color:0xf9dc9b,side:THREE.DoubleSide,transparent:true,depthWrite:false});
+const swordTraceMesh=new THREE.Mesh(swordTraceGeo,swordTraceInk);
+swordTraceMesh.frustumCulled=false;
+let swordTraceCount=0;
+function clearSwordTrace(){
+ swordTraceCount=0;swordTraceMesh.removeFromParent();
+}
+function markSwordTrace(base,tip){
+ if(swordTraceMesh.parent!==world){clearSwordTrace();world.add(swordTraceMesh)}
+ const last=swordTraceRows[swordTraceCount-1];
+ if(last&&elapsed-last.t<.024)return;
+ if(swordTraceCount===swordTraceRows.length){swordTraceRows.push(swordTraceRows.shift());swordTraceCount--}
+ const next=swordTraceRows[swordTraceCount++];
+ next.a.lerpVectors(base,tip,.70);next.b.copy(tip);next.t=elapsed;
+ drawSwordTrace();
+}
+function tickSwordTrace(){
+ if(swordTraceMesh.parent!==world){clearSwordTrace();return}
+ while(swordTraceCount&&elapsed-swordTraceRows[0].t>.092){
+  swordTraceRows.push(swordTraceRows.shift());swordTraceCount--;
+ }
+ if(swordTraceCount)drawSwordTrace();
+ else clearSwordTrace();
+}
+function drawSwordTrace(){
+ let cursor=0;
+ for(let i=1;i<swordTraceCount;i++){
+  const a=swordTraceRows[i-1],b=swordTraceRows[i];
+  for(const point of [a.a,a.b,b.a,a.b,b.b,b.a]){
+   swordTraceVerts[cursor++]=point.x;swordTraceVerts[cursor++]=point.y;swordTraceVerts[cursor++]=point.z;
+  }
+ }
+ swordTraceGeo.setDrawRange(0,cursor/3);swordTraceGeo.attributes.position.needsUpdate=true;
+ swordTraceInk.opacity=.30*Math.max(0,1-(elapsed-swordTraceRows[swordTraceCount-1].t)/.092);
 }

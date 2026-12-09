@@ -31,7 +31,7 @@ function unpackFieldCart(bytes) {
   if(!files.has(path))throw Error('Missing cartridge file '+path);
   return text.decode(files.get(path));
  }
- return {firmware,kernel,boot,files,source};
+ return {firmware,kernel,boot,files,source,checksum:expected};
 }
 
 async function stationImage(id,path){
@@ -79,6 +79,7 @@ async function startFieldStation(){
  frame.id='cartridge-screen';frame.title='Theseus Field Copy';frame.hidden=true;
  document.getElementById('station').prepend(frame);
  const win=frame.contentWindow,doc=frame.contentDocument;
+ win.fieldCartridgeId=cart.checksum.toString(16).toUpperCase().padStart(8,'0');
  const page=new DOMParser().parseFromString(cart.source('index.html'),'text/html');
  const scripts=[...page.querySelectorAll('script[src]')].map(s=>{const path=s.getAttribute('src');s.remove();return path});
  const urls=[];
@@ -155,23 +156,22 @@ async function startFieldStation(){
     }
     const span=Math.min(1,state.frameHeight*4/(state.frameWidth*3));
     const title=state.overlay==='title';
-    overlays.hud(title?null:ink,{...state,inkSpan:span,inPause:frozen,titleMatte:false});
+    overlays.hud(null,{...state,inkSpan:span,inPause:frozen,titleMatte:false});
     devices.flip();
-    // Title lettering has its own 480-line plane. Keep every source scanline.
-    const scale=title?2:1;
-    if(output.width!==320*scale||output.height!==240*scale){
-     output.width=320*scale;output.height=240*scale;
-    }
+    // Present the 240-line framebuffer and the separate lettering plane at
+    // twice the native size so that fine glyphs aren't resampled into RGB555.
+    const width=640,height=480;
+    if(output.width!==width||output.height!==height){output.width=width;output.height=height}
     ctx.imageSmoothingEnabled=false;
-    ctx.drawImage(devices.nativeFrame,0,0,output.width,output.height);
+    ctx.drawImage(devices.nativeFrame,0,0,width,height);
+    const inkWidth=Math.round(width*span),left=(width-inkWidth)>>1;
     if(title){
-     const width=Math.round(output.width*span),left=(output.width-width)>>1;
      ctx.fillStyle='#090e16';
-     ctx.fillRect(0,0,left,output.height);
-     ctx.fillRect(left+width,0,output.width-left-width,output.height);
-     ctx.imageSmoothingEnabled=true;
-     ctx.drawImage(ink,left,0,width,output.height);
+     ctx.fillRect(0,0,left,height);
+     ctx.fillRect(left+inkWidth,0,width-left-inkWidth,height);
     }
+    ctx.imageSmoothingEnabled=true;
+    ctx.drawImage(ink,left,0,inkWidth,height);
    }
   };
  }

@@ -60,11 +60,11 @@ function liftCreatureSwordTarget(){
  const exposed=c.state==='trapped'||c.state==='shaken'||(c.state==='rest'&&rear)||c.cracked&&rear;
  return {x:r.x,y:r.y+.62,z:r.z,radius:.72,hard:!exposed,hit(){
   if(!exposed){
-   shieldKick=Math.max(shieldKick,.33);tone(517,.12,'triangle');noise(.06,.03);
+   shieldKick=Math.max(shieldKick,.33);
 
    return;
   }
-  c.hp--;tone(145,.18,'triangle');noise(.095,.055);
+  c.hp--;
   if(!c.hp){
    setLiftCreatureState(c,'spent');tone(73,.48,'triangle');completeLiftWorks();
    return;
@@ -94,7 +94,7 @@ function bumpLiftHero(c){
  c.hitHero=true;
  if(guardIsSet(-c.chargeX,-c.chargeZ)){
   shieldKick=1;flashShieldEdge();c.exposure=1.65;
-  setLiftCreatureState(c,'shaken');tone(523,.25,'triangle');noise(.15,.058);
+  setLiftCreatureState(c,'shaken');if(audio)playFoley('rimKnock',audio.currentTime,164,.72);
   return;
  }
  shieldKick=.66;

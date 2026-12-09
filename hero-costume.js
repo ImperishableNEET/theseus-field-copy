@@ -82,6 +82,7 @@ function hangScabbard(body){
   drop(anchor,end.toArray());
   rock(...anchor,.020,.021,.019,0xb99a63,body);
  }
+ return root;
 }
 function makeWrapHem(hem,side){
  const panel=headPart(hem,'Wrap skirt '+side,(tri,quad)=>{
@@ -130,13 +131,13 @@ function makeFieldCoat(chest,body){
   });
  }
  tailoredPiece(body,'field belt',[[.042,.305,.215],[.055,.314,.220],[.124,.310,.216],[.139,.300,.207]],0x704f38,0x514031,10);
- hangScabbard(body);
+ const sheath=hangScabbard(body);
  const wallet=group(.283,-.006,.128,body);wallet.rotation.set(-.09,.89,-.08);
  box(0,0,0,.228,.222,.057,0x584735,wallet);
  box(.012,.101,.002,.182,.040,.028,0xc6b58a,wallet).rotation.z=-.046;
  box(-.008,.054,.031,.231,.114,.031,0x866949,wallet).rotation.z=.045;
  box(.044,.004,.048,.031,.075,.015,0x594832,wallet);
- return {hem,panels};
+ return {hem,panels,sheath};
 }
 function forgedBlade(parent){
  const g=geo('field blade ridge',()=>{

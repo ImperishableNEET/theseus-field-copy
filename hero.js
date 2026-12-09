@@ -1,4 +1,7 @@
 'use strict';
+let swordStowed=false;
+const shieldBackPosition=new THREE.Vector3(.045,.31,.235);
+const shieldBackRotation=new THREE.Quaternion().setFromEuler(new THREE.Euler(-.08,Math.PI,.14));
 let rig, guardBlend=0, gait=0, gaitWeight=0, proneBlend=0, shieldKick=0;
 function taper(parent,x,y,z,top,bottom,height,depth,color,sides=8){
  const m=mesh(geo(['taper',top,bottom,height,sides].join('/'),()=>new THREE.CylinderGeometry(top,bottom,height,sides)),color,x,y,z,parent);
@@ -75,7 +78,7 @@ function makeHero(x,z){
  const body=group(0,.86,0,hero),chest=group(0,0,0,body),head=group(0,.74,0,chest);
  taper(chest,0,.562,.006,.112,.126,.22,.86,0xb68465);
  const knees=[],hips=[],boots=[],arms=[],elbows=[];
- const {hem,panels}=makeFieldCoat(chest,body);
+ const {hem,panels,sheath}=makeFieldCoat(chest,body);
  box(0,.107,-.226,.125,.073,.031,0xcfad69,body);
  box(0,.107,-.244,.075,.034,.012,0x775838,body);
  for(const side of [-1,1]){
@@ -103,14 +106,30 @@ function makeHero(x,z){
   box(side*.132,-.012,-.261,.101,.047,.093,0x96784e,sword).rotation.y=side*.41;
  }
 
+ const hilt=group(0,.052,0,sheath);
+ box(0,.02,0,.33,.07,.08,0xbda36c,hilt);
+ box(0,.17,0,.08,.27,.09,leather,hilt);
+ rock(0,.323,0,.064,.068,.052,0xab8751,hilt);
  packHeroJoints([body,chest,head,hat,pin,hem,...hips,...knees,...boots,...arms,...elbows,shield,sword,
-  ...eyes.flatMap(eye=>[eye.socket,eye.iris])]);
- rig={body,chest,head,hat,hem,panels,pin,hips,knees,boots,arms,elbows,shield,eyes,
+  ...eyes.flatMap(eye=>[eye.socket,eye.iris]),hilt]);
+ rig={hilt,shieldRest:0,shieldCarry:swordStowed?1:0,gearBeat:0,body,chest,head,hat,hem,panels,pin,hips,knees,boots,arms,elbows,shield,eyes,
   contacts:hips.map(()=>({held:false,x:0,z:0,yaw:0,goal:new THREE.Vector3()})),cut:0,speed:0,capDrag:0,clothDrag:0,lastX:x,lastZ:z,forward:1,lateral:0,
   lastFacing:hero.rotation.y,neckTurn:0,hold:0,still:0,eyeAngle:0,blinkClock:0,blinkIndex:0};animateHero(0,0,false);
 }
+function setSwordStowed(stowed){
+ if(swordStowed===stowed)return;
+ swordStowed=stowed;rig.gearBeat=.23;
+ sword.visible=!stowed;rig.hilt.visible=stowed;
+ if(audio&&soundOn)playFoley('bladeScrape',audio.currentTime,stowed?156:212,.13);
+}
+function canPutAway(){
+ if(swordStowed||!hero?.visible||swing||swordCharge.input||guardStep.phase||shieldHeld()||targetLocked||
+    moonwalking||moonwalkTurnaround||isPinned()||ferry?.passenger||heroToolBusy()||benchRest||surveyLook)return false;
+ const {x,z}=gameKeyboard.movement(keys);
+ return rig.still>.28&&Math.hypot(x,z)<.12&&locomotion.speed<.4;
+}
 function shieldHeld(){return keys.has('shift')||keys.has('f')||keys.has('mouseGuard')}
-function guarding(){return shieldHeld()&&swing<=0&&!isPinned()&&!heroToolBusy()&&!benchRest}
+function guarding(){return shieldHeld()&&(swing<=0||swordAction.shieldThrust)&&swordCharge.time<.18&&!isPinned()&&!heroToolBusy()&&!benchRest}
 function animateFace(dt,moving,attack){
  const r=rig,head=r.head;
  const angle=hero.rotation.y-r.lastFacing;
@@ -158,9 +177,10 @@ const bootOffset=new THREE.Vector3(),bootAim=new THREE.Quaternion(),legOrientati
 const bootAngles=new THREE.Euler(0,0,0,'YXZ');
 function plotBoot(i,run,strideLength,ground,dt){
  const r=rig,contact=r.contacts[i],side=i===0?-1:1,weight=gaitWeight*(1-proneBlend);
- const phase=(gait/(Math.PI*2)+.25+i*.5)%1;
+ const phase=THREE.MathUtils.euclideanModulo(gait/(Math.PI*2)+.25+i*.5,1);
  const reach=(.34+.155*run)*(1-.48*guardBlend),plant=2*reach/strideLength;
  const stance=phase<plant;
+ contact.stance=stance;
  let z,pitch,lift=0;
  if(stance){
   const t=phase/plant;
@@ -235,7 +255,7 @@ const cutPoses=[
  // Time, pelvis twist, lean, shoulder pitch/yaw/roll, elbow, blade pitch/yaw/roll.
  [0,                 0,   0, .30,    0,-.09,.42, .10,    0, 0],
  [swordTiming.ready,-.49,-.11,.78,-1.03, .66,.83, .44,-1.73,-.34],
- [.29,              .16, .14,1.52,-.14, .08,.12,-.18, -.22,-.10],
+ [.211,              .16, .14,1.52,-.14, .08,.12,-.18, -.22,-.10],
  [swordTiming.edge, .64, .17,1.16, .37,-.70,.39,-.48, 1.38, .26],
  [swordTiming.recover,.39,.04,.94,.39,-.56,.71,-.24, 1.17, .19],
  [swordTiming.end,     0,   0,.30,   0,-.09,.42, .10,    0, 0]
@@ -243,31 +263,59 @@ const cutPoses=[
 // The travelling attack shows the point first, then the shoulder catches up.
 const runningCutPoses=[
  [0,0,0,.30,0,-.09,.42,.10,0,0],
- [.10,-.19,-.08,.60,-.27,.26,1.27,.33,-.40,-.16],
+ [.063,-.19,-.08,.60,-.27,.26,1.27,.33,-.40,-.16],
  [swordTiming.ready,-.29,.04,.84,-.40,.34,1.18,.15,-.33,-.20],
- [.29,.20,.24,1.62,-.02,.13,.08,-.03,-.05,-.10],
+ [.211,.20,.24,1.62,-.02,.13,.08,-.03,-.05,-.10],
  [swordTiming.edge,.44,.19,1.46,.25,-.24,.23,-.27,.49,.13],
  [swordTiming.recover,.31,.09,.96,.33,-.38,.68,-.23,.76,.17],
  [swordTiming.end,0,0,.30,0,-.09,.42,.10,0,0]
 ];
+// Draw the sword elbow back, present the point, then unfold and withdraw on the same line.
+const glideThrustPoses=[
+ cutPoses[0],
+ [thrustTiming.ready,-.24,-.06,-.30,.05,-.14,1.72, .04,0,-.14],
+ [thrustTiming.edge, .29, .22,1.62,.04,-.06, .07,-.05,0,-.12],
+ [.323,              .27, .19,1.53,.04,-.07, .15,-.05,0,-.12],
+ [swordTiming.recover,.06,.03,.54,.03,-.09,.98,.02,0,-.10],
+ cutPoses[cutPoses.length-1]
+];
+// A high guard on takeoff, then the edge drops ahead of the landing feet.
+const jumpCutPoses=[
+ [0,0,0,.30,0,-.09,.42,.10,0,0],
+ [.135,-.22,-.12,.94,-.38,.57,1.36,1.38,-.18,-.28],
+ [jumpCutTiming.ready,-.14,-.13,1.56,-.19,.40,.91,1.09,-.12,-.20],
+ [.297,.16,.27,1.72,.03,.11,.14,-.32,.05,.03],
+ [jumpCutTiming.edge,.25,.32,1.34,.19,-.13,.42,-.93,.24,.15],
+ [.467,.13,.13,.91,.20,-.13,.64,-.51,.21,.11],
+ [swordTiming.end,0,0,.30,0,-.09,.42,.10,0,0]
+];
+const returnCutDirection=[1,-1,1,1,-1,-1,1,1,-1,-1];
 function cutPoseAt(time,out){
  let i=1;
- const track=swordAction.running?runningCutPoses:cutPoses;
+ const track=swordAction.thrustLine!=null?glideThrustPoses:swordAction.jump?jumpCutPoses:swordAction.running?runningCutPoses:cutPoses;
  while(i<track.length-1&&time>track[i][0])i++;
  const from=track[i-1],to=track[i];
- const t=time>swordTiming.ready&&time<swordTiming.edge
+ const t=time>swordAction.window.ready&&time<swordAction.window.edge
   ?(time-from[0])/(to[0]-from[0]):blendAt(time,from[0],to[0]);
- for(let channel=1;channel<from.length;channel++)out[channel]=THREE.MathUtils.lerp(from[channel],to[channel],t);
+ for(let channel=1;channel<from.length;channel++){
+  const direction=swordAction.returnCut&&swordAction.thrustLine==null?returnCutDirection[channel]:1;
+  const a=swordAction.returnCut&&i===1?swordLinkPose[channel]:from[channel]*direction;
+  out[channel]=THREE.MathUtils.lerp(a,to[channel]*direction,t);
+ }
  return out;
 }
 const cutPose=new Float32Array(cutPoses[0].length);
-function applyCutArm(arms,elbows,pose,blend){
+const lineSweepPose=[0,0,0,.52,-.34,.34,1.02,.15,-.58,-.19];
+const lineReadyPose=[0,0,0,.64,-.10,-.28,.94,.04,0,-.14];
+const spinChargePose=[0,0,0,.37,.82,-.54,1.24,.27,-1.4,-.19];
+const spinSweepPose=[0,0,0,.81,-.30,-.62,.28,.03,0,-.08];
+function applyCutArm(arms,elbows,pose,blend,bearing=swordAction.thrustLine??hero.rotation.y,pitch=swordAction.thrustPitch||0){
  arms[1].rotation.x=THREE.MathUtils.lerp(arms[1].rotation.x,pose[3],blend);
  arms[1].rotation.y=pose[4]*blend;
  arms[1].rotation.z=THREE.MathUtils.lerp(arms[1].rotation.z,pose[5],blend);
  elbows[1].rotation.x=THREE.MathUtils.lerp(elbows[1].rotation.x,pose[6],blend);
  // Keep the cutting edge on the authored arc as the shoulder and wrist travel.
- swordWrist.setFromEuler(swordAngles.set(pose[7],hero.rotation.y+pose[8],pose[9]));
+ swordWrist.setFromEuler(swordAngles.set(pose[7]+pitch,bearing+pose[8],pose[9]));
  elbows[1].getWorldQuaternion(wristParent).invert();
  sword.quaternion.slerp(wristParent.multiply(swordWrist),blend);
 }
@@ -304,7 +352,7 @@ function animateHero(dt,distance,running){
  if(moving&&travel>0&&travel<1){
   const yaw=hero.rotation.y,c=Math.cos(yaw),s=Math.sin(yaw);
   r.forward=(-s*dx-c*dz)/travel;r.lateral=(c*dx-s*dz)/travel;
-  if(moonwalking)r.forward=1
+  if(moonwalking&&!moonwalkSide)r.forward=1
  }
  r.speed+=(actual-r.speed)*(1-Math.exp(-dt*11));
  const run=blendAt(r.speed,4.95,8.25);
@@ -312,11 +360,12 @@ function animateHero(dt,distance,running){
  proneBlend+=((isPinned()?1:0)-proneBlend)*(1-Math.exp(-dt*9));
  gaitWeight+=((moving?1:0)-gaitWeight)*ease;
  const strideLength=moonwalking?1.66:2.85+1.95*run;
- if(distance<1)gait+=distance*(Math.PI*2)/strideLength;
+ if(distance<1)gait+=distance*(Math.PI*2)/strideLength*(moonwalkTurnaround&&moonwalkTravel<0?-1:1);
  shieldKick=Math.max(0,shieldKick-dt*4);
  const weight=gaitWeight*(1-proneBlend),stride=Math.sin(gait)*weight,load=Math.sin(gait*2)*weight;
- const guard=1-.72*guardBlend,attack=swing?cutPoseAt(swordAction.time,cutPose):null;
- const attackBlend=attack?blendAt(swordAction.time,0,.09)*(1-blendAt(swordAction.time,.55,swordTiming.end)):0;
+ const spinning=swing&&swordAction.spin;
+ const guard=1-.72*guardBlend,attack=swing&&!spinning?cutPoseAt(swordAction.time,cutPose):null;
+ const attackBlend=attack?(swordAction.returnCut?1:blendAt(swordAction.time,0,.063))*(1-blendAt(swordAction.time,.418,swordTiming.end)):0;
  const sidestep=guardStep.phase===1&&guardStep.kind==='hop'?Math.sin(Math.PI*guardStep.time/guardStep.duration):0;
  const sideLean=sidestep*guardStep.side;
  const recoil=attack&&swordAction.hitAt>=0?Math.sin(Math.PI*blendAt(swordAction.time-swordAction.hitAt,0,.15)):0;
@@ -334,6 +383,11 @@ function animateHero(dt,distance,running){
   body.position.y+=.025*compression*weight;
   body.position.x-=.042*Math.sin(gait)*weight;
   chest.rotation.x-=.055*weight;
+  const lean=(manualGlide.active?manualGlide.lean:0)+manualGlide.scuff*.72;
+  body.position.x+=lean*.17*weight;
+  body.rotation.z-=lean*.24*weight;
+  chest.rotation.z-=lean*.09*weight;
+  body.position.y-=Math.abs(manualGlide.scuff)*.065*weight;
  }
  r.coatTurn=THREE.MathUtils.lerp(r.coatTurn||0,turn,1-Math.exp(-dt*(turn?16:6)));
  animateFace(dt,moving,attack?.[1]||0);
@@ -362,15 +416,21 @@ function animateHero(dt,distance,running){
  const ground=phaseIsGrounded()&&weight>.02?bootFloor(hero.position.x,hero.position.z):0;
  for(let i=0;i<2;i++){
   plotBoot(i,run,strideLength,ground,dt);
+  if(moonwalking&&i===(manualGlide.scuff<0?0:1)&&Math.abs(manualGlide.scuff)>.025){
+   const contact=r.contacts[i],plant=weight*Math.abs(manualGlide.scuff);
+   contact.goal.y=THREE.MathUtils.lerp(contact.goal.y,0,plant);
+   contact.goal.z+=.12*plant;
+   contact.pitch=THREE.MathUtils.lerp(contact.pitch,0,plant);
+  }
   if(attack){
-   const t=swordAction.time,reach=blendAt(t,.09,.29),gather=blendAt(t,.43,.68);
+   const t=swordAction.time,reach=blendAt(t,.064,.217),gather=blendAt(t,.336,.525);
    const goal=r.contacts[i].goal,step=(swordAction.running?.32:.23)*reach*(1-gather);
    goal.z=THREE.MathUtils.lerp(goal.z,i===0?-step:step*.80,attackBlend);
    goal.y+=i===0?.095*Math.sin(Math.PI*reach):.067*Math.sin(Math.PI*gather);
   }
  }
  if(attack){
-  const transfer=blendAt(swordAction.time,.12,.30)*(1-blendAt(swordAction.time,.42,.67));
+  const transfer=blendAt(swordAction.time,.08,.223)*(1-blendAt(swordAction.time,.332,.518));
   body.position.y-=attackBlend*.078;
   body.position.x-=transfer*.062;
   chest.rotation.y+=attackBlend*(attack[1]*.32-.14*recoil);
@@ -383,16 +443,67 @@ function animateHero(dt,distance,running){
   body.position.y=Math.min(body.position.y,target.y-hip.y+extension);
  }
  solveBoot(0);solveBoot(1);
+ const jump=jumpCutArc();
+ if(swing&&swordAction.jump){
+  body.position.y+=jump*.72;
+  for(const [i,knee] of r.knees.entries()){
+   knee.rotation.x-=jump*(i===0?.63:.98);
+   r.hips[i].rotation.x+=jump*(i===0?.26:.66);
+  }
+ }
  // Keep the shield heavy at the left wrist. The sword hand trails the shoulder.
  const free=Math.sin(gait-.32)*weight,shieldArm=Math.sin(gait-.14)*weight;
  arms[0].rotation.set(.48-shieldArm*(.18+.10*run)*guard+.73*guardBlend-.4*shieldKick,0,.08+.12*guardBlend);
  elbows[0].rotation.x=.51+.28*guardBlend+.035*free;
+ if(guarding()&&r.shieldCarry<.25)r.shieldRest=.68;
+ else r.shieldRest=Math.max(0,r.shieldRest-dt);
+ const onBack=swordStowed&&!guarding()&&r.shieldRest===0;
+ const carry=r.shieldCarry=THREE.MathUtils.clamp(r.shieldCarry+(onBack?dt/.38:-dt/.26),0,1);
+ const blend=carry*carry*(3-2*carry),lift=Math.sin(Math.PI*blend);
+ arms[0].rotation.x=THREE.MathUtils.lerp(arms[0].rotation.x,.19-free*.41,blend)+.88*lift;
+ arms[0].rotation.z-=.58*lift;
+ elbows[0].rotation.x=THREE.MathUtils.lerp(elbows[0].rotation.x,.26,blend)+.76*lift;
+ const mount=carry===0?elbows[0]:chest;
+ if(shield.parent!==mount)mount.add(shield);
+ shield.position.set(0,-.26,-.09);
  shield.rotation.set(-arms[0].rotation.x-elbows[0].rotation.x,.2-.16*guardBlend,-.06);
+ if(carry>0){
+  // Convert the wrist pose to chest space and sweep the rim outside the shoulder.
+  const arm=arms[0],elbow=elbows[0];
+  shield.position.applyQuaternion(elbow.quaternion).add(elbow.position)
+   .applyQuaternion(arm.quaternion).add(arm.position).lerp(shieldBackPosition,blend);
+  shield.position.x-=.28*lift;shield.position.y+=.15*lift;
+  shield.quaternion.premultiply(elbow.quaternion).premultiply(arm.quaternion).slerp(shieldBackRotation,blend);
+ }
+ r.hilt.visible=swordStowed;
+ if(!heroToolBusy())sword.visible=!swordStowed;
  arms[1].rotation.set(.3+free*(.40+.26*run)*guard,0,-.09,'YXZ');
  elbows[1].rotation.x=.42+run*weight*.25-.10*stride;sword.rotation.set(-.62,0,0);
+ if(!guardStep.phase&&!isPinned()&&!heroToolBusy()&&moonwalkTurnaround){
+  const pose=lineThrustReady()?lineReadyPose:lineSweepPose;
+  applyCutArm(arms,elbows,pose,1,moonwalkLine,0);
+ }
  if(attack){
   attack[6]+=.24*recoil;
   applyCutArm(arms,elbows,attack,attackBlend);
  }
+ if(spinning){
+  const t=swordAction.time;
+  const rotation=blendAt(t,spinTiming.ready,spinTiming.edge);
+  const yaw=swordAction.spinDirection*(Math.PI*2*rotation-.36*(1-blendAt(t,0,spinTiming.ready)));
+  const reach=1-blendAt(t,.414,swordTiming.end);
+  body.rotation.y+=yaw;body.rotation.z-=.12*reach*swordAction.spinDirection;
+  arms[0].rotation.x+=.36*reach;
+  applyCutArm(arms,elbows,spinSweepPose,reach,hero.rotation.y+yaw,0);
+ }else if(swordCharge.time>=.18){
+  const windup=blendAt(swordCharge.time,.18,chargeTiming.ready);
+  body.rotation.y-=.42*windup;body.position.y-=.067*windup;
+  applyCutArm(arms,elbows,spinChargePose,windup,hero.rotation.y,0);
+ }
+ if(r.gearBeat>0){
+  r.gearBeat=Math.max(0,r.gearBeat-dt);
+  if(!swing&&!heroToolBusy()){const reach=Math.sin(Math.PI*r.gearBeat/.23);arms[1].rotation.z-=.64*reach;elbows[1].rotation.x+=.41*reach}
+ }
  poseEvade();
+ if(dt>0)tickTraversalFoley(distance);
 }

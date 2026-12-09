@@ -8,6 +8,7 @@ const quarrySawCut=[[59,35,7.55],[65,34,7.5],[69,28,6.1],[66,20,4.25],[63,15,2.5
 const quarrySpoilWalk=[[49,25,5.2],[42,21.5,4.1],[32,19.3,2.8],[24,18.1,1.65],[17.5,18.6,.74],[13,21,.35]];
 const quarryLines=[quarryIncline,quarryFootCut,quarrySawCut,quarrySpoilWalk];
 let quarryWorks=null;
+let quarryTrolleyVoice=null;
 
 function quarryBed(x,z){
  if(x<6||x>77||z<7||z>43)return null;
@@ -62,12 +63,14 @@ function inclinePath(stations){
 const quarryRace=inclinePath([[7,-6],[16,-6],[29,-6],[42,-6],[46,-6]]);
 const quarryBypass=inclinePath([[7,-9],[26,-9],[37,-8],[42,-6]]);
 quarryLines.push(quarryRace,quarryBypass);
-function raceBlocks(x,z){
- const q=quarryWorks;if(!q||q.root.parent!==world)return false;
+function inQuarryWater(x,z){
+ const q=quarryWorks;
+ if(!q||q.root.parent!==world||x<12||x>57||z<20||z>46)return false;
  const dx=x-13,dz=z-21,d=(46*dx+14*dz)/quarryRun,lane=(14*dx-46*dz)/quarryRun;
- // The timber crossing is always usable. Drawing down the head exposes its adjacent stone ford.
- return d>7&&d<42&&Math.abs(d-16)>1.05&&Math.abs(lane+6)<1.0&&
-  !(q.draw>=.73&&d>17.5&&d<21);
+ if(d<7||d>46||Math.abs(d-16)<.98||bankBridgePassable(d))return false;
+ const sheet=q.sheets[Math.floor((d-7)/3.5)];
+ const width=sheet?.visible ? .98 : (d<=17.3||d>=21 ? .265 : 0);
+ return width>0&&Math.abs(lane+6)<width;
 }
 function buildHeadgate(q){
  const root=q.root;
@@ -143,17 +146,58 @@ function updateHeadgate(q,dt){
  if(!dt)return;
  // Each bad bearing chirps once per wheel turn, including when the incline reverses.
  const axle=Math.floor(q.travel/(2*Math.PI*.31));
- if(!q.rest&&q.axle!==undefined&&q.axle!==axle&&audio&&scoreBus&&soundOn&&!overlay){
+ if(!q.rest&&q.axle!==undefined&&q.axle!==axle&&audio&&soundOn&&!overlay){
   for(const [i,c] of q.carts.entries()){
    const dx=c.cart.position.x-hero.position.x,dz=c.cart.position.z-hero.position.z,dist=Math.hypot(dx,dz);
    const gain=(1-blendAt(dist,2,21))*(c.load.visible?.34:.24);
    if(gain<.006)continue;
    const pan=THREE.MathUtils.clamp((dx*camera.matrixWorld.elements[0]+dz*camera.matrixWorld.elements[2])/(dist+1),-.85,.85);
-   playStem(i?'wheel':'drum',audio.currentTime+.01,i?207:139,gain,pan);
-   if(c.load.visible)playStem('block',audio.currentTime+.09,152,gain*.49,pan);
+   playFoley(i?'wheel':'drum',audio.currentTime+.01,i?207:139,gain,pan);
+   if(c.load.visible)playFoley('block',audio.currentTime+.09,152,gain*.49,pan);
   }
  }
  q.axle=axle;
+}
+function stopQuarryTrolleySound(){
+ const voice=quarryTrolleyVoice;
+ if(!voice)return;
+ quarryTrolleyVoice=null;
+ const now=audio.currentTime;
+ voice.cart.nextRollSound=now+.14;
+ voice.level.gain.setTargetAtTime(0,now,.025);
+ voice.source.stop(now+.12);
+}
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden)stopQuarryTrolleySound();
+});
+function updateQuarryTrolleySounds(){
+ const q=quarryWorks;
+ const moving=phase==='desert'&&q?.rolling&&q.root.parent===world&&!q.rest
+  &&audio.state==='running'&&soundOn&&!overlay&&!document.hidden;
+ const cart=moving?q.carts.find(c=>c.load.visible):null;
+ if(!cart){stopQuarryTrolleySound();return}
+ const dx=cart.cart.position.x-hero.position.x,dz=cart.cart.position.z-hero.position.z,dist=Math.hypot(dx,dz);
+ const gain=.255*(1-blendAt(dist,2,13));
+ if(quarryTrolleyVoice?.cart!==cart||gain<.001)stopQuarryTrolleySound();
+ if(gain<.001)return;
+ const pan=THREE.MathUtils.clamp((dx*camera.matrixWorld.elements[0]+dz*camera.matrixWorld.elements[2])/(dist+1),-.85,.85);
+ const now=audio.currentTime;
+ if(!quarryTrolleyVoice){
+  if(now<(cart.nextRollSound??0))return;
+  const source=audio.createBufferSource(),level=audio.createGain(),position=audio.createStereoPanner();
+  source.buffer=instrumentSample('trolley');source.playbackRate.value=205/196;
+  level.gain.value=0;position.pan.value=pan;
+  source.connect(level).connect(position).connect(audioMaster);
+  const voice=quarryTrolleyVoice={source,level,position,cart};
+  source.onended=()=>{
+   source.disconnect();level.disconnect();position.disconnect();
+   if(quarryTrolleyVoice===voice)quarryTrolleyVoice=null;
+  };
+  source.start(now);
+  cart.nextRollSound=now+6;
+ }
+ quarryTrolleyVoice.level.gain.setTargetAtTime(gain,now,.075);
+ quarryTrolleyVoice.position.pan.setTargetAtTime(pan,now,.075);
 }
 function clearCartTrack(c,at){
  const p=hero.position;
@@ -289,13 +333,26 @@ function poseQuarry(q){
  }
 }
 function tickQuarry(dt){
- const q=quarryWorks;if(!q||Math.abs(hero.position.x-40)>115||Math.abs(hero.position.z-25)>105)return;
+ const q=quarryWorks;if(!q)return;
+ q.rolling=false;
+ if(Math.abs(hero.position.x-40)>115||Math.abs(hero.position.z-25)>105)return;
  updateHeadgate(q,dt);
  if(q.open<1&&record.quarrySlabDown){
   q.open=Math.min(1,q.open+dt*1.28);
   if(q.open===1){obstacles=obstacles.filter(o=>o!==q.gateBody);noise(.20,.085)}
  }
- if(q.rest>0)q.rest=Math.max(0,q.rest-dt);
+ if(q.rest>0){
+  const before=q.rest;
+  q.rest=Math.max(0,q.rest-dt);
+  if(audio&&before>2&&q.rest<=2){
+   for(const [i,c] of q.carts.entries()){
+    const dx=c.cart.position.x-hero.position.x,dz=c.cart.position.z-hero.position.z,dist=Math.hypot(dx,dz);
+    if(dist>=18)continue;
+    const pan=THREE.MathUtils.clamp((dx*camera.matrixWorld.elements[0]+dz*camera.matrixWorld.elements[2])/(dist+1),-.85,.85);
+    playFoley('cartCargo',audio.currentTime,i?182:200,.31*(1-blendAt(dist,2,18)),pan);
+   }
+  }
+ }
  else{
   const next=Math.max(0,Math.min(quarryRun,q.travel+q.up*dt*2.85));
   for(const [i,c] of q.carts.entries()){
@@ -303,7 +360,7 @@ function tickQuarry(dt){
    const dx=hero.position.x-at.x,dz=hero.position.z-at.z;
    if(Math.abs(dx*c.body.cos-dz*c.body.sin)<1.14&&Math.abs(dx*c.body.sin+dz*c.body.cos)<1.51&&!clearCartTrack(c,at)){poseQuarry(q);return}
   }
-  q.travel=next;
+  q.rolling=next!==q.travel;q.travel=next;
   if(next===0||next===quarryRun){
    q.up=-q.up;q.rest=4;
    const p=quarryRailPoint(next,0);

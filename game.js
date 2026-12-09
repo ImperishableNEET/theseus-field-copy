@@ -7,8 +7,9 @@ screenEl.prepend(renderer.domElement);
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(49,1,.1,180);
 let world, hero, sword, phase='title', overlay='title', elapsed=0, swing=0;
 let inventory=[], obstacles=[], targets=[], flames=[], messageTime=0, action=null;
-let soundOn=true, audio, hum, volume, last=performance.now();
-const shoreKey='return-copy-043-shore';
+let soundOn=true, audio, audioMaster, hum, volume, last=performance.now();
+const fixture=typeof serviceCartridge==='undefined'?null:serviceCartridge;
+const shoreKey=fixture?'mio-service-shore':'eye-cartridge-shore';
 let choir=[], savedDesert=false;
 try{savedDesert=localStorage.getItem(shoreKey)==='1'}catch{}
 function rememberShore(value){
@@ -58,10 +59,9 @@ function torch(x,z){
 }
 function lights(sky,power){
  if(phase==='desert'){
-  const night=nightSky;
-  world.add(new THREE.HemisphereLight(night?0xabc4e2:0xe0dfce,night?0x323646:0xb19175,night?.85:1.11));
-  const sun=new THREE.DirectionalLight(night?0xc1cbe2:0xffe2ae,night?1.1:2.12);
-  sun.position.set(-.9,1,-.55);world.add(sun);return;
+  const hemi=new THREE.HemisphereLight(0xe0dfce,0x856f60,1.1);
+  const sun=new THREE.DirectionalLight(0xffe2ae,2);
+  sun.position.set(-.9,1,-.55);world.add(hemi,sun);makeFieldSky(world,hemi,sun);return;
  }
  world.add(new THREE.HemisphereLight(sky,0x514838,power));
  const l=new THREE.DirectionalLight(0xffe1ae,2);l.position.set(-8,14,-5);world.add(l);
@@ -69,12 +69,13 @@ function lights(sky,power){
 let surveyLook=null;
 function reset(stage){
  surveyLook=null;
+ resetPadMoonwalk();
  if(phase==='desert')saveFreightTravel();
- inlandRoad=null;resetHeroTool();
+ inlandRoad=null;quarrySettlements=null;resetHeroTool();
  benchRest=null;closeYardTalk();resetCombat();
  resetOrbit();
  hopper=null;grassPatches.clear();nextRustle=0;surfaceRipples.forEach(r=>r.z=-1000);
- if(world){world.traverse(o=>{if(o.userData.titleSky)o.userData.titleSky.dispose();if(o.userData.titleMaterial)o.userData.titleMaterial.dispose();if(o.userData.ruinPlate){o.material.map.dispose();o.material.dispose();o.geometry.dispose()}if(o.userData.grass)o.geometry.dispose();if(o.isInstancedMesh)o.dispose();if(o.userData.waterSurface)o.geometry.dispose();if(o.userData.passageWater)o.material.dispose();if(o.userData.temporary){o.geometry.dispose();o.material.dispose()}});scene.remove(world)}world=new THREE.Group();scene.add(world);phase=stage;obstacles=[];targets=[];flames=[];action=null;seed=71;
+ if(world){world.traverse(o=>{if(o.userData.titleSky)o.userData.titleSky.dispose();if(o.userData.titleMaterial)o.userData.titleMaterial.dispose();if(o.userData.settlementLight)o.userData.settlementLight.dispose();if(o.userData.ruinPlate){o.material.map.dispose();o.material.dispose();o.geometry.dispose()}if(o.userData.grass)o.geometry.dispose();if(o.isInstancedMesh)o.dispose();if(o.userData.waterSurface)o.geometry.dispose();if(o.userData.passageWater)o.material.dispose();if(o.userData.temporary){o.geometry.dispose();o.material.dispose()}});scene.remove(world)}world=new THREE.Group();scene.add(world);phase=stage;obstacles=[];targets=[];flames=[];action=null;seed=71;
  scene.background=new THREE.Color(0x000000);scene.fog=null;$('hint').hidden=true;$('notice').textContent='';messageTime=0;
  $('area').textContent=stage==='desert'?'The far shore':''; slots();
 }
@@ -89,22 +90,24 @@ function slots(){
   item.dataset.item=name;item.textContent=name;list.append(item);
  }
 }
-function target(x,z,label,fn,r=1.95){targets.push({x,z,label,fn,r})}
+function target(x,z,label,fn,r=1.95){targets.push({x,z,label,fn,r,attention:typeof label==='string'&&/ · (Read |Speak to |Talk to )/.test(label)})}
 function tell(msg,t=3){$('notice').textContent=msg;messageTime=t}
 function noise(duration,level){
  if(!audio||!soundOn)return;const n=Math.ceil(audio.sampleRate*duration),buf=audio.createBuffer(1,n,audio.sampleRate),v=buf.getChannelData(0);
  for(let i=0;i<n;i++)v[i]=(Math.random()*2-1)*level*(1-i/n);
- const src=audio.createBufferSource();src.buffer=buf;src.connect(audio.destination);src.start();
+ const src=audio.createBufferSource();src.buffer=buf;src.connect(audioMaster);src.start();
 }
 function soundInit(){
  if(audio){audio.resume();return}
- audio=new AudioContext();hum=audio.createOscillator();volume=audio.createGain();const filter=audio.createBiquadFilter();
+ audio=new AudioContext();
+ audioMaster=audio.createGain();audioMaster.gain.value=soundOn?1:0;audioMaster.connect(audio.destination);
+ hum=audio.createOscillator();volume=audio.createGain();const filter=audio.createBiquadFilter();
  hum.type='sawtooth';hum.frequency.value=68;filter.type='bandpass';filter.frequency.value=420;filter.Q.value=4;
- volume.gain.value=0;hum.connect(filter).connect(volume).connect(audio.destination);hum.start();
+ volume.gain.value=0;hum.connect(filter).connect(volume).connect(audioMaster);hum.start();
  for(let i=0;i<3;i++){
  const voice=audio.createOscillator(),band=audio.createBiquadFilter(),level=audio.createGain();
  voice.type=i===2?'triangle':'sawtooth';band.type='bandpass';band.Q.value=5;
- level.gain.value=0;voice.connect(band).connect(level).connect(audio.destination);voice.start();
+ level.gain.value=0;voice.connect(band).connect(level).connect(audioMaster);voice.start();
  choir.push({voice,band,level});
  }
 }
@@ -113,22 +116,30 @@ function tone(freq,duration,type='sine'){
  const osc=audio.createOscillator(),g=audio.createGain(),t=audio.currentTime;
  osc.type=type;osc.frequency.setValueAtTime(freq,t);osc.frequency.exponentialRampToValueAtTime(freq*.59,t+duration);
  g.gain.setValueAtTime(.048,t);g.gain.exponentialRampToValueAtTime(.0001,t+duration);
- osc.connect(g).connect(audio.destination);osc.start();osc.stop(t+duration);
+ osc.connect(g).connect(audioMaster);osc.start();osc.stop(t+duration);
 }
 function showMenu(mode,title,label,caption){
  surveyLook=null;
+ clearSwordCharge();resetSpinGesture();
+ resetPadMoonwalk();
  clearMouseGuardAndHold();
- mouseMenuButton.hidden=itemSlotButton.hidden=mode!=='pause';
- if(mode==='pause')itemSlotButton.textContent='I item · '+equippedItem();
+ mouseMenuButton.hidden=itemSlotButton.hidden=pausePadButton.hidden=inputTrace.button.hidden=mode!=='pause';
+ $('title-pad-setup').hidden=mode!=='title';
+ if(mode==='pause')itemSlotButton.textContent=(fieldPad.usingPad()?fieldPad.cap('map'):'I')+' item · '+equippedItem();
  for(const button of mouseOptionButtons)button.hidden=mode!=='mouse';
- moonwalking=false;shieldBackwalk=false;guardStep.cutOnLanding=false;gameKeyboard.resetStick();cameraButton.hidden=formatButton.hidden=mode!=='pause';pendingCut=false;pendingEvade=false;resetOrbit();overlay=mode;$('menu').dataset.screen=mode;document.getElementById("heading").removeAttribute('aria-label');keys.clear();$('menu').hidden=false;$('heading').textContent=title;$('start').textContent=label;$('keys').textContent=caption;$('start').focus();
+ moonwalking=false;shieldBackwalk=false;moonwalkTurnaround=false;moonwalkSide=0;guardStep.cutOnLanding=false;gameKeyboard.resetStick();cameraButton.hidden=formatButton.hidden=mode!=='pause';pendingCut=false;pendingEvade=false;resetOrbit();overlay=mode;$('menu').dataset.screen=mode;document.getElementById("heading").removeAttribute('aria-label');keys.clear();$('menu').hidden=false;$('heading').textContent=title;$('start').textContent=label;$('keys').textContent=caption;$('start').focus();
  $('hint').hidden=true;$('wander').hidden=true;$('scatter').hidden=true;syncRateSwitch();
 }
 function play(){
  if(overlay==='mouse'){overlay='';pause();mouseMenuButton.focus();return}
+ if(fixture?.play())return;
  if(overlay==='evaluated'){if(window.fieldMachineReset)window.fieldMachineReset();else location.reload();return}
  if(overlay==='title'){beginEvaluation();return}
  if(overlay==='pause'){soundInit();overlay='';$('menu').hidden=true}
+}
+function resumePauseFromPad(){
+ if(overlay!=='pause'&&overlay!=='mouse')return false;
+ overlay='pause';play();return true;
 }
 $('start').onclick=play;
 $('level-select').addEventListener('pointerover',e=>{
@@ -151,9 +162,26 @@ $('wander').onclick=()=>{
  soundInit();loadBasin();inventory=(record.items||[]).slice();keys.clear();
  overlay='';$('menu').hidden=true;$('hud').hidden=false;evaluating=false;continueInland(savedDesert);
 };
-$('sound').onclick=()=>{soundOn=!soundOn;soundInit();$('sound').setAttribute('aria-pressed',String(!soundOn));$('sound').setAttribute('aria-label',soundOn?'Mute sound':'Unmute sound')};
+$('sound').onclick=()=>{soundOn=!soundOn;soundInit();audioMaster.gain.setTargetAtTime(soundOn?1:0,audio.currentTime,.012);$('sound').setAttribute('aria-pressed',String(!soundOn));$('sound').setAttribute('aria-label',soundOn?'Mute sound':'Unmute sound')};
 const gameKeyboard=new window.FieldKeyboard();
-let pendingCut=false,pendingEvade=false;
+let pendingCut=false,pendingEvade=false,pendingThrustReach=0;
+let padNeutralTime=-Infinity,lateThrustUntil=-Infinity;
+let forwardKeyAt=-Infinity,thrustInput=null;
+function keyboardForward(){
+ return keys.has('w')||keys.has('arrowup');
+}
+function keyboardSwordReach(){
+ if(!keyboardForward()||['a','d','s','arrowleft','arrowright','arrowdown'].some(k=>keys.has(k)))return 0;
+ if(performance.now()-forwardKeyAt<=115)return 1.05;
+ return shieldHeld()||targetLocked ? .78 : 0;
+}
+function padSwordReach(){
+ if(keys.has('arrowup'))return keyboardSwordReach();
+ const x=gameKeyboard.padX,forward=-gameKeyboard.padZ;
+ if(forward<.43||Math.abs(x)>forward*.68)return null;
+ if(forward>=.78&&performance.now()-padNeutralTime<=115)return 1.05;
+ return shieldHeld()||targetLocked||moonwalkTurnaround ? .52+.26*forward : null;
+}
 function fieldMouseActive(event){
  return !overlay&&!yardTalk&&!benchRest&&!event.target.closest('button,dialog');
 }
@@ -171,7 +199,91 @@ function clearMouseGuardAndHold(){
  mouseOwnsLock=false;
 }
 const mouseMenuButton=document.createElement('button');
-mouseMenuButton.textContent='Mouse controls';mouseMenuButton.hidden=true;cameraButton.after(mouseMenuButton);
+mouseMenuButton.textContent='Controls';mouseMenuButton.hidden=true;cameraButton.after(mouseMenuButton);
+const pausePadButton=document.createElement('button');
+pausePadButton.textContent='Controller setup';pausePadButton.hidden=true;
+mouseMenuButton.after(pausePadButton);pausePadButton.onclick=fieldPad.showSetup;
+const inputTrace=(()=>{
+ const button=document.createElement('button'),panel=document.createElement('pre');
+ button.id='toggle-input-trace';button.hidden=true;pausePadButton.after(button);
+ panel.hidden=true;panel.id='input-trace';screenEl.append(panel);
+ panel.style.cssText='position:absolute;z-index:22;right:2%;top:3%;margin:0;padding:.45em .65em;color:#fff2cc;background:#101510ed;font:600 clamp(11px,1.9cqh,21px)/1.25 monospace;text-align:left;pointer-events:none;white-space:pre-wrap;max-width:58%';
+ const diagram=document.createElement('canvas'),readout=document.createElement('span');
+ diagram.width=248;diagram.height=69;
+ diagram.style.cssText='position:static;display:block;width:19em;max-width:100%;height:auto;margin:0 auto .25em';
+ panel.append(diagram,readout);
+ const pen=diagram.getContext('2d');
+ const caps=[
+  ['L','L',20,10],['Z','Z',58,10],['R','R',219,10],
+  ['D-pad Up','↑',22,27],['D-pad Left','←',8,42],['D-pad Right','→',36,42],['D-pad Down','↓',22,57],
+  ['START','START',115,43],['B','B',152,37],['A','A',171,51],
+  ['C-Up','↑',214,26],['C-Left','←',200,41],['C-Right','→',228,41],['C-Down','↓',214,56]
+ ];
+ function drawPad(pad){
+  pen.clearRect(0,0,248,69);pen.font='bold 12px monospace';pen.textAlign='center';pen.textBaseline='middle';
+  for(const [name,face,x,y] of caps){
+   const down=pad.held.includes(name),width=face==='START'?38:16;
+   pen.fillStyle=down?'#ffe397':'#3b463e';pen.fillRect(x-width/2,y-7,width,14);
+   pen.fillStyle=down?'#171c19':name.startsWith('C-')?'#edce7e':'#f1ede1';pen.fillText(face,x,y);
+  }
+  pen.strokeStyle='#9ba99e';pen.beginPath();pen.arc(72,44,15,0,Math.PI*2);pen.stroke();
+  pen.fillStyle='#95e1cf';pen.beginPath();pen.arc(72+gameKeyboard.padX*13,44+gameKeyboard.padZ*13,3,0,Math.PI*2);pen.fill();
+ }
+ let enabled=false,previousPad=[],previousMove='',nextPaint=0;
+ const held=new Map(),history=[];
+ function label(){button.textContent='Input overlay · '+(enabled?'On':'Off');button.setAttribute('aria-pressed',String(enabled))}
+ button.onclick=()=>{enabled=!enabled;held.clear();history.length=0;previousPad=[];previousMove='';label();lastInkKey=null};
+ label();
+ function edge(name,down){
+  const now=performance.now();
+  if(down===held.has(name))return;
+  const duration=down?'':' '+Math.round(now-held.get(name))+'ms';
+  if(down)held.set(name,now);else held.delete(name);
+  history.unshift((down?'+':'−')+name+duration);
+  history.length=Math.min(4,history.length);
+ }
+ for(const type of ['keydown','keyup','mousedown','mouseup']){
+  window.addEventListener(type,e=>{
+   if(!enabled||overlay||fieldPad.settingUp()||e.repeat)return;
+   const name=type.startsWith('mouse')?['LMB','MMB','RMB'][e.button]:e.code||e.key;
+   if(name)edge(name=== ' '?'Space':name.replace(/^Key/,''),type.endsWith('down'));
+  },true);
+ }
+ function update(now){
+  panel.hidden=!enabled||Boolean(overlay)||fieldPad.settingUp();
+  if(panel.hidden){if(held.size)held.clear();previousPad=[];previousMove='';return}
+  const pad=fieldPad.traceSample();
+  for(const name of previousPad)if(!pad.held.includes(name))edge('Pad '+name,false);
+  for(const name of pad.held)if(!previousPad.includes(name))edge('Pad '+name,true);
+  previousPad=pad.held;
+  let move='Free';
+  if(swing){
+   move=swordAction.jump?'Jump strike':swordAction.thrustLine!=null?(swordAction.padReach===1.05?'Lunging thrust':'Thrust'):'Slash';
+   if(swordAction.spin)move=['','Instant spin','Charged spin','Full spin'][swordAction.spin];
+  }else if(guardStep.phase)move=guardStep.kind;
+  else if(swordCharge.input)move='Charging';
+  else if(moonwalking)move='Moonwalk';
+  else if(shieldHeld())move='Guard';
+  if(move!==previousMove&&move!=='Free'){history.unshift(move);history.length=Math.min(4,history.length)}
+  previousMove=move;
+  if(now<nextPaint)return;
+  nextPaint=now+32;
+  const pair=(x,z)=>x.toFixed(2)+' '+z.toFixed(2);
+  const ready=spinGesture.readyUntil>=elapsed?'READY':Math.round(Math.abs(spinGesture.arc)*180/Math.PI)+'°';
+  drawPad(pad);
+  readout.textContent=[
+   pad.source+'   buttons '+(pad.raw.join(',')||'—')+'   '+(window.fieldCartridgeId||'DEV'),
+   'Held  '+([...held.keys()].join(' + ')||'—'),
+   'Axes  '+(pad.axes?pair(...pad.axes):'—')+'   Stick '+pair(gameKeyboard.padX,gameKeyboard.padZ),
+   'Circle '+ready+'   Charge '+Math.round(swordCharge.time*1000)+'ms'+
+    (swordCharge.time>=chargeTiming.full?' FULL':swordCharge.time>=chargeTiming.ready?' READY':''),
+   move+(targetLocked?' · locked':'')+(swordCharge.queued?' · spin queued':''),
+   history.slice().reverse().join('  ')
+  ].join('\n');
+ }
+ return {button,update};
+})();
+$('title-pad-setup').onclick=fieldPad.showSetup;
 let selectedItem='Field map',lanternLit=true;
 try{selectedItem=localStorage.getItem('field-item-slot')||selectedItem}catch{}
 function carriedActions(){
@@ -185,7 +297,7 @@ itemSlotButton.id='item-slot';itemSlotButton.hidden=true;mouseMenuButton.before(
 itemSlotButton.onclick=()=>{
  const items=carriedActions();
  selectedItem=items[(items.indexOf(equippedItem())+1)%items.length];
- itemSlotButton.textContent='I item · '+selectedItem;
+ itemSlotButton.textContent=(fieldPad.usingPad()?fieldPad.cap('map'):'I')+' item · '+selectedItem;
  try{localStorage.setItem('field-item-slot',selectedItem)}catch{}
 };
 function useEquippedItem(){
@@ -199,7 +311,7 @@ function useEquippedItem(){
   if(lamp){lanternLit=!lamp.visible;lamp.visible=lanternLit;tone(lanternLit?440:270,.045)}
  }
 }
-mouseMenuButton.onclick=()=>showMenu('mouse','Mouse controls','Back','');
+mouseMenuButton.onclick=()=>{clearMouseGuardAndHold();fieldPad.showControls()};
 const mouseOptionButtons=['swap','shieldToggle','lockHold'].map(key=>{
  const button=document.createElement('button');button.hidden=true;mouseMenuButton.before(button);
  function label(){
@@ -216,14 +328,17 @@ const mouseOptionButtons=['swap','shieldToggle','lockHold'].map(key=>{
  return button;
 });
 screenEl.addEventListener('mousedown',event=>{
- if(!fieldMouseActive(event))return;
- if(surveyLook){surveyLook=null;keys.clear();event.preventDefault();return}
- if(event.button===0){
-  if(guardStep.phase===1&&(guardStep.kind==='hop'||guardStep.kind==='flip')){
-   if(guardStep.duration-guardStep.time<=.10)guardStep.cutOnLanding=true;
-  }else pendingCut=true;
-  return;
+ fieldPad.keyboardInput();
+ if(!overlay&&yardTalk&&event.button===0&&!event.target.closest('button,dialog')){
+  event.preventDefault();turnTalkPage();return;
  }
+ if(!fieldMouseActive(event))return;
+ if(surveyLook){
+  if(event.button===0||event.button===shieldButton()){
+   surveyLook=null;keys.clear();event.preventDefault();return;
+  }
+ }
+ if(event.button===0){pressFieldSword('mouse');return}
  if(event.button!==1&&event.button!==2)return;
  event.preventDefault();
  if(event.button===shieldButton()){
@@ -232,10 +347,44 @@ screenEl.addEventListener('mousedown',event=>{
  }else if(!mouseOptions.lockHold)requestTargetLock();
  else if(!targetLocked){requestTargetLock();mouseOwnsLock=targetLocked}
 });
+function pressFieldSword(input){
+  if(swordStowed&&canChargeSword()){setSwordStowed(false);return}
+  lateThrustUntil=-Infinity;
+  if(canChargeSword()){
+   const {x,z}=gameKeyboard.movement(keys);
+   trackSpinGesture(x,z);
+   if(elapsed<=spinGesture.readyUntil){
+    requestSpin(1,spinGesture.direction);resetSpinGesture();return;
+   }
+   if(!swordCharge.input){
+    swordCharge.input=input;swordCharge.time=0;swordCharge.started=performance.now();
+    swordCharge.finishCircle=Math.abs(spinGesture.arc)>=Math.PI*.70;
+   }
+  }
+  thrustInput=input;
+  pendingThrustReach=input==='pad'?padSwordReach():(moonwalking||moonwalkTurnaround?0:keyboardSwordReach());
+  if(moonwalkTurnaround||moonwalking||(swing&&swordAction.glideCut)){
+   pendingCut=false;
+   if(!swing&&!guardStep.phase&&!heroToolBusy()&&!benchRest&&!yardTalk)beginSwordCut(0,false,false,true,pendingThrustReach);
+   return;
+  }
+  if(guardStep.phase===1&&(guardStep.kind==='hop'||guardStep.kind==='flip')){
+   if(guardStep.duration-guardStep.time<=.10)guardStep.cutOnLanding=true;
+  }else{
+   pendingCut=elapsed+.31;
+   const neutral=(input!=='pad'||Math.hypot(gameKeyboard.padX,gameKeyboard.padZ)<.43)&&
+    !['w','a','s','d','arrowup','arrowleft','arrowdown','arrowright'].some(k=>keys.has(k));
+   if(neutral&&canChargeSword()&&!guardStep.phase&&!pendingThrustReach)
+    lateThrustUntil=performance.now()+100;
+  }
+  return;
+}
 screenEl.addEventListener('auxclick',event=>{if(event.button===1&&fieldMouseActive(event))event.preventDefault()});
 function requestTargetLock(){
  mouseOwnsLock=false;
- if(!ferry?.passenger&&!isPinned())toggleCombatLock();
+ if(ferry?.passenger||isPinned())return;
+ toggleCombatLock();
+ if(targetLocked)surveyLook=null;
 }
 function releaseMouseButton(button){
  if(button===shieldButton()){
@@ -244,43 +393,66 @@ function releaseMouseButton(button){
   if(targetLocked)releaseCombatLock();mouseOwnsLock=false;
  }
 }
-window.addEventListener('mouseup',event=>releaseMouseButton(event.button));
+window.addEventListener('mouseup',event=>{
+ if(event.button===0)releaseSwordCharge('mouse');
+ else releaseMouseButton(event.button);
+});
 window.addEventListener('mousemove',event=>{
  if(!(event.buttons&2))releaseMouseButton(2);
  if(!(event.buttons&4))releaseMouseButton(1);
 });
-screenEl.addEventListener('pointercancel',clearMouseGuardAndHold);
+screenEl.addEventListener('pointercancel',()=>{clearMouseGuardAndHold();clearSwordCharge()});
 screenEl.addEventListener('contextmenu',event=>{if(fieldMouseActive(event))event.preventDefault()});
-function strike(){
- if(heroToolBusy())return;
+function strike(link=false){
+ if(heroToolBusy()||benchRest||yardTalk)return;
  // A retreating cut spends the existing glide and commits to normal sword recovery.
- beginSwordCut(moonwalking&&!targetLocked&&!shieldHeld()?locomotion.speed:0);
+ beginSwordCut(moonwalking&&!targetLocked&&!shieldHeld()?locomotion.speed:0,link,false,false,pendingThrustReach);
 }
 function pause(){
  if(overlay)return;
  showMenu('pause','Paused','Resume','');
- const bindings=[['WASD / arrows','Move'],['Space','Act / roll'],['E','Examine / talk'],['L click','Sword'],[mouseOptions.swap?'M click / F':'R click / F','Shield'],[mouseOptions.swap?'R click / Z':'M click / Z','Target lock'],['X','Evade'],['Shift','Walk + shield'],['V','Look around']];
- if(phase==='desert'||phase==='relay'){
+ const bindings=[['WASD / arrows','Move'],['Space','Act / roll'],['E','Examine / talk'],['L click','Sword / hold for spin'],[mouseOptions.swap?'M click / F':'R click / F','Shield'],[mouseOptions.swap?'R click / Z':'M click / Z','Target lock'],['X / G','Evade / instant spin'],['Shift','Walk + shield'],['V','Look around']];
+ if(phase==='desert'||phase==='pyramid'){
   bindings[0]=['WASD / arrows','Move'];
   bindings.push(['Q / R','Turn / shield pivot'],['C','Recenter']);
   if(phase==='desert')bindings.push(['M','Field map']);
  }
- for(const [key,action] of bindings){
+ const padBindings=fieldPad.usingPad()?[
+  ['Stick / D-pad','Move'],[fieldPad.cap('a'),'Act / evade'],
+  [fieldPad.cap('b'),'Sword / hold for spin'],[fieldPad.cap('shield'),'Guard'],
+  [fieldPad.cap('lock'),'Target lock'],[fieldPad.cap('downC'),'Recenter'],
+  [fieldPad.cap('leftC')+' / '+fieldPad.cap('rightC'),'Turn view'],[fieldPad.cap('upC'),'Look around'],
+  [fieldPad.cap('map'),equippedItem()],[fieldPad.cap('start'),'Resume']
+ ]:bindings;
+ for(const [key,action] of padBindings){
   const row=document.createElement('span'),binding=document.createElement('b');
   row.className='binding';binding.textContent=key;row.append(binding,action);$('keys').append(row);
  }
 }
 window.addEventListener('blur',()=>{gameKeyboard.clear();pendingCut=false;pendingEvade=false;keys.clear();resetOrbit();pause()});
-window.addEventListener('keydown',e=>{
+function fieldKeyDown(e){
+ if(!e.code?.startsWith('FieldPad-'))fieldPad.keyboardInput();
+ if(fieldPad.settingUp()){
+  if(e.key==='Escape'){e.preventDefault();fieldPad.cancelSetup()}
+  return;
+ }
  const key=gameKeyboard.edge(e,true);if(key===null)return;
  const k=key.toLowerCase();
  if([' ','arrowup','arrowdown','arrowleft','arrowright','enter'].includes(k))e.preventDefault();
  if(e.repeat)return;
+ if(!overlay&&k===' '&&isPinned()){
+  hopper.escape+=.25;hopper.pushPulse=1;
+  pendingEvade=false;
+  if(hopper.escape>=1)springBack(3.4,1.6);
+  return;
+ }
  if(!overlay&&benchRest&&['e','escape',' ','w','a','s','d','arrowup','arrowdown','arrowleft','arrowright'].includes(k)){
   leaveBrakeBench();if(['e','escape',' '].includes(k)){e.preventDefault();return}
  }
- if(!overlay&&yardTalk&&['e','enter','escape',' '].includes(k)){
-  e.preventDefault();if(k==='e'||k==='enter'||k===' ')turnTalkPage();else closeYardTalk();return;
+ if(!overlay&&yardTalk){
+  if(k==='escape'){e.preventDefault();closeYardTalk()}
+  if(['e','enter',' '].includes(k)){e.preventDefault();turnTalkPage()}
+  return;
  }
  if(overlay==='intake-photo'){if(['e','escape','enter',' '].includes(k)){e.preventDefault();putAwayPhoto()}return}
  if(overlay==='chart'){
@@ -297,6 +469,7 @@ window.addEventListener('keydown',e=>{
   choices[(i+(k==='arrowup'?-1:1)+choices.length)%choices.length].focus();return;
  }
  if(!overlay&&surveyLook){
+  if(k==='z'){requestTargetLock();return}
   if(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright','q','r'].includes(k)){keys.add(k);return}
   surveyLook=null;keys.clear();
   if(k!=='escape')return;
@@ -312,28 +485,69 @@ window.addEventListener('keydown',e=>{
  if(overlay){if(k==='enter'&&document.activeElement===$('sound')){$('sound').click();return}if(k==='enter'&&$('menu').contains(document.activeElement)&&document.activeElement.tagName==='BUTTON'){document.activeElement.click();return}if(k==='enter'||((overlay==='pause'||overlay==='mouse')&&k==='escape'))play();return}
  if(k==='escape')return pause();
  if(['q','r','c'].includes(k))beginOrbit(k);
+ if(k==='g'){
+  if(canChargeSword()&&!swordStowed)requestSpin(1,1);
+  else if(swordStowed&&canChargeSword())setSwordStowed(false);
+  return;
+ }
  if(k==='i'){useEquippedItem();return}
+
+ if((k===' '||k==='e')&&targetLocked&&guardTarget?.attention){
+  const selected=lockedInteraction();
+  if(selected&&!isPinned()&&!heroToolBusy()&&!guardStep.phase)selected.fn();
+  return;
+ }
+ if(k===' '&&jumpSwordChord()){e.preventDefault();beginJumpCut();return}
  if((k===' '||k==='e')&&action&&!isPinned()&&!heroToolBusy()&&!guardStep.phase){action.fn();return}
- if(k==='z')requestTargetLock();
+ if(k===' '&&canPutAway()){setSwordStowed(true);pendingEvade=false;return}
+ if(k==='w'||k==='arrowup'){
+  if(!keyboardForward())
+   forwardKeyAt=['a','s','d','arrowleft','arrowdown','arrowright'].some(key=>keys.has(key))?-Infinity:performance.now();
+  queueForwardFlipTap();
+ }
+ if(k==='z'){requestTargetLock();return}
  if(k==='shift'||k==='f')tryGlideLanding();
  if(k==='x'||(k===' '&&!isPinned())){
+  if((moonwalkTurnaround&&moonwalkDirectionsOpposed())||(moonwalkSide&&lateralKeysOpposed())||padMoonwalk.state==='center'||padMoonwalk.state==='planted')return;
   const step=guardStep;
   if(step.phase!==1||(step.kind!=='roll'&&step.duration-step.time<=.10)){
-   pendingEvade={key:k,pressed:e.timeStamp,short:false};
+   pendingEvade={key:k,pressed:e.timeStamp,short:false,moonwalk:moonwalking,cutUntil:swing?elapsed+.18:0};
+   if(moonwalkTurnaround){
+    pendingEvade.danceDirection=moonwalkTravel||Math.sign(gameKeyboard.movement(keys).z);
+    pendingEvade.danceBearing=moonwalkLine;
+    pendingEvade.danceView=moonwalkView;
+   }
   }
  }
  keys.add(k);
-});window.addEventListener('keyup',e=>{const key=gameKeyboard.edge(e,false);if(key===null)return;const k=key.toLowerCase();keys.delete(k);pivotKeys.delete(k);
+ if(['a','d','arrowleft','arrowright'].includes(k)&&lateralKeysOpposed())plantLateralMoonwalk();
+ if(moonwalkDirectionsOpposed()&&(k==='w'||k==='arrowup'||(moonwalkTurnaround&&(k==='s'||k==='arrowdown'))))
+  stopMoonwalkForReverse();
+}
+function queueForwardFlipTap(){
+ if(targetLocked||shieldHeld())return;
+  const flip=guardStep.phase===1&&guardStep.kind==='flip'&&guardStep.time<=.125?guardStep:null;
+  if(flip?.press&&(flip.moonwalk||(!keys.has('s')&&!keys.has('arrowdown'))))flip.press.forwardTap=true;
+  else if(pendingEvade?.moonwalk)pendingEvade.forwardTap=true;
+}
+function fieldKeyUp(e){const key=gameKeyboard.edge(e,false);if(key===null)return;const k=key.toLowerCase();keys.delete(k);pivotKeys.delete(k);
  const press=pendingEvade||guardStep.press;
  if(press&&press.key===k&&e.timeStamp-press.pressed<=80)press.short=true;
- const axis=gameKeyboard.movement(keys);if(!axis.x&&!axis.z)strideBearing=null});
+ const axis=gameKeyboard.movement(keys);
+ const lateralEvade=guardStep.phase&&guardStep.moonwalk&&(guardStep.kind==='cartwheel'||guardStep.kind==='hop');
+ const sidePlant=lateralKeysOpposed();
+ if((k==='s'||k==='arrowdown')&&moonwalking&&!moonwalkSide&&(axis.x||sidePlant)&&!axis.z&&!moonwalkDirectionsOpposed()&&(!guardStep.phase||lateralEvade)&&(!swing||swordAction.glideCut)){
+  beginLateralMoonwalk(Math.sign(axis.x)||guardStep.side||1,sidePlant,lateralEvade);
+ }
+ if(!axis.x&&!axis.z)strideBearing=null}
+window.addEventListener('keydown',fieldKeyDown);window.addEventListener('keyup',fieldKeyUp);
 function canWalk(x,z,vaultBody=null){
  if(phase==='lift'&&!liftFloorAllows(x,z))return false;
  if(phase==='intake'&&!intakeFloorAllows(x,z))return false;
- const bounds={relay:[8,-8,8],crypt:[4.8,-8.7,8.2]}[phase];
+ const bounds={pyramid:[8,-8,8],crypt:[4.8,-8.7,8.2]}[phase]||fixture?.bounds[phase];
  if(bounds&&(Math.abs(x)>bounds[0]||z<bounds[1]||z>bounds[2]))return false;
- if(phase==='desert'&&(lakeDistance(x,z)<.74||raceBlocks(x,z)))return false;
- if(phase==='relay'&&!onRelayFloor(x,z))return false;
+ if(phase==='desert'&&lakeDistance(x,z)<.74)return false;
+ if(phase==='pyramid'&&!onStair(x,z))return false;
  return !obstacles.some(o=>{
  if(o===vaultBody)return false;
  const dx=x-o.x,dz=z-o.z;
@@ -347,11 +561,15 @@ function stepHero(dt,x,z,running,cornerSpeed=1,holdFacing=false){
  if(m.actor!==hero){m.actor=hero;m.speed=0;m.dx=m.dz=0}
  if(isPinned()||(phase==='desert'&&ferry?.passenger)){m.speed=0;return}
  if(heroToolBusy()||benchRest){m.speed=0;return}
+ if(!swing&&swordCharge.time>=.18&&!guardStep.phase){m.speed=0;return}
  const guard=guarding();
- if(stepCombatMovement(dt,m))return;
- const top=moonwalking?2.8:guard?2.2:(targetLocked||holdFacing)?4.1:running?(phase==='desert'?10:7):5;
+ if(stepCombatMovement(dt,m,x,z))return;
+ const top=moonwalking?(manualGlide.active?manualGlide.speed:2.8):guard?2.2:(targetLocked||holdFacing)?4.1:running?(phase==='desert'?10:7):5;
  if(input){
   x/=input;z/=input;
+  if(manualGlide.launch){
+   m.speed=manualGlide.launch;m.dx=x;m.dz=z;manualGlide.launch=0;
+  }
   if(m.dx*x+m.dz*z<-.35)m.speed=Math.min(m.speed,3.6);
   const angle=Math.atan2(-x,-z),turn=arcDelta(angle,hero.rotation.y);
   if(!guard&&!targetLocked&&!holdFacing&&!moonwalking){
@@ -365,14 +583,30 @@ function stepHero(dt,x,z,running,cornerSpeed=1,holdFacing=false){
  const rollingOut=guardStep.kind==='roll'&&guardStep.phase===2&&input&&!guard&&m.speed>goal;
  m.speed=rollingOut?Math.max(goal,old-22*dt):window.fieldKernels?.accelerate(old,goal,dt)??
   (old+Math.sign(delta)*Math.min(Math.abs(delta),dt*(delta>0?(old<5?40:27):80)));
- const stride=(old+m.speed)*.5*dt;
+ let stride=(old+m.speed)*.5*dt;
  if(targetLocked&&guardTarget){
   // Stop forward travel at contact without suppressing the sideways part of a diagonal.
   const dx=guardTarget.x-p.x,dz=guardTarget.z-p.z,range=Math.hypot(dx,dz);
+  if(moonwalkSide&&input&&stride>0&&range>.18){
+   // Walk the arc in collision-sized pieces so repeated laps keep their radius.
+   const start=Math.atan2(-dx,-dz),turn=moonwalkSide*stride/range;
+   const steps=Math.ceil(stride/.12);
+   for(let i=1;i<=steps;i++){
+    const angle=start+turn*i/steps;
+    const cx=guardTarget.x+range*Math.sin(angle),cz=guardTarget.z+range*Math.cos(angle);
+    if(!canWalk(cx,cz)){m.speed=0;break}
+    p.x=cx;p.z=cz;
+    moonwalkLine=angle;m.dx=moonwalkSide*Math.cos(angle);m.dz=-moonwalkSide*Math.sin(angle);
+   }
+   return;
+  }
   if(range>.001&&stride>0){
    const nx=dx/range,nz=dz/range;
    const excess=Math.max(0,m.dx*nx+m.dz*nz-Math.max(0,range-.68)/stride);
-   if(excess){m.dx-=nx*excess;m.dz-=nz*excess}
+   if(excess){
+    if(moonwalkTurnaround||moonwalkSide)stride=Math.max(0,range-.68)/(m.dx*nx+m.dz*nz);
+    else {m.dx-=nx*excess;m.dz-=nz*excess}
+   }
   }
  }
  if(!stride)return;
@@ -383,12 +617,159 @@ function stepHero(dt,x,z,running,cornerSpeed=1,holdFacing=false){
   if(canWalk(p.x,cz))p.z=cz;
  }
 }
+function lateralKeysOpposed(){
+ return (keys.has('a')||keys.has('arrowleft'))&&(keys.has('d')||keys.has('arrowright'));
+}
+function plantLateralMoonwalk(){
+ const step=guardStep;
+ if(!moonwalkSide){
+  if(!step.phase||!step.moonwalk||(step.kind!=='cartwheel'&&step.kind!=='hop'))return;
+  moonwalkSide=step.side;moonwalkLine=step.lateralBearing;moonwalkView=visibleCameraBearing();
+  moonwalkTurnaround=false;recenterYaw=null;moonwalkYawLag=0;
+ }
+ moonwalkSideReversal=true;gameKeyboard.resetStick();locomotion.speed=0;
+}
+function beginLateralMoonwalk(side,planted,lateralEvade=false){
+ moonwalkSide=side;moonwalkSideReversal=planted;
+ if(lateralEvade)moonwalkLine=guardStep.lateralBearing;
+ else if(!targetLocked||!moonwalkTurnaround)moonwalkLine=hero.rotation.y;
+ moonwalkView=visibleCameraBearing();
+ moonwalkTurnaround=false;recenterYaw=null;moonwalkYawLag=0;gameKeyboard.stickZ=0;
+}
+function moonwalkDirectionsOpposed(){
+ return (keys.has('w')||keys.has('arrowup'))&&(keys.has('s')||keys.has('arrowdown'));
+}
+function stopMoonwalkForReverse(){
+ const recoveringDance=guardStep.phase===2&&guardStep.danceDirection;
+ if(!(moonwalking||shieldBackwalk||shieldHeld()||targetLocked)||isPinned()||heroToolBusy()||benchRest||ferry?.passenger||(guardStep.phase&&!recoveringDance)||swing)return;
+ if(!moonwalkTurnaround){
+  const bearing=targetLocked&&guardTarget?lockedMovementBearing():hero.rotation.y;
+  const reverseSpeed=locomotion.speed*(locomotion.dx*Math.sin(bearing)+locomotion.dz*Math.cos(bearing));
+  if(reverseSpeed<1.0)return;
+  moonwalkLine=Math.atan2(locomotion.dx,locomotion.dz);
+  moonwalkView=visibleCameraBearing();
+  moonwalkTurnaround=true;
+  recenterYaw=null;moonwalkYawLag=0;
+ }
+ if(targetLocked&&guardTarget)moonwalkLine=lockedMovementBearing();
+ moonwalkTravel=0;locomotion.speed=0;gameKeyboard.stickZ=0;
+}
+const padMoonwalk={axis:null,state:null,until:0,dwell:0,guard:false,z:0};
+const manualGlide={active:false,armedFor:0,lean:0,time:0,speed:2.8,carry:0,carryDirection:0,carryUntil:0,launch:0,scuff:0};
+function resetPadMoonwalk(){
+ Object.assign(padMoonwalk,{axis:null,state:null,guard:false,z:0});
+ Object.assign(manualGlide,{active:false,armedFor:0,lean:0,carry:0,launch:0,scuff:0});
+}
+function updatePadMoonwalk(dt,direction){
+ const pad=gameKeyboard.controllerMotion(direction),g=padMoonwalk;
+ if(!pad||surveyLook||swing||guardStep.phase||isPinned()||heroToolBusy()||benchRest||ferry?.passenger){
+  resetPadMoonwalk();return;
+ }
+ const guard=shieldHeld(),neutral=Math.hypot(pad.x,pad.z)<=.17;
+ if(!guard&&!g.guard&&moonwalking&&!moonwalkSide&&!moonwalkTurnaround&&
+    g.z>.37&&Math.abs(pad.z)<=.17&&Math.abs(pad.x)>.56)beginLateralMoonwalk(Math.sign(pad.x),false);
+ if(!guard){
+  g.axis=null;g.state=null;
+ }else if(!g.guard&&moonwalking&&(moonwalkSide||moonwalkTurnaround||g.z>.37)){
+  g.axis=moonwalkSide?'x':'z';g.state='approach';g.until=elapsed+.24;
+ }
+ g.z=pad.z;g.guard=guard;
+ if(!g.axis)return;
+ if(g.state==='travel'){
+  if(!(g.axis==='x'?moonwalkSide:moonwalkTurnaround)){g.axis=null;g.state=null;return}
+  if(!neutral)return;
+  g.state='approach';g.until=elapsed+.24;
+ }
+ if(g.state==='approach'){
+  if(elapsed>g.until){g.axis=null;g.state=null;return}
+  if(!neutral)return;
+  manualGlide.carry=0;
+  if(g.axis==='z'&&manualGlide.active&&Math.abs(manualGlide.lean)<.44){
+   manualGlide.carry=locomotion.speed;
+   manualGlide.carryDirection=moonwalkTurnaround?moonwalkTravel:1;
+   manualGlide.carryUntil=elapsed+.40;
+  }
+  // Enter the existing planted stance before the ordinary zero-input exit.
+  if(g.axis==='x')plantLateralMoonwalk();
+  else stopMoonwalkForReverse();
+  if(!(g.axis==='x'?moonwalkSide:moonwalkTurnaround)){g.axis=null;g.state=null;return}
+  g.state='center';g.dwell=0;
+ }
+ if(g.state==='center'){
+  if(neutral){
+   g.dwell+=dt;
+   if(g.dwell>=.075)g.state='planted';
+  }else{
+   if(g.axis==='x'){moonwalkSide=0;moonwalkSideReversal=false}
+   else moonwalkTurnaround=false;
+   g.axis=null;g.state=null;
+  }
+  return;
+ }
+ if(g.state==='planted'&&Math.abs(pad[g.axis])>=.42){
+  g.state='travel';
+  if(g.axis==='z'&&gameKeyboard.padActive&&pad.z*manualGlide.carryDirection<=-.65&&
+     elapsed<=manualGlide.carryUntil&&manualGlide.carry>3.1){
+   manualGlide.active=true;manualGlide.lean*=.42;manualGlide.time=0;
+   manualGlide.launch=manualGlide.carry*.90;
+  }
+  manualGlide.carry=0;
+ }
+}
+function balanceMoonwalk(dt,x,z){
+ const glide=manualGlide;
+ glide.scuff*=Math.exp(-dt*11);
+ if(!moonwalking||moonwalkSide||guardStep.phase||swing||surveyLook||
+    !gameKeyboard.padActive||Math.abs(z)<.43){
+  glide.active=false;glide.armedFor=0;glide.launch=0;return;
+ }
+ if(!glide.active){
+  // Ease into the regular glide first, then push through the rest of the stick.
+  if(z>=.48&&z<=.79&&Math.abs(x)<.35)glide.armedFor+=dt;
+  else if(z>=.88&&glide.armedFor>=.10){
+   glide.active=true;glide.lean=.16;glide.time=0;glide.armedFor=0;
+  }else if(z<.48||Math.abs(x)>=.35)glide.armedFor=0;
+ }
+ if(!glide.active)return;
+ glide.time+=dt;
+ const drift=.40*Math.cos(glide.time*2.15)+.19*Math.sin(glide.time*4.27);
+ glide.lean+=dt*(glide.lean*.87+drift+x*2.25);
+ glide.speed=5.3-1.35*Math.abs(glide.lean)-1.2*Math.max(0,Math.abs(x)-.3);
+ if(Math.abs(glide.lean)<1)return;
+ glide.active=false;glide.scuff=Math.sign(glide.lean);
+ locomotion.speed=Math.min(locomotion.speed,2.8);
+ if(audio)playFoley('heel',audio.currentTime,133,.29);
+}
 function move(dt){
+ tickSwordCharge(dt);
+ if(performance.now()<=lateThrustUntil&&(thrustInput==='pad'?padSwordReach():keyboardSwordReach())===1.05){
+  if(pendingCut)pendingThrustReach=1.05;
+  else if(swing&&swordAction.time<swordTiming.ready&&!swordAction.hit&&!swordAction.blocked&&
+          !swordAction.spin&&!swordAction.jump&&!swordAction.sliding&&!swordAction.glideCut)
+   setSwordReach(1.05);
+  lateThrustUntil=-Infinity;
+ }
  if(pendingCut){
-  if(!swing){pendingCut=false;strike()}
-  else if(swordAction.time<swordTiming.end-.12)pendingCut=false;
+  if(elapsed>pendingCut)pendingCut=false;
+  else if(!swing){pendingCut=false;strike()}
+  else if(!swordAction.spin&&!swordAction.returnCut&&!swordAction.jump&&!swordAction.sliding&&!swordAction.blocked&&!swordAction.hold&&
+          swordAction.time>=swordTiming.recover+.012){
+   pendingCut=false;strike(true);
+  }
  }
  let {x,z}=gameKeyboard.movement(keys);
+ updatePadMoonwalk(dt,{x,z});
+ const padPlant=padMoonwalk.state==='center'||padMoonwalk.state==='planted';
+ if(padPlant){x=0;z=0}
+ if(canChargeSword()&&!guardStep.phase){
+  // A thumb can finish the last quadrant just after the sword button goes down.
+  if(!swordCharge.input||swordCharge.finishCircle&&swordCharge.time<.16){
+   trackSpinGesture(x,z);
+   if(swordCharge.input&&elapsed<=spinGesture.readyUntil){
+    clearSwordCharge();requestSpin(1,spinGesture.direction);resetSpinGesture();
+   }
+  }
+ }
  if(surveyLook){
   if(isPinned()||targetLocked)surveyLook=null;
   else{
@@ -397,13 +778,39 @@ function move(dt){
    x=0;z=0;
   }
  }
- const holdFacing=(keys.has('w')||keys.has('arrowup'))&&(keys.has('s')||keys.has('arrowdown'));
- const keepGlide=moonwalking&&(!guardStep.phase||guardStep.kind==='flip');
- const backwalk=z>0&&(!x||moonwalking)&&!targetLocked&&!swing&&(keepGlide||(!pendingEvade&&!guardStep.phase))&&!isPinned()&&!heroToolBusy()&&!benchRest&&!ferry?.passenger;
- if(!backwalk||shieldHeld())moonwalking=false;
- else if(shieldBackwalk)moonwalking=true;
+ const holdFacing=moonwalkDirectionsOpposed()||padPlant&&padMoonwalk.axis==='z';
+ if(holdFacing&&moonwalkTurnaround&&moonwalkTravel&&guardStep.phase===2&&guardStep.danceDirection)
+  stopMoonwalkForReverse();
+ const couldMoonwalk=!shieldHeld()&&!targetLocked&&!isPinned()&&!heroToolBusy()&&!benchRest&&!ferry?.passenger;
+ // Once the glide has its line, the movement keys alone sustain it.
+ const ordinarySwing=swing&&!swordAction.glideCut;
+ const keepsReverse=!isPinned()&&!heroToolBusy()&&!benchRest&&!ferry?.passenger;
+ if(moonwalkSide){
+  const planted=moonwalkSideReversal&&(lateralKeysOpposed()||padPlant&&padMoonwalk.axis==='x');
+  if((!x&&!planted)||(!moonwalkSideReversal&&(Math.sign(x)!==moonwalkSide||z))||holdFacing||!keepsReverse||(!targetLocked&&shieldHeld()&&padMoonwalk.axis!=='x')||ordinarySwing||surveyLook){
+   moonwalkSide=0;moonwalkSideReversal=false;
+  }else{
+   z=0;gameKeyboard.stickZ=0;
+   if(planted){gameKeyboard.stickX=0;locomotion.speed=0}
+   else moonwalkSide=Math.sign(x);
+  }
+ }
+ if(moonwalkTurnaround){
+  const direction=Math.sign(z);
+  if(!keepsReverse||(!holdFacing&&(!direction||(moonwalkTravel&&direction!==moonwalkTravel)))){
+   moonwalkTurnaround=false;
+   if(!z)locomotion.speed=0;
+  }else if(!holdFacing)moonwalkTravel=direction;
+ }
+ const moonEvade=guardStep.phase!==0&&guardStep.moonwalk;
+ const keepGlide=moonwalking&&(!guardStep.phase||moonEvade);
+ const backwalk=z>0&&(!x||moonwalking||gameKeyboard.padActive&&Math.abs(x)<z*.28)&&!targetLocked&&!ordinarySwing&&(keepGlide||(!pendingEvade&&!guardStep.phase))&&!isPinned()&&!heroToolBusy()&&!benchRest&&!ferry?.passenger;
+ if(moonwalkTurnaround||moonwalkSide)moonwalking=true;
+ else if((!backwalk&&!moonEvade)||(!couldMoonwalk&&!padMoonwalk.axis))moonwalking=false;
+ else if(shieldBackwalk||moonEvade)moonwalking=true;
  shieldBackwalk=backwalk&&guarding();
  updateCombatFacing(dt);
+ balanceMoonwalk(dt,x,z);
  if(!surveyLook)advanceOrbit(dt,x,z);
  const p=hero.position;
  const running=!keys.has('shift')&&!guarding()&&!isPinned();
@@ -412,24 +819,36 @@ function move(dt){
  {
   let heading=targetLocked?lockedMovementBearing():(guarding()||holdFacing||moonwalking)?hero.rotation.y:movementBearing(x,z);
   if(guarding()||holdFacing)strideBearing=null;
-  const steerRun=z<0&&fieldSteering()&&!targetLocked&&!shieldHeld()&&!swing&&!guardStep.phase;
-  if(pendingEvade&&guardStep.phase!==1){
+  const steerRun=z<0&&!gameKeyboard.padActive&&!moonwalkTurnaround&&fieldSteering()&&!targetLocked&&!shieldHeld()&&!swing&&(!guardStep.phase||guardStep.kind==='roll');
+  if(pendingEvade?.cutUntil&&elapsed>pendingEvade.cutUntil)pendingEvade=false;
+  if(pendingEvade&&swing&&!swordAction.jump&&!swordAction.blocked&&!swordAction.hold&&swordAction.time>=swordTiming.recover+.054){
+   swing=0;sweptWorld=null;pendingCut=false;
+  }
+  if(pendingEvade&&!swing&&guardStep.phase!==1){
    const chained=(guardStep.phase===2&&guardStep.kind!=='roll')||guardStep.phase===3;
    if(chained)guardStep.phase=0;
    if(!guardStep.phase){
     const press=pendingEvade;pendingEvade=false;
-    beginEvade(steerRun?0:x,z,heading,holdFacing,press);
+    const side=gameKeyboard.padActive&&Math.abs(x)<Math.abs(z)*.38?0:x;
+    beginEvade(steerRun&&!press.moonwalk?0:side,z,heading,holdFacing,press);
    }
   }
   const lateralKey=x;
+  if(moonwalkTurnaround){x=0;gameKeyboard.stickX=0}
   if(holdFacing)gameKeyboard.stickZ=0;
   if(!x&&!z)gameKeyboard.resetStick();
   ({x,z}=gameKeyboard.travel(x,z,dt,moonwalking?4:8));
   if(!moonwalking)moonwalkYawLag=0;
-  if(moonwalking&&guardStep.phase!==1){
+  if(moonwalkSide){
+   if(targetLocked&&guardTarget)moonwalkLine=lockedMovementBearing();
+   heading=moonwalkLine;z=0;
+  }else if(moonwalkTurnaround){
+   heading=moonwalkLine;
+  }else if(moonwalking&&guardStep.phase!==1){
    // Steer the retreat with the rear of the hero leading the turn.
    const stick=gameKeyboard.stickX;
-   const steer=stick*(.55+.45*Math.abs(stick));
+   const steering=manualGlide.active?Math.sign(stick)*Math.max(0,Math.abs(stick)-.27):stick;
+   const steer=steering*(.55+.45*Math.abs(steering));
    z=gameKeyboard.stickZ;
    const yawStep=steer*z*.85*dt;
    heading+=yawStep;
@@ -437,13 +856,14 @@ function move(dt){
    hero.rotation.y=heading;
    x=.12*steer;
   }
-  if(steerRun&&!guardStep.phase){
+  if(steerRun){
    // Preserve fine onset, but a released key cannot add another degree of steering.
    const lateral=Math.sign(gameKeyboard.stickX)===Math.sign(lateralKey)?gameKeyboard.stickX:0;
-   const yawStep=-lateral*1.4*dt;
+   const turnWeight=guardStep.phase===1?blendAt(guardStep.time/guardStep.duration,.42,.92):1;
+   const yawStep=-lateral*1.4*dt*turnWeight;
    heading+=yawStep;
    cornerSpeed=1-.24*Math.abs(lateral);
-   if(followHeading&&!keys.has('q')&&!keys.has('r')&&recenterYaw===null){
+   if(followHeading&&guardStep.phase!==1&&!keys.has('q')&&!keys.has('r')&&recenterYaw===null){
     // Carry the view through the same arc. Ease away any initial framing offset.
     viewAngle+=yawStep;
     const error=arcDelta(heading,viewAngle);
@@ -461,16 +881,17 @@ function move(dt){
  hero.position.y=phase==='intake'?intakeWalkingHeight(p.x,p.z):phase==='lift'?liftFloorHeight(p.x,p.z):0;advanceCombat(dt);
  animateHero(dt,Math.hypot(p.x-oldX,p.z-oldZ),running);
  if(phase==='desert'){
-  updatePassage(dt,oldX,oldZ);updateBasin(dt);
+  updatePassage(dt,oldX,oldZ);tickAqueductRoute(oldX,oldZ);updateBasin(dt);
  }
  applyHeroTool(dt);poseBenchRest(dt);resolveSwordContact();
  if(phase==='desert'){
-  updateInlandRoad(dt);tickQuarry(dt);updateFreightKitchen(dt);tickFreightSurvey(dt);chartCartRuts(p,dt);tickYardTalk();
+  updateInlandRoad(dt);tickQuarry(dt);tickSettlements(dt);updateFreightKitchen(dt);tickFreightSurvey(dt);chartCartRuts(p,dt);tickYardTalk(dt);
   tickDirector(dt,oldX,oldZ);tickFreightMemory(dt,oldX,oldZ);updateHopper(dt);
   stepAtSill(dt,!ferry?.passenger&&(p.x!==oldX||p.z!==oldZ));
   brushGrass(dt,oldX,oldZ);cutGrass(dt);
  }
- if(phase==='relay')updateRelay();
+ if(phase==='pyramid')updateStair();
+ fixture?.tick(dt);
  // A hidden or inaccessible prompt must not eat the interaction beside it.
  let nearest=Infinity,hint='';action=null;
  for(const t of targets){
@@ -480,9 +901,16 @@ function move(dt){
   if(label){action=t;hint=label;nearest=dist}
  }
 
- hint=(phase==='lift'?(hint||liftCreatureHint()):combatHint())||hint;
+ hint=(phase==='lift'?(hint||liftCreatureHint()):combatHint())||fixture?.hint()||hint;
+ if(targetLocked&&guardTarget?.attention){action=lockedInteraction();hint=action?friendlyLabel(action):''}
  if(benchRest)hint='E · Stand up';
- $('hint').textContent=hint.replaceAll('E ·','Space ·');$('hint').hidden=!hint;
+ hint=hint.replaceAll('E ·','Space ·');
+ if(fieldPad.usingPad()){
+  const caps={Space:'a',Click:'b',Z:'lock',F:'shield'};
+  hint=hint.replace(/\b(Space|Click|Z|F)(?= ·)/g,key=>fieldPad.cap(caps[key]))
+   .replaceAll('Q / R ·',fieldPad.cap('leftC')+' / '+fieldPad.cap('rightC')+' ·');
+ }
+ $('hint').textContent=hint;$('hint').hidden=!hint;
 }
 function resize(){
  frameBounds=screenEl.getBoundingClientRect();
@@ -583,12 +1011,15 @@ function titleLanding(){
   }`});
  const water=new THREE.Mesh(plane,titleWater);water.rotation.x=-Math.PI/2;water.renderOrder=2;water.userData.titleMaterial=titleWater;world.add(water);
 }
-window.addEventListener('resize',resize);resize();titleLanding();
+window.addEventListener('resize',resize);resize();titleLanding();fixture?.title();
 function frame(now){
+ fieldPad.poll();
  requestAnimationFrame(frame);const dt=THREE.MathUtils.clamp((now-last)/1000,0,.05);last=now;
  if(!overlay||overlay==='title')elapsed+=dt;
  if(overlay==='intake-photo')updateFerry(dt);
- if(!overlay){move(dt);messageTime-=dt;if(messageTime<=0)$('notice').textContent=''}
+ if(!overlay&&!fieldPad.settingUp()){advanceFieldTime(dt);move(dt);messageTime-=dt;if(messageTime<=0)$('notice').textContent=''}
+ updateBorderCaption();
+ inputTrace.update(now);
  if(phase==='title'){
  titleSkiff.position.y=.035*Math.sin(elapsed*.71);titleSkiff.rotation.z=.015*Math.sin(elapsed*.84);
  titleWater.uniforms.time.value=elapsed;
@@ -601,21 +1032,26 @@ function frame(now){
  }else if(phase==='lift'){liftCamera(dt);
  }else if(phase==='intake'){intakeCamera();
  }else if(phase==='desert'){fieldView(dt);camera.updateMatrixWorld();evaluationFrame(dt);
- }else if(phase==='relay'){
+ }else if(phase==='pyramid'){
  const p=hero.position, d=7;
  camera.position.set(p.x+Math.sin(viewAngle)*d,p.y+4.5,p.z+Math.cos(viewAngle)*d);
  camera.lookAt(p.x-Math.sin(viewAngle)*3,p.y+1.35,p.z-Math.cos(viewAngle)*3);
 
- }else{
+ }else if(!fixture?.cameraView()){
  const p=hero.position;
  camera.position.set(p.x*.89,8.4,p.z+6.8);camera.lookAt(p.x*.91,.95,p.z-3.2);
+ }
+ if(moonwalkSide&&!targetLocked&&phase!=='desert'){
+  camera.rotateOnWorldAxis(camera.up,arcDelta(moonwalkView,visibleCameraBearing()));
  }
  if(phase==='desert')facePoolFlames();
  flames.forEach((f,i)=>{f.material=flameFrames[(Math.floor(elapsed*8)+i)%4]});
  if(audio){
+ updateQuarryTrolleySounds();
  updateMusic();
  let gain=0;if(!overlay&&soundOn){
- if(phase==='relay')gain=.043;
+ gain=fixture?.moan()||0;
+ if(phase==='pyramid')gain=.043;
  if(phase==='desert')gain=returningMoan();
  }
  volume.gain.setTargetAtTime(gain*(.75+.2*Math.sin(elapsed*1.15)),audio.currentTime,.08);

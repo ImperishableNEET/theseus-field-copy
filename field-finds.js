@@ -134,6 +134,6 @@ function soundWell(s){
  const signal=audio.createOscillator(),gain=audio.createGain(),when=audio.currentTime+delay;
  signal.type='sine';signal.frequency.setValueAtTime(435,when);signal.frequency.exponentialRampToValueAtTime(162,when+.12);
  gain.gain.setValueAtTime(.042,when);gain.gain.exponentialRampToValueAtTime(.0001,when+.18);
- signal.connect(gain).connect(audio.destination);signal.start(when);signal.stop(when+.19);
+ signal.connect(gain).connect(audioMaster);signal.start(when);signal.stop(when+.19);
  signal.onended=()=>{signal.disconnect();gain.disconnect()};
 }

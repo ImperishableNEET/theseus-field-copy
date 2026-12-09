@@ -44,7 +44,7 @@ function paintCartridgeMenu(ctx,w,h,menu){
   ctx.fillRect(0,0,side,h);ctx.fillRect(w-side,0,side,h);
   const top=screenRect(document.getElementById('level-select')).top-h*.025;
   ctx.fillRect(side,top,w-2*side,h-top);
- }else{ctx.fillStyle=field?'rgba(16,24,16,.5)':'rgba(8,16,8,.5)';ctx.fillRect(0,0,w,h)}
+ }else{ctx.fillStyle=field?'rgba(16,20,15,.64)':'rgba(8,16,8,.5)';ctx.fillRect(0,0,w,h)}
  menuLettering(ctx,menu.querySelector('.jp'),'#eeedd7');
  if(title){
   menuLettering(ctx,heading.querySelector('.legend'),'#eddaaf');
@@ -68,12 +68,12 @@ function paintCartridgeMenu(ctx,w,h,menu){
  }
  const marked=(title&&choices.includes(document.activeElement)?document.activeElement:null)||choices.find(b=>b.matches(':hover'))||choices.find(b=>b===document.activeElement)||choices[0];
  for(const b of choices){
-  menuLettering(ctx,b,b===marked?'#fff1c9':'#d7d2b9');
+  menuLettering(ctx,b,b===marked?'#fff1c9':'#eee1c5');
   if(title){
    const row=screenRect(b),mid=row.y+row.height*.5;
    ctx.textAlign='left';ctx.textBaseline='middle';ctx.font=(row.height*.55)+'px Register, sans-serif';
    ctx.fillStyle=b===marked?'#edd4a1':'#a2b1a5';
-   ctx.fillText(b===start?'00':b===wander?'01':b.id==='scatter'?'02':'--',row.x+row.height*.55,mid);
+   ctx.fillText(b===start?'00':b===wander?'01':b.id==='scatter'?'02':'',row.x+row.height*.55,mid);
    if(b===marked){ctx.beginPath();ctx.moveTo(row.x,mid-row.height*.17);ctx.lineTo(row.x+row.height*.23,mid);ctx.lineTo(row.x,mid+row.height*.17);ctx.fill()}
   }else if(b===marked)menuMarker(ctx,b,b===document.activeElement);
  }

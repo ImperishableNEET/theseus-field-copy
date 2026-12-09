@@ -100,13 +100,19 @@ function stepAtSill(dt,moving){
   const foot=nearReflection?localPoint(passages[1].g,bootPoint.x,bootPoint.z):null;
   const drySill=foot&&foot.z>=wetSill-.5&&Math.abs(foot.x)<1.62;
   const channel=foot&&foot.z<wetSill-.5&&foot.z>wetSill-43&&Math.abs(foot.x)<5.5;
+  const audible=guardStep.phase!==1&&elapsed>=(rig.bootFoleyAfter??0);
+  const effort=.70+.42*blendAt(rig.speed,2,8),side=2*i-1;
   if(!drySill&&(channel||wetGround(bootPoint.x,bootPoint.z))){
    evaluationWaded(bootPoint.x,bootPoint.z);
    const force=.65+.50*blendAt(rig.speed,2,8);
    surfaceRipples[wakeSlot++%surfaceRipples.length].set(bootPoint.x,bootPoint.z,elapsed,force);
-   noise(.055+.045*force,.026*force);
-  }else if(stone){noise(.032,.029);tone(121,.047,'triangle')}
-  else if(!drySill)leaveFootprint(rig.contacts[i],i);
+   if(audible&&!playTraversalCue('bootWater',effort,side))noise(.055+.045*force,.026*force);
+  }else if(stone||drySill){
+   if(audible&&!playTraversalCue('bootStone',effort,side)){noise(.032,.029);tone(121,.047,'triangle')}
+  }else{
+   leaveFootprint(rig.contacts[i],i);
+   if(audible)playTraversalCue(fieldBootMaterial(bootPoint.x,bootPoint.z),effort,side);
+  }
  }
  paintWakeField();
 }
