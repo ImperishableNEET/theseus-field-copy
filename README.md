@@ -8,6 +8,12 @@ From the west landing you can just make out a chimney through the trees. Take th
 
 In the current source build, **Continue in desert** leads to an inland freight yard. Look for the red brake wheel. The twin incline tracks near the yard carry empty stone tubs up to the quarry. Random field start places the surveyor near a landmark in the current save. Asa keeps the lift, Edda has a load to deliver, and the road stays open to anyone who wants to walk farther.
 
+## In the field
+
+| The drowned wood | The salt basin | The freight yard at dusk |
+| --- | --- | --- |
+| ![The surveyor wades in the shallows near the landing](screenshots/drowned-wood.png) | ![The surveyor approaches the freight yard and its red brake wheel](screenshots/freight-yard.png) | ![The same freight yard at dusk](screenshots/freight-yard-dusk.png) |
+
 ## Run from source
 
 Serve this folder with any static web server. With Python installed, run the following in the repository and open http://127.0.0.1:8000/ in a WebGL-capable browser.
