@@ -22,7 +22,7 @@ def build(output, rom=None, extra_notices=''):
     (MACHINE / 'monitor.rom').write_bytes(bios)
     embedded = block('station-monitor', bios) + block('bundled-cartridge', rom)
     embedded += block('reference-engine', (vendor / 'sval-0.6.12.js').read_bytes())
-    notices = [GAME / 'THIRD-PARTY.md', GAME / 'three-LICENSE.txt',
+    notices = [GAME / 'LICENSE-FS32', GAME / 'THIRD-PARTY.md', GAME / 'three-LICENSE.txt',
                *sorted((GAME / 'lettering').glob('*-OFL.txt')),
                *sorted(vendor.glob('*LICENSE.txt'))]
     text = '\n\n'.join(path.relative_to(GAME).as_posix() + '\n\n' +

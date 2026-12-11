@@ -136,6 +136,31 @@ function resetTrainerWeather(){
  winterTrainer.storm=null;
 }
 const winterMenuButton=document.createElement('button');
+const weatherDetailsButton=document.createElement('button');
+weatherDetailsButton.type='button';
+weatherDetailsButton.hidden=true;
+weatherDetailsButton.textContent='Weather readings';
+temperatureButton.after(weatherDetailsButton);
+weatherDetailsButton.onclick=()=>{
+ if(phase==='desert')showMenu('weather','Weather readings','Back',weatherDetails());
+};
+temperatureButton.addEventListener('click',()=>{
+ if(overlay==='weather')$('keys').textContent=weatherDetails();
+});
+function weatherDetails(){
+ const p=hero.position,reading=fieldWeatherAt(p.x,p.z,fieldClockMinute());
+ const wind=fieldWindAt(p.x,p.z),air=fieldAirQuality(p.x,p.z);
+ const from=fieldWindHeading(wind),direction=['N','NE','E','SE','S','SW','W','NW'][Math.round(from/45)%8];
+ const windText=wind.speed<.55?'Calm':Math.round(wind.speed)+' m/s from '+direction+' ('+from+'°)';
+ return [
+  'Air temperature   '+formatFieldTemperature(reading.temperature),
+  'Feels like   '+formatFieldTemperature(fieldFeelsLike(p,reading,wind)),
+  'Wind   '+windText,
+  'Relative humidity   '+reading.humidity+'%',
+  'Pressure   '+reading.pressure+' hPa',
+  'Air quality index   '+air.index+' · '+air.source
+ ].join('\n');
+}
 winterMenuButton.type='button';
 winterMenuButton.hidden=true;
 winterMenuButton.textContent='Weather trainer';
@@ -336,7 +361,9 @@ function showMenu(mode,title,label,caption){
  $('title-pad-setup').hidden=mode!=='title';
  if(mode==='pause')itemSlotButton.textContent=(fieldPad.usingPad()?fieldPad.cap('map'):'I')+' item · '+equippedItem();
  for(const button of mouseOptionButtons)button.hidden=mode!=='mouse';
- temperatureButton.hidden=cameraSettings.hidden=formatButton.hidden=mode!=='pause';
+ cameraSettings.hidden=formatButton.hidden=mode!=='pause';
+ temperatureButton.hidden=mode!=='weather'&&(mode!=='pause'||phase==='desert');
+ weatherDetailsButton.hidden=mode!=='pause'||phase!=='desert';
  winterMenuButton.hidden=mode!=='pause'||phase!=='desert';
  for(const row of winterControls)row.hidden=mode!=='winter';
  moonwalking=false;shieldBackwalk=false;moonwalkTurnaround=false;moonwalkSide=0;guardStep.cutOnLanding=false;gameKeyboard.resetStick();cameraButton.hidden=mode!=='camera';pendingCut=false;pendingEvade=false;resetOrbit();overlay=mode;$('menu').dataset.screen=mode;document.getElementById("heading").removeAttribute('aria-label');keys.clear();$('menu').hidden=false;$('heading').textContent=title;$('start').textContent=label;$('keys').textContent=caption;$('start').focus();
@@ -345,6 +372,7 @@ function showMenu(mode,title,label,caption){
  $('hint').hidden=true;$('wander').hidden=true;$('scatter').hidden=true;syncRateSwitch();
 }
 function play(){
+ if(overlay==='weather'){overlay='';pause();weatherDetailsButton.focus();return}
  if(overlay==='winter'){overlay='';pause();winterMenuButton.focus();return}
  if(overlay==='camera'){overlay='';pause();cameraSettings.focus();return}
  if(overlay==='mouse'){overlay='';pause();mouseMenuButton.focus();return}
@@ -356,7 +384,7 @@ function play(){
 function resumePauseFromPad(){
  if(fieldDateDialog.open){fieldDateDialog.close();return true}
  if(fieldConsole.open){fieldConsole.close();return true}
- if(overlay!=='pause'&&overlay!=='mouse'&&overlay!=='camera'&&overlay!=='winter')return false;
+ if(overlay!=='pause'&&overlay!=='mouse'&&overlay!=='camera'&&overlay!=='winter'&&overlay!=='weather')return false;
  overlay='pause';play();return true;
 }
 $('start').onclick=play;
@@ -811,7 +839,7 @@ function fieldKeyDown(e){
   return;
  }
  if(!overlay&&phase==='desert'&&!isPinned()&&k==='m'){openChart();return}
- if(overlay){if(k==='enter'&&document.activeElement===$('sound')){$('sound').click();return}if(k==='enter'&&$('menu').contains(document.activeElement)&&document.activeElement.tagName==='BUTTON'){document.activeElement.click();return}if(k==='enter'||((overlay==='pause'||overlay==='mouse'||overlay==='camera'||overlay==='winter')&&k==='escape'))play();return}
+ if(overlay){if(k==='enter'&&document.activeElement===$('sound')){$('sound').click();return}if(k==='enter'&&$('menu').contains(document.activeElement)&&document.activeElement.tagName==='BUTTON'){document.activeElement.click();return}if(k==='enter'||((overlay==='pause'||overlay==='mouse'||overlay==='camera'||overlay==='winter'||overlay==='weather')&&k==='escape'))play();return}
  if(k==='escape')return pause();
  if(['q','r','c'].includes(k))beginOrbit(k);
  if(k==='g'){

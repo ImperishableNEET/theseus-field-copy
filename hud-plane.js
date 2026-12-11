@@ -28,6 +28,10 @@ function fieldClockMinute(){
  return Number.isFinite(record?.fieldMinutes)&&phase!=='title'?Math.floor(record.fieldMinutes):null;
 }
 let hudWeatherSource,hudWeatherUnit,hudWeatherTick,hudWeatherKey,hudWeatherBearing,hudWeatherText,hudWeatherDamp;
+function formatFieldTemperature(degrees){
+ const value=Math.round(temperatureUnit==='F'?degrees*9/5+32:degrees);
+ return String(value).replace('-','−')+'°'+temperatureUnit;
+}
 function fieldHudWeather(minute){
  if(minute===null||phase!=='desert'||!hero)return null;
  const reading=fieldWeatherAt(hero.position.x,hero.position.z,minute);
@@ -35,15 +39,10 @@ function fieldHudWeather(minute){
  const bearing=Math.round(hero.rotation.y*12),damp=Math.round((record.heroWetness??0)*50);
  if(reading===hudWeatherSource&&temperatureUnit===hudWeatherUnit&&tick===hudWeatherTick&&override===hudWeatherKey&&bearing===hudWeatherBearing&&damp===hudWeatherDamp)return hudWeatherText;
  hudWeatherSource=reading;hudWeatherUnit=temperatureUnit;hudWeatherTick=tick;hudWeatherKey=override;hudWeatherBearing=bearing;hudWeatherDamp=damp;
- const {temperature,humidity,pressure}=reading,wind=fieldWindAt(hero.position.x,hero.position.z);
- const displayed=degrees=>Math.round(temperatureUnit==='F'?degrees*9/5+32:degrees);
- const format=degrees=>String(displayed(degrees)).replace('-', '−')+'°'+temperatureUnit;
- const group=['N','NE','E','SE','S','SW','W','NW'][Math.round(fieldWindHeading(wind)/45)%8];
+ const {temperature}=reading,wind=fieldWindAt(hero.position.x,hero.position.z);
  const feels=fieldFeelsLike(hero.position,reading,wind);
- const difference=displayed(feels)-displayed(temperature);
- const showFeels=Math.abs(difference)>=2;
- return hudWeatherText=[format(temperature),wind.speed<.55?'Calm':group+' '+Math.round(wind.speed)+' m/s',
-  showFeels?(difference<0?'−':'+')+Math.abs(difference)+'°':'',humidity+'%',pressure+' hPa',showFeels?'Feels '+format(feels):'','Air '+fieldAirQuality(hero.position.x,hero.position.z).index];
+ const air=formatFieldTemperature(temperature);
+ return hudWeatherText=Math.abs(feels-temperature)>=2?air+'   Feels '+formatFieldTemperature(feels):air;
 }
 function paintFieldClock(ctx,w,h,minute,weather){
  if(minute===null)return;
@@ -55,29 +54,8 @@ function paintFieldClock(ctx,w,h,minute,weather){
  ctx.textAlign='right';
  hudInk(ctx,fieldClockTime(minute),x,18*line,'#f6e8c4');
  if(weather){
-  const [temperature,wind,chill,humidity,pressure,feels,air]=weather;
   ctx.font=(7.75*line)+'px Register, sans-serif';
-  const gap=4*line;
-  const airWidth=ctx.measureText(temperature).width;
-  const chillWidth=ctx.measureText(chill).width;
-  const feelsWidth=ctx.measureText(feels).width;
-  const windWidth=ctx.measureText(wind).width;
-  const rowWidth=airWidth+chillWidth+feelsWidth+windWidth+3*gap;
-  const weatherLeft=feels?Math.min(left,x-rowWidth):left;
-  ctx.textAlign='left';
-  hudInk(ctx,temperature,weatherLeft,29*line,'#f3e3bc');
-  if(feels){
-   const chillX=weatherLeft+airWidth+gap;
-   hudInk(ctx,chill,chillX,29*line,'#d8cba4');
-   hudInk(ctx,feels,chillX+chillWidth+gap,29*line,'#f3e3bc');
-  }
-  ctx.textAlign='right';
-  hudInk(ctx,wind,x,29*line,'#f3e3bc');
-  ctx.font=(7.6*line)+'px Register, sans-serif';
-  ctx.textAlign='left';hudInk(ctx,air,left,39*line,'#e2d3ab');
-  ctx.textAlign='right';
-  hudInk(ctx,humidity,x-42*line,39*line,'#e2d3ab');
-  hudInk(ctx,pressure,x,39*line,'#e2d3ab');
+  hudInk(ctx,weather,x,29*line,'#f3e3bc');
  }
  ctx.restore();
 }
