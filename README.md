@@ -16,9 +16,9 @@ In the current source build, **Desert** leads to an inland freight yard. Look fo
 | --- | --- | --- |
 | ![The surveyor wades in the shallows near the landing](screenshots/drowned-wood.png) | ![The surveyor approaches the freight yard and its red brake wheel](screenshots/freight-yard.png) | ![The same freight yard at dusk](screenshots/freight-yard-dusk.png) |
 
-| Riding through the winter freight yard | Ice at the drowned wood | Setting winter conditions |
+| Snow at the freight yard | Ice at the drowned wood | Detailed weather readings |
 | --- | --- | --- |
-| ![The surveyor on horseback beside snow-covered quarry tracks](screenshots/winter-freight-yard.png) | ![The surveyor and horse on frozen shallows beside the landing](screenshots/frozen-drowned-wood.png) | ![Weather trainer with the calendar set to a winter morning](screenshots/weather-trainer.png) |
+| ![The surveyor and horse by the snowy brake yard with the compact weather HUD](screenshots/winter-freight-yard.png) | ![The surveyor and horse on the frozen shallows facing the ferry shelter, with the compact weather HUD](screenshots/frozen-drowned-wood.png) | ![Weather readings showing the air temperature, feels-like temperature, wind, humidity, pressure, and air quality](screenshots/weather-readings.png) |
 
 ![Pause screen with keyboard and mouse controls](screenshots/pause-menu.png)
 
