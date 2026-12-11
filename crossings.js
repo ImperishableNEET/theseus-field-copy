@@ -1,4 +1,4 @@
-// The gauge gallery connects two distant banks in the same walkable world.
+// Crossing the tomb changes location within the same walkable world.
 const cryptMouth={x:-17,z:-64.3};
 const sandColor=new THREE.Color(0xc7a075), peatColor=new THREE.Color(0x62775e), chalkColor=new THREE.Color(0xb1aeac);
 const daylight=[0xceb699,0x94afad,0xb5aabc].map(n=>new THREE.Color(n));
@@ -30,7 +30,7 @@ const copperTint=new THREE.Color(0xb2765a),frostTint=new THREE.Color(0x91aeb0);
 const frontierSky=[0xb19b92,0xa7afb0,0x544658,0x425162].map(v=>new THREE.Color(v));
 const uplandSky=[0xc9a697,0xadc0c5,0x5a4557,0x445b6f].map(v=>new THREE.Color(v));
 const districtNames={copper:'The Copper Ribs',frost:'The Rime Downs',basalt:'The Cinder Steps',orchard:'The Glass Orchard',chalk:'The chalk choir',wood:'The drowned wood'};
-function district(x,z){return districtNames[groundBiome(x,z)]||null}
+function district(x,z){const kind=groundBiome(x,z);return frontierCatalog[kind]?.name??districtNames[kind]??null}
 function updateHorizon(p){
  const dx=peak.x-p.x,dz=peak.z-p.z,d=Math.hypot(dx,dz),ratio=Math.min(1,103/Math.max(1,d));
  towerBody.position.set(p.x+dx*ratio,0,p.z+dz*ratio);
@@ -43,7 +43,7 @@ function updateHorizon(p){
   towerBody.position.x+=Math.cos(s.angle)*offset;
   towerBody.position.z-=Math.sin(s.angle)*offset;
  }
- updateFieldSky(p,latitude(p.x,p.z),frontierMix(p.x,p.z),uplandMix(p.x,p.z));
+ updateFieldSky(p,latitude(p.x,p.z),frontierMix(p.x,p.z),uplandMix(p.x,p.z),frontierLand(p.x,p.z));
  const region=district(p.x,p.z);
  if(!currentLandmark&&!visit)$('area').textContent=region||(Math.hypot(p.x,p.z)>105?'The outer sands':'The salt basin');
 }
@@ -125,21 +125,23 @@ function rimeLeafGeometry(){
 }
 function dressRegion(i,j,root,bodies){
  const grass=[],origin=reedGate(), batches=new Map(), transform=new THREE.Object3D();
- function add(key,geometry,tint,x,y,z,w,h,d,yaw=0,tilt=0){
+ function add(key,geometry,tint,x,y,z,w,h,d,yaw=0,tilt=0,tree=null){
  let batch=batches.get(key);
  if(!batch){batch={geometry,tint,instances:[]};batches.set(key,batch)}
  transform.position.set(x,y,z);transform.rotation.set(0,yaw,tilt);transform.scale.set(w,h,d);transform.updateMatrix();batch.instances.push(transform.matrix.clone());
+ if(tree)(batch.trees??=[]).push(tree);
  }
  const cube=geo('box',()=>new THREE.BoxGeometry()),boulder=geo('rock',()=>new THREE.IcosahedronGeometry(1,0));
  const landmark=remoteSite(i,j);
  const watercourses=tileWeirRoutes(i,j);
  function streamClear(x,z){
   const section=groundWeir(x,z,watercourses);
-  return !section||section.r>section.halfWidth+4.5;
+  return (!section||section.r>section.halfWidth+4.5)&&!districtReserve(watercourses,x,z);
  }
  function openGround(x,z){
   return lakeDistance(x,z)>=1.24&&Math.hypot(x-origin.x,z-origin.z)>=14&&
-   (!landmark||Math.hypot(x-landmark.x,z-landmark.z)>=14)&&!evaluationPathClearance(x,z)&&freightGroundWeight(x,z)<.60&&!quarryBed(x,z)&&streamClear(x,z);
+   (!landmark||Math.hypot(x-landmark.x,z-landmark.z)>=14)&&!evaluationPathClearance(x,z)&&
+   freightGroundWeight(x,z)<.60&&!quarryBed(x,z)&&streamClear(x,z)&&!frontierSiteClearing(x,z);
  }
  const length=Math.hypot(peak.x-origin.x,peak.z-origin.z);
  const sightX=(peak.x-origin.x)/length,sightZ=(peak.z-origin.z)/length;
@@ -150,6 +152,7 @@ function dressRegion(i,j,root,bodies){
  if(bank>.94&&bank<1.28)grass.push({x,z,h:1.0+r*.45});
  if(bank<1.24||Math.hypot(x-origin.x,z-origin.z)<14||landmark&&Math.hypot(x-landmark.x,z-landmark.z)<11)continue;
  if(evaluationPathClearance(x,z)||freightGroundWeight(x,z)>.60||quarryBed(x,z)||!streamClear(x,z))continue;
+ if(frontierLand(x,z)?.first>.49||frontierSiteClearing(x,z))continue;
  const upland=uplandMix(x,z),shape=tileNoise(i,j,salt+4);
  if(Math.abs(upland)>.22+r*.48){
   if(!openGround(x,z))continue;
@@ -207,12 +210,13 @@ function dressRegion(i,j,root,bodies){
     const base=sandHeight(tx,tz),h=2.1+r*1.8+.43*Math.sin(k+a);
     add('pearwood',cube,0x94887a,tx,base+h*.46,tz,.42,h,.45,a,.09);
     bodies.push(solid(tx,tz,.60,.60));
+    (root.userData.leafTrees??=[]).push({x:tx,z:tz,h:h*1.2});
     for(const side of [-1,1]){
      const reach=.71+.36*Math.cos(k+side);
      add('pearwood',cube,0x94887a,tx+side*.68,base+h*.89,tz,.25,h*.64,.28,0,-side*.72);
-     add('frost',boulder,0xb7ba9f,tx+side*1.32,base+h*1.12,tz,1.44,.61,1.32,a);
-     add('leafshade',boulder,0x859a83,tx+side*reach,base+h*1.03,tz+.84,1.12,.49,.93,a);
-     add('amber',boulder,0xc38a47,tx+side*1.42,base+h*.99,tz+.64,.20,.29,.22,a);
+     add('pear-crown',boulder,0xb7ba9f,tx+side*1.32,base+h*1.12,tz,1.44,.61,1.32,a,0,{x:tx,z:tz});
+     add('pear-shade',boulder,0x859a83,tx+side*reach,base+h*1.03,tz+.84,1.12,.49,.93,a,0,{x:tx,z:tz});
+     add('pear-bud',boulder,0xe0bcb4,tx+side*1.42,base+h*.99,tz+.64,.20,.29,.22,a,0,{x:tx,z:tz,bud:true});
     }
    }
   }
@@ -274,17 +278,30 @@ function dressRegion(i,j,root,bodies){
  for(const [key,b] of batches){
  const matKey='region-'+key;if(!materials.has(matKey))materials.set(matKey,key==='wetwood'?wetwoodMaterial():new THREE.MeshLambertMaterial({color:b.tint,flatShading:true,vertexColors:!!b.geometry.attributes.color,side:key==='rime-sedge'?THREE.DoubleSide:THREE.FrontSide}));
  const mesh=new THREE.InstancedMesh(b.geometry,materials.get(matKey),b.instances.length);b.instances.forEach((m,n)=>mesh.setMatrixAt(n,m));root.add(mesh);
+ if(b.trees)(root.userData.seasonTrees??=[]).push({mesh,trees:b.trees,matrices:b.instances});
  }
  // Sample a continuous flood level at shared tile edges; dry margins sink below ground.
+ const tileCenterX=i*tileSize,tileCenterZ=j*tileSize,halfTile=tileSize*.5;
+ const west=tileCenterX-halfTile,east=tileCenterX+halfTile;
+ const north=tileCenterZ-halfTile,south=tileCenterZ+halfTile;
+ const lakeCenter=lakeside?.center;
+ const clearOfLake=!lakeCenter||Math.abs(tileCenterX-lakeCenter.x)>halfTile+60||
+  Math.abs(tileCenterZ-lakeCenter.z)>halfTile+60;
+ // Inside the valley latitude differs from -z by at most 30. Outside it
+ // the climate blends with seeded noise, so the tile still needs sampling.
+ const insideValley=west>=-220&&east<=220&&north>=-760&&south<=95;
+ if(clearOfLake&&insideValley&&(-north+30<=365||-south-30>=690))return;
  const segments=watercourses.length?32:12;
  const surface=new THREE.PlaneGeometry(tileSize,tileSize,segments,segments);surface.rotateX(-Math.PI/2);
  const vertices=surface.attributes.position;let flooded=false;
  for(let k=0;k<vertices.count;k++){
- const x=i*tileSize+vertices.getX(k),z=j*tileSize+vertices.getZ(k),v=latitude(x,z);
- const wet=blendAt(v,365,447)*(1-blendAt(v,610,690))*(1-Math.abs(frontierMix(x,z)))*(1-Math.abs(uplandMix(x,z)));
- const fill=Math.max(wet,1-blendAt(lakeDistance(x,z),1.18,1.52));
+ const x=tileCenterX+vertices.getX(k),z=tileCenterZ+vertices.getZ(k),v=latitude(x,z);
+ const outer=frontierLand(x,z);
+ const wet=v>365&&v<690?blendAt(v,365,447)*(1-blendAt(v,610,690))*
+  (1-Math.abs(frontierMix(x,z)))*(1-Math.abs(uplandMix(x,z)))*(1-blendAt(outer?.first??0,.31,.66)):0;
+ const fill=clearOfLake?wet:Math.max(wet,1-blendAt(lakeDistance(x,z),1.18,1.52));
  const stream=groundWeir(x,z,watercourses);
- const level=-.5+fill*.98;
+ const level=-.5+fill*.98-.98*blendAt(outer?.first??0,.37,.66);
  if(stream&&stream.r<stream.halfWidth+5.8)vertices.setY(k,Math.min(level,stream.y-1.25));
  else vertices.setY(k,level);
  if(fill>.35)flooded=true;
@@ -292,6 +309,27 @@ function dressRegion(i,j,root,bodies){
  if(flooded){
  waterMaterial??=rippleMaterial(new THREE.MeshLambertMaterial({color:0x548087,transparent:true,opacity:.74}));
  const water=new THREE.Mesh(surface,waterMaterial);water.userData.waterSurface=true;root.userData.water=water;
- water.position.set(i*tileSize,0,j*tileSize);root.add(water);
+ water.position.set(tileCenterX,0,tileCenterZ);water.userData.surfaceGrid={segments,west,north,spacing:tileSize/segments};root.add(water);
  }else surface.dispose();
+}
+
+const pearSeasonMatrix=new THREE.Matrix4(),pearSeasonScale=new THREE.Matrix4(),pearSeasonInk=new THREE.Color();
+function tickPearSeason(tile){
+ const batches=tile.root.userData.seasonTrees;
+ if(!batches)return;
+ const date=fieldDateAt(record.fieldMinutes);
+ if(tile.pearDay===date.day)return;
+ tile.pearDay=date.day;
+ for(const {mesh,trees,matrices} of batches){
+  for(let i=0;i<trees.length;i++){
+   const tree=trees[i],stage=treeLeafStage(tree.x,tree.z,date);
+   const width=Math.max(.001,tree.bud?stage.buds:.08+.92*stage.leaf);
+   pearSeasonMatrix.copy(matrices[i]).multiply(pearSeasonScale.makeScale(width,width,width));
+   mesh.setMatrixAt(i,pearSeasonMatrix);
+   const autumn=tree.bud?0:stage.color;
+   pearSeasonInk.setRGB(1+.49*autumn,1-.38*autumn,1-.72*autumn);
+   mesh.setColorAt(i,pearSeasonInk);
+  }
+  mesh.instanceMatrix.needsUpdate=mesh.instanceColor.needsUpdate=true;
+ }
 }

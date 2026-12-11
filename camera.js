@@ -1,5 +1,6 @@
 'use strict';
 // The field camera takes twelve follow readings per second. The orbit dial and obstruction arm run every frame.
+const saddleFocus=new THREE.Vector3();
 const fieldCamera={
  actor:null,beat:0,height:0,x:0,z:0,arm:9,goal:new THREE.Vector3(),origin:new THREE.Vector3(),
  center:new THREE.Vector3(),ray:new THREE.Raycaster(),nearby:[],hits:[],
@@ -11,7 +12,7 @@ const fieldCamera={
  guardLook:new THREE.Vector3()
 };
 function collectCameraScenery(p){
- const c=fieldCamera,skip=new Set([hero,hopper?.root,conductor?.home?.root,conductor?.guest?.root,lakeHorizon,lakeside?.reflection]);
+ const c=fieldCamera,skip=new Set([hero,riding?.root,hopper?.root,conductor?.home?.root,conductor?.guest?.root,lakeHorizon,lakeside?.reflection]);
  for(const tile of loadedTiles.values()){
   const {i,j}=tile;
   if(Math.abs(i*tileSize-p.x)>tileSize*.5+16||Math.abs(j*tileSize-p.z)>tileSize*.5+16)skip.add(tile.root);
@@ -119,7 +120,8 @@ function fieldGuardBearing(c,p,dt,cut){
 }
 function fieldView(dt){
  if(aqueductCamera()||sightCamera(dt))return;
- const c=fieldCamera,p=hero.position;
+ const c=fieldCamera,transfer=riding?.transfer,seat=transfer?.seat??(riding?1:0);
+ const p=transfer?saddleFocus.copy(transfer.foot).lerp(hero.position,blendAt(transfer.out?1-transfer.time/transfer.duration:transfer.time/transfer.duration,0,.88)):hero.position;
  const cut=c.actor!==hero||Math.hypot(c.x-p.x,c.z-p.z)>16;
  if(cut){
   c.actor=hero;c.x=p.x;c.z=p.z;c.height=p.y;c.goal.copy(p);c.beat=0;c.arm=9;c.alternative=null;c.clearFor=0;c.switching=false;
@@ -135,8 +137,8 @@ function fieldView(dt){
  c.x+=(p.x-c.x)*follow;c.z+=(p.z-c.z)*follow;
  c.height=THREE.MathUtils.clamp(c.height+(c.goal.y-c.height)*(1-Math.exp(-4.2*dt)),p.y-.75,p.y+.75);
  const bearing=fieldGuardBearing(c,p,dt,cut),sx=Math.sin(bearing),sz=Math.cos(bearing);
- c.origin.set(p.x,p.y+1.55,p.z);
- c.shot.set(c.x+sx*8.4,c.height+4.45,c.z+sz*8.4);
+ c.origin.set(p.x,p.y+(1.55+.85*seat),p.z);
+ c.shot.set(c.x+sx*8.4,c.height+(4.45+.83*seat),c.z+sz*8.4);
  const length=c.shot.distanceTo(c.origin);
  if(cut||elapsed>=c.scanAt||Math.hypot(p.x-c.scanX,p.z-c.scanZ)>2)collectCameraScenery(p);
  const reach=cameraClearDistance(c.origin,c.shot),wasShort=c.alternative!==null;
@@ -159,7 +161,7 @@ function fieldView(dt){
  }
  camera.position.copy(c.current);
  const short=c.alternative!==null||c.arm<3.55;
- c.look.set(c.x-sx*(short?.65:2.8),c.height+(short?1.03:1.32),c.z-sz*(short?.65:2.8));
+ c.look.set(c.x-sx*(short?.65:2.8),c.height+.74*seat+(short?1.03:1.32),c.z-sz*(short?.65:2.8));
  if(c.guardWeight)c.look.lerp(c.guardLook,c.guardWeight);
  if(cut||(!short&&!c.switching&&c.guardWeight===0))c.focus.copy(c.look);
  else c.focus.lerp(c.look,1-Math.exp(-dt*12));
@@ -204,12 +206,12 @@ function visibleCameraBearing(){
  return Math.atan2(camera.matrix.elements[8],camera.matrix.elements[10]);
 }
 function fieldSteering(){
- return phase==='relay'||(phase==='desert'&&!ferry?.passenger&&!aqueductView&&!evaluationLand?.activeSight);
+ return phase==='pyramid'||(phase==='desert'&&!ferry?.passenger&&!aqueductView&&!evaluationLand?.activeSight);
 }
 function beginOrbit(key){
  if(targetLocked)return;
  if(key==='c'&&fieldSteering()){recenterYaw=hero.rotation.y;return}
- if((key!=='q'&&key!=='r')||!guarding()||guardStep.phase||yardTalk||ferry?.passenger||aqueductView||evaluationLand?.activeSight)return;
+ if(riding||(key!=='q'&&key!=='r')||!guarding()||guardStep.phase||yardTalk||ferry?.passenger||aqueductView||evaluationLand?.activeSight)return;
  const {x,z}=gameKeyboard.movement(keys);
  if(x||z)return;
  const step=(key==='q'?1:-1)*Math.PI/48;

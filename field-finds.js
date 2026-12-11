@@ -2,12 +2,13 @@
 // The seed rotates and reverses the deal without consulting the order tiles streamed.
 const fieldFindDecks={
  sand:[16,7,15,0],wood:[14,3,8,1],chalk:[15,9,14,2],orchard:[14,11,16,6],
- basalt:[16,10,15,5],copper:[14,12,16,15],frost:[15,13,14,16]
+ basalt:[16,10,15,5],copper:[14,12,16,15],frost:[15,13,14,16],
+ needle:frontierCatalog.needle.finds,tidal:frontierCatalog.tidal.finds,canopy:frontierCatalog.canopy.finds
 };
 function dealFieldFind(i,j,biome){
  const a=Math.floor(i/2),b=Math.floor(j/2),slot=(i-a*2)+2*(j-b*2);
  const card=Math.floor(tileNoise(a,b,1733)*8);
- return fieldFindDecks[biome][(card+(card<4?slot:-slot)+4)%4];
+ return (fieldFindDecks[biome]??frontierCatalog[biome]?.finds??fieldFindDecks.sand)[(card+(card<4?slot:-slot)+4)%4];
 }
 function clamImprint(){
  return geo('ribbed shell mould',()=>{

@@ -85,6 +85,7 @@ let moonwalking=false,shieldBackwalk=false,moonwalkTurnaround=false,moonwalkSide
 let guardTarget=null,targetLocked=false,lockPip=null,lockBearing=0;
 function focusCombatTarget(){
  if(phase==='lift')return liftCreatureGuardTarget();
+ if(phase==='regionalInterior')return regionalEncounterGuardTarget();
  const quarry=headraceGuardTarget(),roamer=encounterGuardTarget();
  return nearerCombatTarget(quarry,roamer);
 }
@@ -94,6 +95,7 @@ function nearerCombatTarget(a,b){
  return (a.x-x)**2+(a.z-z)**2<=(b.x-x)**2+(b.z-z)**2?a:b;
 }
 function fieldSwordTarget(){
+ if(phase==='regionalInterior')return regionalEncounterSwordTarget();
  return phase==='lift'?liftCreatureSwordTarget():nearerCombatTarget(headraceSwordTarget(),encounterSwordTarget());
 }
 function friendlyLabel(t){

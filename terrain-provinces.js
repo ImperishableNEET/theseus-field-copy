@@ -18,6 +18,8 @@ function uplandMix(x,z){
  return edge*(blendAt(field,.58,.76)-blendAt(1-field,.58,.76));
 }
 function groundBiome(x,z){
+ const outer=frontierLand(x,z);
+ if(outer?.first>.49)return outer.primary.kind;
  const upland=uplandMix(x,z);if(upland>.5)return 'copper';if(upland<-.5)return 'frost';
  return baseGroundBiome(x,z);
 }

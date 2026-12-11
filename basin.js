@@ -1,13 +1,14 @@
 // The basin is generated once per cartridge. Only completed visits reshape a ruin.
-const basinKey='return-copy-043-basin-v1';
+const basinKey=typeof serviceCartridge==='undefined'?'eye-cartridge-basin-v1':'mio-service-basin-v1';
 const sites=[
  {id:'well',name:'The Mouth of Salt',x:-33,z:-12,ink:0x829f98},
  {id:'bells',name:'The Bell Foundry',x:29,z:-28,ink:0xad7153},
- {id:'tomb',name:'The Gauge House',x:-21,z:-59,ink:0xa28399}
+ {id:'tomb',name:'The Cartographer’s Tomb',x:-21,z:-59,ink:0xa28399}
 ];
 const peak={x:24,z:-77};
-let record, nightSky=false, ruins=[], visit=null,viewAngle=0;
-const turn=Math.PI*2;
+let record, nightSky=false, ruins=[], visit=null,viewAngle=0,stairTravel=0,lastBearing=0;
+const turn=Math.PI*2,stairLength=turn*1.5;
+let fieldTales;
 function loadBasin(){
  if(record)return;
  try{record=JSON.parse(localStorage.getItem(basinKey))}catch{}
@@ -22,6 +23,12 @@ function loadBasin(){
   }
  }
  if(!Array.isArray(record.items))record.items=[];
+ initFrontierSave();
+ const debug=window.fieldTaleDebug??(new URLSearchParams(location.search).get('tales')==='1');
+ let battery=null;
+ try{battery=window.localStorage}catch{}
+ fieldTales=new window.TaleRecorder(record.seed,battery,debug);
+ if(debug)window.installTalePanel(fieldTales,()=>conductor);
  saveBasin();
 }
 function saveBasin(){try{localStorage.setItem(basinKey,JSON.stringify(record))}catch{}}
@@ -91,7 +98,7 @@ function duneHeight(x,z){
  const rise=.5+.5*Math.sin(wind*.038+1.21*Math.sin(along*.023+seedPhase));
  const shelf=.66+2*blendAt(rise,.18,.37)+3.1*blendAt(rise,.48,.68)+3.6*blendAt(rise,.77,.96);
  let height=THREE.MathUtils.lerp(THREE.MathUtils.lerp(sand,marsh,wet),shelf,chalk);
- height=provinceRelief(x,z,wet,chalk,height);
+ height=applyFrontierRelief(provinceRelief(x,z,wet,chalk,height),x,z);
  for(const s of terrainAnchors){
   const d=Math.max(Math.abs(x-s.x),Math.abs(z-s.z));
   if(d<30)height*=blendAt(d,12,30);
@@ -196,7 +203,12 @@ function terrainVertex(x,z,site,routes,stream){
  let h=localDuneHeight(x,z,gate);
  if(site&&site.kind!==8&&site.kind!==13){
   const d=Math.hypot(x-site.x,z-site.z);
-  if(d<28)h=THREE.MathUtils.lerp(localDuneHeight(site.x,site.z,gate),h,blendAt(d,16,28));
+  if(d<28){
+   const settled=localDuneHeight(site.x,site.z,gate);
+   const tidal=frontierWeight(frontierLand(site.x,site.z),'tidal');
+   const pad=tidal>.54?Math.max(.36,settled):settled;
+   h=THREE.MathUtils.lerp(pad,h,blendAt(d,tidal>.54?11:16,tidal>.54?20:28));
+  }
  }
  const grade=quarryGrade(x,z,freightEarthwork(x,z,evaluationRise(x,z,lakeBank(x,z,h))));
  if(stream){
@@ -205,9 +217,9 @@ function terrainVertex(x,z,site,routes,stream){
    const other=weirSection(route,x,z);
    if(other)bed=Math.min(bed,channelGrade(other,grade));
   }
-  return bed;
+  return fordGround(routes,x,z,bed);
  }
- if(site?.kind!==3||Math.abs(x-site.x)>19||Math.abs(z-site.z)>19)return grade;
+ if(site?.kind!==3||Math.abs(x-site.x)>19||Math.abs(z-site.z)>19)return fordGround(routes,x,z,grade);
  const dx=(x-site.x)/site.scale,dz=(z-site.z)/site.scale;
  const cs=Math.cos(site.angle),sn=Math.sin(site.angle);
  const r=Math.hypot((cs*dx-sn*dz)/6.4,(sn*dx+cs*dz)/4.9);
@@ -321,10 +333,10 @@ function ruin(site){
  }
  const stone=box(x,.025,z-1.95,2.4,.12,1.15,ink);
  const r={site,m,partition,paving,nails,altar,stone,armed:true,safe:false};ruins.push(r);if(site.id!=='tomb')buildBrushBell(r);shapeRuin(r);
- target(stone.position.x,z-2.3,'E · '+({well:'Listen at the well',bells:'Ring the hollow bell',tomb:'Read the flood gauge'}[site.id]),()=>{
+ target(stone.position.x,z-2.3,'E · '+({well:'Listen at the well',bells:'Ring the hollow bell',tomb:'Read the map stone'}[site.id]),()=>{
  if(visit?.ruin===r)visit.read=true;
  tone({well:147,bells:294,tomb:196}[site.id],1.2);
- tell({well:'The hoist drum knocks once against its empty pawl.',bells:'The long bell goes quiet first. Its clapper keeps moving.',tomb:'The last three flood readings are punched at the same height.'}[site.id],5);
+ tell({well:'Through the water you see a ceiling. Sand falls upward against it.',bells:'Two bells answer from the north. The third answers from under your feet.',tomb:'Beyond the copper bells, the narrow end of a mountain touches the sand.'}[site.id],5);
  },2.4);r.inscription=targets.at(-1);
  placeRuinKit(site);
 }
@@ -379,7 +391,7 @@ function finishVisit(){
  saveBasin();shapeRuin(r);bakeRuinLight(r);visit=null;
 }
 function updateBasin(dt){
- const p=hero.position;p.y+=sandHeight(p.x,p.z);groundFieldShadow();
+ const p=hero.position;p.y+=fieldStandingHeight(p.x,p.z);groundFieldShadow();
  updateLandingBell(dt);
  for(const r of ruins){
  if(r.bell)touchBrushBell(r,dt);
@@ -398,30 +410,21 @@ function updateBasin(dt){
  p.z=r.site.z+2.1;noise(.16,.034);
  }
  }
- updateFerry(dt);surveyDesert(p);updateHorizon(p);viewLakeside(p);
+ updateFerry(dt);surveyDesert(p,dt);updateHorizon(p);viewLakeside(p);
 }
 let towerBody;
-function buildSemaphore(){
+function invertedTower(){
  const g=towerBody=group(peak.x,0,peak.z);
- cutStone(0,1.38,0,7.8,2.8,4.8,0x95876f,g,'ashlar');
- box(0,21.0,0,1.25,40,.93,0x554e43,g);
- for(const side of [-1,1]){
-  box(side*.84,18,0,.34,33,.61,0x796b54,g).rotation.z=side*.026;
-  box(side*2.7,2.94,0,2.72,.28,5,0x6a5e50,g);
+ for(let tier=0;tier<3;tier++){
+ const base=tier*14+2;
+ for(let i=0;i<8;i++){
+ const width=2.5+i*(tier*.11+1.65);
+ box(0,base+i*1.55,0,width,1.56,width,i%2?0x736e64:0x857968,g,true);
  }
- for(let i=0;i<3;i++){
-  const y=12+i*11,span=10+i*2,open=!!record.signals?.[i];
-  box(0,y,0,span,.92,.78,0x615747,g);
-  for(const side of [-1,1]){
-   const vane=group(side*span*.37,y,.08,g);
-   vane.rotation.z=side*(open?.57:.08);
-   box(side*1.4,.1,0,3.2,1.24,.46,0xa37054,g);
-   box(side*2.57,.1,-.045,.31,1.27,.56,0xc4bba0,g);
-  }
  }
- solid(peak.x,peak.z,7.8,4.8);
- box(0,1.15,2.47,1.6,2.22,.14,0x46534c,g);
- target(peak.x,peak.z+3.4,'E · Enter the signal shop',()=>{finishVisit();signalShop()},2.6);
+ solid(peak.x,peak.z,2.35,2.35);
+ for(const side of [-1,1])box(side*2.2,1.4,3,.75,2.8,.9,0x776960,g,true);
+ target(peak.x,peak.z+3.4,'E · Enter the inverted pyramid',()=>{finishVisit();pyramid()},3);
 }
 function desert(night=false,spawn=null){
  const wasBasin=record!==undefined;
@@ -430,7 +433,7 @@ function desert(night=false,spawn=null){
  const sky=night?0x434c66:0xceb699;scene.background=new THREE.Color(sky);scene.fog=new THREE.FogExp2(sky,.0085);
  resetExpanse();conductor=null;
  prepareTerrainFrontier(Math.floor((spawn?.x??0)/tileSize+.5),Math.floor((spawn?.z??23)/tileSize+.5));
- buildSemaphore();makeLakeside();buildFerry();
+ invertedTower();makeLakeside();buildFerry();
  evaluationWest=ferry.docks[0].stop.x<ferry.docks[1].stop.x?0:1;
  buildEvaluationLandscape(evaluationWest);
  intakeShore=buildIntakeShore(enterIntake);buildLakeNavigation();
@@ -446,71 +449,73 @@ function desert(night=false,spawn=null){
  oasisGrass.push({x,z,h:.95+(i%4)*.13});
  }
  rippleMaterial(oasisSurface.material);plantGrass(world,oasisGrass);
- // The former settling pool holds its two intake screens and a sluice crank.
- for(const k of [-1,1]){
-  const x=-9.2+k*1.1,z=9.2+k*.18;
-  box(x,.75,z,.26,1.58,.31,0x665c4c);solid(x,z,.26,.31);
- }
- for(let n=0;n<5;n++)box(-9.2,.30+n*.20,9.2,2.26,.075,.13,0x777765);
- const crank=mesh(geo('sluice crank',()=>new THREE.TorusGeometry(.42,.07,5,10)),0x97754f,-8.1,1.52,9.2);
- crank.rotation.y=.22;
+ palm(-8,8,1.3);palm(-10.7,11,.78);
  for(let i=0;i<95;i++){
  const x=random()*164-82,z=random()*156-98;
  if(sites.some(s=>Math.abs(x-s.x)<12&&Math.abs(z-s.z)<12)||Math.hypot(x,z-12)<10||Math.hypot(x-peak.x,z-peak.z)<9)continue;
  const h=.2+random()*.48;if(freightGroundWeight(x,z)>.69||quarryBed(x,z)||settlementReserve(x,z))continue;
  rock(x,sandHeight(x,z)-.18,z,h*2,h,h*1.36,0xa38968);
  }
- // Half-buried stelae give the bells and the semaphore a line of approach.
+ // Half-buried stelae give the bells and the pyramid a line of approach.
  for(let i=0;i<9;i++){
  const t=i/8,x=28+Math.sin(t*7)*4,z=-40-t*30;
  solid(x,z,.72,.6);const h=.95+random()*2.3;box(x,sandHeight(x,z)+h*.5-.15,z,.72,h,.6,0x92816b,world,true).rotation.z=.12*Math.sin(i)
  }
  masonry(2,1.15,8,1.1,2.6,.76,true);
- target(2,9,'E · Read the shore stone',()=>tell('Waterworks district. Main well west. Gauge house northwest. Signal shop beyond the foundry.',6));
+ target(2,9,'E · Read the shore stone',()=>tell('West: the well. Northwest: the cartographer sleeps beneath the sand. Northeast: bells beneath the mountain.',6));
  if(spawn?.evaluation)spawn=evaluationSpawn();
  buildInlandRoad();buildQuarry();buildSettlements();buildAqueductOutfall();buildBrakeBench();buildFreightKitchen();buildFreightSurvey();buildFreightMemory();
  if(spawn?.randomField)spawn=randomFieldApproach();
  makeHero(spawn?.x??0,spawn?.z??23);streamTiles(hero.position);
- if(spawn?.landmark)settleFieldApproach(spawn.landmark);installFieldShadow();hopper=createHopper(-5,12.7);startDirector();
+ if(spawn?.landmark)settleFieldApproach(spawn.landmark);installFieldShadow();hopper=createHopper(-5,12.7);startDirector();saddleAtStart();hitchQuarryHorse();
  if(night){const moon=rock(-52,33,-105,4,4,2,0xe9dbba);moon.material.emissive.setHex(0xb6b6a0)}
  $('area').textContent='The salt basin';
  if(!wasBasin||!spawn){$('wash').animate([{opacity:.55},{opacity:0}],{duration:700});noise(.12,.035)}
 }
-
+function bearing(x,z){return Math.atan2(x,z)}
 function arcDelta(a,b){return Math.atan2(Math.sin(a-b),Math.cos(a-b))}
-let signalGear=[];
-function onRelayFloor(x,z){return Math.abs(x)<6.4&&z>-5.8&&z<6.25}
-function updateRelay(){
- for(const [i,station] of signalGear.entries()){
-  const up=record.signals[i]?1:0,angle=up*.93-.44;
-  station.handle.rotation.x=angle;
-  station.shutter.position.y=1.65+up*.74;
- }
+function onStair(x,z){
+ const radius=Math.hypot(x,z);
+ if(radius<3.25||radius>6.85)return false;
+ const next=stairTravel+arcDelta(bearing(x,z),lastBearing);
+ return next>=-.17&&next<=stairLength+.17;
 }
-function signalShop(){
- reset('relay');viewAngle=0;lights(0xcab79c,1.15);
- scene.background=new THREE.Color(0x272b26);scene.fog=new THREE.FogExp2(0x33352b,.037);
- cutStone(0,-.22,0,14,.45,13.5,0xa0937a,world,'monolith');
- for(const side of [-1,1])cutStone(side*7,1.6,0,.7,3.3,13.5,0x887b64,world,'ashlar');
- cutStone(0,2.22,-6.55,14,4.5,.72,0x928770,world,'ashlar');
- record.signals??=[0,0,0];signalGear=[];
- for(let i=0;i<3;i++){
-  const x=(i-1)*3.7;
-  cutStone(x,.64,-3.4,1.9,1.3,1.52,0x756e5e,world,'monolith');solid(x,-3.4,1.9,1.52);
-  const handle=group(x,1.31,-3.4);box(0,.36,0,.13,.78,.13,0xc0a477,handle);
-  box(0,.76,0,.54,.15,.16,0x564d3d,handle);
-  box(x,2.60,-6.05,1.72,1.56,.14,0x33392f);
-  box(x,2.55,-5.94,1.51,1.27,.10,[0x9a624a,0xb99f63,0x738777][i]);
-  const shutter=box(x,2.02,-5.82,1.6,1.18,.12,0x615f50);
-  signalGear.push({handle,shutter});
-  const pitch=[147,196,247][i];
-  target(x,-2.51,()=>record.signals[i]?'E · Lower arm':'E · Raise arm',()=>{
-   record.signals[i]=1-record.signals[i];saveBasin();updateRelay();noise(.11,.029);tone(pitch,.45,'triangle');
-   if(record.signals.every(Boolean))tone(392,.86,'sine');
-  },1.8);
+function updateStair(){
+ const p=hero.position,a=bearing(p.x,p.z);
+ stairTravel+=arcDelta(a,lastBearing);lastBearing=a;
+ hero.position.y+=Math.max(0,Math.min(stairLength,stairTravel))*1.33+.16;
+ targets=stairTravel<.42?[lowerExit]:stairTravel>stairLength-.44?[upperExit]:[];
+ if(stairTravel>stairLength-.44)$('area').textContent='The false summit';
+ else $('area').textContent='The inverted stair';
+}
+let lowerExit,upperExit;
+function pyramid(){
+ reset('pyramid');viewAngle=0;stairTravel=lastBearing=0;lights(0xcbac95,1.35);
+ scene.background=new THREE.Color(0x201e25);scene.fog=new THREE.FogExp2(0x29272b,.033);
+ for(let i=0;i<=78;i++){
+ const a=stairLength*i/78,h=a*1.33;
+ const slab=box(Math.sin(a)*5.04,h-.12,Math.cos(a)*5.04,1.12,.33,3.85,i%6?0x99917c:0xc3ab7b,world,true);slab.rotation.y=a;
+ if(i%7===0){
+ const x=Math.sin(a)*6.81,z=Math.cos(a)*6.81;
+ box(x,h+.65,z,.32,1.5,.34,0x81765e);
+ rock(x,h+1.47,z,.21,.32,.21,0xdb9c57).material.emissive.setHex(0xc3894d);
  }
- box(0,2.9,5.83,3.7,.45,.40,0x655848);
- makeHero(0,4.0);$('area').textContent='Semaphore exchange';
- target(0,5.66,'E · Leave the exchange',()=>desert(nightSky,{x:peak.x,z:peak.z+5.9}),2);
- updateRelay();
+ }
+ for(let i=0;i<10;i++){
+ const a=i*turn/10;const column=box(12*Math.sin(a),7,12*Math.cos(a),3.7,24,2.7,0x9b9184,world,true);column.rotation.y=a;
+ }
+ const needle=cone(0,5,0,2.6,15,0x675e5d,4);needle.rotation.z=Math.PI;
+ const y=stairLength*1.33+.08;
+ box(0,y,-5,3.4,.25,3.3,0xb69f79);
+ box(-.1,y+.14,-5,1.8,.05,.24,0x292a29);
+ for(const s of [-1,1])box(-.72,y+.15,-5+s*.23,.72,.05,.17,0x292a29).rotation.y=s*.65;
+ makeHero(0,5);lowerExit={x:0,z:5,r:3,label:'E · Return to the basin',fn:()=>desert(nightSky,{x:peak.x,z:peak.z+6.5})};
+ upperExit={x:0,z:-5,r:3,label:'E · Step off the arrow',fn:()=>{
+ const learned=sites.filter(s=>visits(record.places[s.id])>0);
+ learned.sort((a,b)=>visits(record.places[b.id])-visits(record.places[a.id]));
+ const home=learned[0];record.ascents++;saveBasin();
+ desert(nightSky,home?{x:home.x+4.5*favored(record.places[home.id]),z:home.z+9}:{x:0,z:16});
+ $('wash').animate([{opacity:.77},{opacity:0}],{duration:850});
+ }};
+ updateStair();
 }

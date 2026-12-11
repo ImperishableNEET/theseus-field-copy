@@ -59,7 +59,7 @@ function makeCarvedHead(head){
    quad(browA,browB,browC,browD,0x514441,[s*.2,0,-1]);
   }
  });
- headPart(head,'Swept hair and cut nape',(tri,quad)=>{
+ const hair=headPart(head,'Swept hair and cut nape',(tri,quad)=>{
   const n=14,stagger=[.03,-.01,.02,-.04,0,.036,-.018,.02,-.01,.012,-.034,.015,-.02,.01];
   // Comb the roots into the offset cap opening, leaving the ends at full volume.
   function underBrim([x,y,z]){
@@ -107,17 +107,30 @@ function makeCarvedHead(head){
    lock([x-.057,.15,z-.012],[x+.049,.14,z+.003],[x+.012,.018,z+.021],[x-.022,y+(i%2)*.011,z-.035],[x,0,1],i%2?0x49392e:0x514034,0x41332a);
   }
  });
+ const geometry=hair.geometry;
+ if(!geometry.morphAttributes.position){
+  const p=geometry.attributes.position,side=new Float32Array(p.count*3),fore=new Float32Array(p.count*3);
+  for(let i=0;i<p.count;i++){
+   // Ends lift in the breeze while the upper part stays tucked into the brim.
+   const loose=1-THREE.MathUtils.smoothstep(p.getY(i),-.13,.15);
+   side[i*3]=.11*loose*loose;
+   fore[i*3+2]=.095*loose*loose;
+  }
+  geometry.morphTargetsRelative=true;
+  geometry.morphAttributes.position=[new THREE.BufferAttribute(side,3),new THREE.BufferAttribute(fore,3)];
+ }
+ hair.updateMorphTargets();
  for(const s of [-1,1]){
-  const socket=group(s*.112,.058,-.251,head);socket.rotation.y=-s*.25;
+  const socket=group(s*.114,.072,-.244,head);socket.rotation.y=-s*.19;
   headPart(socket,'Almond eye '+s,(tri,quad)=>{
-   const inner=[-s*.080,-.002,.002],upper=[s*.006,.046,-.008],outer=[s*.084,.014,.004],lower=[s*.019,-.040,-.005];
-   quad(inner,upper,outer,lower,0xffebc8,[0,0,-1]);
-   tri(inner,[s*.01,.057,-.01],upper,0x78583c,[0,0,-1]);tri(upper,[s*.01,.057,-.01],outer,0x78583c,[0,0,-1]);
+   const inner=[-s*.073,-.002,.002],upper=[s*.009,.038,-.008],outer=[s*.077,.017,.004],lower=[s*.024,-.033,-.005];
+   quad(inner,upper,outer,lower,0xe8dfbe,[0,0,-1]);
+   tri(inner,[s*.01,.047,-.01],upper,0x78583c,[0,0,-1]);tri(upper,[s*.01,.047,-.01],outer,0x78583c,[0,0,-1]);
   });
   const iris=group(0,0,-.019,socket);
   headPart(iris,'Iris and pupil',(tri,quad)=>{
-   quad([-.024,.041,0],[.024,.039,0],[.029,-.021,0],[-.021,-.032,0],0x916732,[0,0,-1]);
-   quad([-.008,.022,-.003],[.009,.021,-.003],[.010,-.015,-.003],[-.007,-.019,-.003],0x37291e,[0,0,-1]);
+   quad([-.018,.031,0],[.019,.028,0],[.023,-.016,0],[-.014,-.026,0],0x4e777e,[0,0,-1]);
+   quad([-.008,.022,-.003],[.009,.021,-.003],[.010,-.015,-.003],[-.007,-.019,-.003],0x30434a,[0,0,-1]);
   });
   eyes.push({socket,iris});
  }
@@ -138,7 +151,7 @@ function makeCarvedHead(head){
    quad(edge(i,false,true),edge(j,false,true),edge(j,true,true),edge(i,true,true),0x2d3a28,[0,-1,0]);
   }
  });
- const pin=group(-.286,.061,-.075,hat);pin.name='Brass pin pivot';
+ const pin=group(-.303,.061,-.07,hat);pin.name='Brass pin pivot';
  headPart(pin,'Stamped brass survey pin',(tri,quad)=>{
   // A small pear-shaped disc with a hanging tab; its axis of rotation is the tack.
   const rim=i=>{const a=tau*i/10;return [-.019*Math.cos(a),-.025+.049*Math.sin(a),.039*Math.cos(a)]};
@@ -163,5 +176,5 @@ function makeCarvedHead(head){
   }
   for(let i=0;i<n;i++)tri(point(4,i),point(4,(i+1)%n),[0,.255,.035],0x57744c,[0,1,0]);
  });
- return {eyes,hat,pin};
+ return {eyes,hat,pin,hair};
 }

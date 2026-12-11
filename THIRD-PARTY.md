@@ -40,11 +40,11 @@ The following creator-released CC0 recordings were trimmed, mixed to mono and en
 
 ### Ferry and waterworks
 
-The following recordings are creator-released under CC0. Source times refer to the public high-quality previews on the linked recording pages.
+The Freesound recordings below are creator-released under CC0. Their source times refer to the public high-quality previews.
 
 - kyles, [ratchet pulley winch](https://freesound.org/people/kyles/sounds/454148/), 2.06–3.32 s, for the drain wheel and lift crank.
 - eardeer, [water running through a pipe](https://freesound.org/people/eardeer/sounds/443868/), 0.02–2.73 s, for the intake drawdown.
-- JacksonML, [Sink Drain Emptying 1](https://freesound.org/people/JacksonML/sounds/336370/), 1.05–1.99 s, for the end of the drawdown.
+- Brooks Hubbard IV, U.S. Army Corps of Engineers, Kansas City District, [Perry Lake floodwater release](https://www.dvidshub.net/video/684107/corps-engineers-release-water-perry-lake-flood-pool-has-reached-capacity), 51.45–52.39 s from the DVIDS video, for the end of the drawdown. DVIDS marks the recording public domain.
 - EpicWizard, [Water Paddle med 010](https://freesound.org/people/EpicWizard/sounds/316593/), 0.00–1.60 s, for the ferryman's pole.
 - SilentStrikeZ, [wood creak](https://freesound.org/people/SilentStrikeZ/sounds/389645/), 3.18–4.30 s, for the ferry meeting the landing.
 - loganzsound, [Concrete Breaks Several Denoised](https://freesound.org/people/loganzsound/sounds/843339/), 3.12–3.92 s, for loose quarry cargo.

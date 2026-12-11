@@ -68,6 +68,7 @@ function lights(sky,power){
 }
 let surveyLook=null;
 function reset(stage){
+ clearFieldHorses();
  surveyLook=null;
  resetPadMoonwalk();
  if(phase==='desert')saveFreightTravel();
@@ -75,7 +76,7 @@ function reset(stage){
  benchRest=null;closeYardTalk();resetCombat();
  resetOrbit();
  hopper=null;grassPatches.clear();nextRustle=0;surfaceRipples.forEach(r=>r.z=-1000);
- if(world){world.traverse(o=>{if(o.userData.titleSky)o.userData.titleSky.dispose();if(o.userData.titleMaterial)o.userData.titleMaterial.dispose();if(o.userData.settlementLight)o.userData.settlementLight.dispose();if(o.userData.ruinPlate){o.material.map.dispose();o.material.dispose();o.geometry.dispose()}if(o.userData.grass)o.geometry.dispose();if(o.isInstancedMesh)o.dispose();if(o.userData.waterSurface)o.geometry.dispose();if(o.userData.passageWater)o.material.dispose();if(o.userData.temporary){o.geometry.dispose();o.material.dispose()}});scene.remove(world)}world=new THREE.Group();scene.add(world);phase=stage;obstacles=[];targets=[];flames=[];action=null;seed=71;
+ if(world){world.traverse(o=>{if(o.userData.titleSky)o.userData.titleSky.dispose();if(o.userData.titleMaterial)o.userData.titleMaterial.dispose();if(o.userData.settlementLight)o.userData.settlementLight.dispose();if(o.userData.ruinPlate){o.material.map.dispose();o.material.dispose();o.geometry.dispose()}if(o.userData.grass)o.geometry.dispose();if(o.isInstancedMesh)o.dispose();if(o.userData.waterSurface||o.userData.terrainGeometry)o.geometry.dispose();if(o.userData.cutAperture){o.material.map.dispose();o.material.dispose()}if(o.userData.passageWater)o.material.dispose();if(o.userData.temporary){o.geometry.dispose();o.material.dispose()}});scene.remove(world)}world=new THREE.Group();scene.add(world);phase=stage;obstacles=[];targets=[];flames=[];action=null;seed=71;
  scene.background=new THREE.Color(0x000000);scene.fog=null;$('hint').hidden=true;$('notice').textContent='';messageTime=0;
  $('area').textContent=stage==='desert'?'The far shore':''; slots();
 }
@@ -118,21 +119,233 @@ function tone(freq,duration,type='sine'){
  g.gain.setValueAtTime(.048,t);g.gain.exponentialRampToValueAtTime(.0001,t+duration);
  osc.connect(g).connect(audioMaster);osc.start();osc.stop(t+duration);
 }
+const winterTrainer={temperature:null,precipitation:null,cover:null,weatherHistory:[],wind:null,storm:null,directorPaused:false};
+function setTrainerWeather(key,value){
+ winterTrainer[key]=value;
+ if(key==='cover')return;
+ const history=winterTrainer.weatherHistory,at=record.fieldMinutes;
+ const entry={at,temperature:winterTrainer.temperature,precipitation:winterTrainer.precipitation,storm:winterTrainer.storm};
+ if(history.at(-1)?.at===at)history[history.length-1]=entry;
+ else history.push(entry);
+ while(history.length>1&&history[1].at<at-4500)history.shift();
+}
+function resetTrainerWeather(){
+ winterTrainer.temperature=winterTrainer.precipitation=winterTrainer.cover=null;
+ winterTrainer.weatherHistory.length=0;
+ winterTrainer.wind=null;
+ winterTrainer.storm=null;
+}
+const winterMenuButton=document.createElement('button');
+winterMenuButton.type='button';
+winterMenuButton.hidden=true;
+winterMenuButton.textContent='Weather trainer';
+cameraSettings.after(winterMenuButton);
+winterMenuButton.onclick=showWinterTrainer;
+const winterControls=[];
+function winterRow(label,values,key){
+ const row=document.createElement('button');
+ row.type='button';row.hidden=true;
+ row.adjust=direction=>{
+  const index=Math.max(0,values.findIndex(value=>value[0]===winterTrainer[key]));
+  setTrainerWeather(key,values[(index+direction+values.length)%values.length][0]);
+  refreshWinterTrainer();
+ };
+ row.onclick=()=>row.adjust(1);
+ row.refresh=()=>row.textContent=label+' · '+(values.find(value=>value[0]===winterTrainer[key])?.[1]??winterTrainer[key]);
+ winterMenuButton.before(row);winterControls.push(row);
+}
+winterRow('Temperature',[[null,'Natural'],[-18,'−18°C'],[-5,'−5°C'],[2,'2°C'],[12,'12°C']], 'temperature');
+winterRow('Precipitation',[[null,'Natural'],[0,'Off'],[.55,'Steady'],[1,'Heavy']], 'precipitation');
+winterRow('Ground',[[null,'Natural'],['snow','Snow'],['ice','Ice'],['clear','Clear']], 'cover');
+function winterButton(label,action){
+ const button=document.createElement('button');
+ button.type='button';button.hidden=true;button.textContent=label;
+ button.onclick=()=>{action();refreshWinterTrainer()};
+ winterMenuButton.before(button);winterControls.push(button);
+}
+const windPresets=[null,{speed:0,bearing:0},{speed:8,bearing:90},{speed:16,bearing:90}];
+winterButton('Wind',()=>{
+ const current=Math.max(0,windPresets.indexOf(winterTrainer.wind));
+ winterTrainer.wind=windPresets[(current+1)%windPresets.length];
+});
+const windTrainerRow=winterControls.at(-1);
+windTrainerRow.refresh=()=>{
+ const wind=winterTrainer.wind;
+ windTrainerRow.textContent='Wind · '+(wind?wind.speed+' m/s'+(wind.speed?' from '+((wind.bearing+180)%360)+'°':''):'Natural');
+};
+windTrainerRow.adjust=direction=>{
+ const index=Math.max(0,windPresets.indexOf(winterTrainer.wind));
+ winterTrainer.wind=windPresets[(index+direction+windPresets.length)%windPresets.length];
+ refreshWinterTrainer();
+};
+winterButton('Set date and time',openFieldDate);
+const fieldDateDialog=document.createElement('dialog');
+fieldDateDialog.id='field-date-dialog';
+fieldDateDialog.setAttribute('aria-labelledby','field-date-title');
+fieldDateDialog.innerHTML=`<form>
+ <h2 id="field-date-title">Set field date and time</h2>
+ <label>Date <input type="date" name="date" min="1994-11-21" max="9999-12-31" required></label>
+ <label>Time <input type="time" name="time" required></label>
+ <div class="date-actions"><button type="button">Cancel</button><button type="submit">Apply</button></div>
+ </form>`;
+$('screen').append(fieldDateDialog);
+const fieldDateForm=fieldDateDialog.querySelector('form');
+const fieldDateInput=fieldDateForm.elements.date,fieldTimeInput=fieldDateForm.elements.time;
+fieldDateForm.querySelector('[type=button]').onclick=()=>fieldDateDialog.close();
+function openFieldDate(){
+ const minutes=Math.floor(record.fieldMinutes);
+ fieldDateInput.value=new Date(fieldEpoch+Math.floor(minutes/1440)*fieldDayMs).toISOString().split('T')[0];
+ fieldTimeInput.value=fieldClockTime(minutes);
+ fieldDateDialog.showModal();
+}
+fieldDateForm.onsubmit=event=>{
+ event.preventDefault();
+ const minutes=(fieldDateInput.valueAsNumber-fieldEpoch+fieldTimeInput.valueAsNumber)/60000;
+ if(!Number.isFinite(minutes)||minutes<0)return;
+ if(minutes<record.fieldMinutes){
+  const history=winterTrainer.weatherHistory;
+  while(history.length&&history.at(-1).at>=minutes)history.pop();
+ }
+ record.fieldMinutes=minutes;
+ setTrainerWeather('temperature',winterTrainer.temperature);
+ saveBasin();
+ fieldDateDialog.close();
+ refreshWinterTrainer();
+};
+winterButton('Advance 6 hours',()=>{record.fieldMinutes+=360});
+winterButton('Advance 1 day',()=>{record.fieldMinutes+=1440});
+winterButton('Advance 1 week',()=>{record.fieldMinutes+=7*1440});
+winterButton('Advance 1 month',()=>{
+ const days=Math.floor(record.fieldMinutes/1440),date=new Date(fieldEpoch+days*fieldDayMs);
+ const year=date.getUTCFullYear(),month=date.getUTCMonth()+1;
+ const last=new Date(Date.UTC(year,month+1,0)).getUTCDate();
+ const next=Date.UTC(year,month,Math.min(date.getUTCDate(),last));
+ record.fieldMinutes+=(next-date.getTime())/fieldDayMs*1440;
+});
+winterButton('Advance 1 season',()=>{record.fieldMinutes+=91*1440});
+winterButton('Director',()=>{winterTrainer.directorPaused=!winterTrainer.directorPaused});
+const directorTrainerRow=winterControls.at(-1);
+directorTrainerRow.refresh=()=>directorTrainerRow.textContent='Director · '+(winterTrainer.directorPaused?'Paused':'Running');
+winterButton('Restore natural weather',resetTrainerWeather);
+winterButton('Sample nearby water',()=>{});
+winterControls.at(-1).onclick=()=>{
+ $('keys').textContent=waterSurveyText().replaceAll('\n',' · ');
+ lastInkKey=null;
+};
+const fieldConsole=document.createElement('dialog');
+fieldConsole.id='field-console';
+fieldConsole.innerHTML=`<form method="dialog"><button aria-label="Close console">Close</button></form>
+ <h2>Field console</h2><p>help · status · water · temp · precip · wind · storm · cover · advance · director · weather</p>
+ <form class="console-command"><input aria-label="Command" placeholder="Type help for examples" autocomplete="off" spellcheck="false"><button type="submit">Run</button></form>
+ <output aria-live="polite"></output>`;
+$('screen').append(fieldConsole);
+const consoleInput=fieldConsole.querySelector('input'),consoleOutput=fieldConsole.querySelector('output');
+const fieldHelp='water (sample nearest surface)\nstorm rain | snow | hail | dust | natural\ntemp −5 or natural\nprecip 0.8 or natural\nwind 12 270 (m/s, from bearing) | wind natural\ncover snow | ice | clear | natural\nadvance 6h | 1d\ndirector pause | resume\nweather reset';
+function trainerStatus(){
+ const {x,z}=hero.position,climate=fieldClimateAt(x,z),cover=groundWinterAt(x,z),wind=fieldWindAt(x,z),air=fieldAirQuality(x,z);
+ return climate.season+' · '+climate.temperature.toFixed(1)+'°C\n'+
+  'Snow '+Math.round(cover.snow*100)+'% · Ice '+Math.round(cover.ice*100)+'% · Wet '+Math.round(cover.wet*100)+'%\n'+
+  'Wind '+wind.speed.toFixed(1)+' m/s from '+fieldWindHeading(wind)+'° · gusts '+(wind.speed+wind.gust).toFixed(1)+' m/s\n'+
+  (climate.electrical>.26?(climate.hail>.12?'Hail storm':climate.snowfall>.20?'Thundersnow':'Thunderstorm')+'\n':'')+
+  'Wetness '+Math.round((record.heroWetness??0)*100)+'%'+(riding?' · Horse '+Math.round(riding.wetness*100)+'%':'')+'\n'+
+  'Air '+air.index+' · '+air.source+(air.dustStorm>.30?' · Dust storm':'')+'\n'+
+  'Visibility ≈ '+(world.userData.atmosphere?.visibility?.paces??'—')+' paces\n'+
+  'Director '+(winterTrainer.directorPaused?'paused':'running');
+}
+function waterSurveyText(){
+ const p=hero.position,hit=nearestFieldWater(p.x,p.z);
+ if(!hit)return 'No surface water within six paces.';
+ const w=hit.water,species=w.waterClass+' · '+w.kind;
+ const heading=(Math.round(Math.atan2(w.flowX,-w.flowZ)*180/Math.PI)+360)%360;
+ const temperature=temperatureUnit==='F'?w.temperature*1.8+32:w.temperature;
+ return species+' · '+temperature.toFixed(1)+'°'+temperatureUnit+'\n'+
+  'Salinity '+w.salinity.toFixed(2)+' g/kg · pH '+w.ph.toFixed(2)+'\n'+
+  'Depth '+w.depth.toFixed(2)+' paces · Bed pressure '+w.pressure.toFixed(2)+' kPa\n'+
+  'Ice '+Math.round(fieldIceAt(hit.x,hit.z).thickness*100)+' cm\n'+
+  (w.speed<.035?'Still water':'Current '+w.speed.toFixed(2)+' paces/s toward '+heading+'°');
+}
+function runFieldCommand(command){
+ const [name,arg,bearingArg]=command.trim().toLowerCase().replaceAll('−','-').split(/\s+/);
+ if(name==='help')return fieldHelp;
+ if(name==='status')return trainerStatus();
+ if(name==='water')return waterSurveyText();
+ if(name==='temp'||name==='precip'){
+  const n=Number(arg),temperature=name==='temp';
+  if(arg!=='natural'&&(!Number.isFinite(n)||n<(temperature?-40:0)||n>(temperature?45:1)))return fieldHelp;
+  setTrainerWeather(temperature?'temperature':'precipitation',arg==='natural'?null:n);
+ }else if(name==='wind'){
+  if(arg==='natural')winterTrainer.wind=null;
+  else{
+   const speed=Number(arg),from=Number(bearingArg);
+   if(!Number.isFinite(speed)||speed<0||speed>30||!Number.isFinite(from)||from<0||from>360)return fieldHelp;
+   winterTrainer.wind={speed,bearing:(from+180)%360};
+  }
+ }else if(name==='storm'&&['natural','rain','snow','hail','dust'].includes(arg)){
+  setTrainerWeather('storm',arg==='natural'?null:arg);
+ }else if(name==='cover'&&['natural','snow','ice','clear'].includes(arg)){
+  setTrainerWeather('cover',arg==='natural'?null:arg);
+ }else if(name==='advance'&&/^\d{1,3}[hd]$/.test(arg)){
+  record.fieldMinutes+=parseInt(arg,10)*(arg.endsWith('h')?60:1440);
+ }else if(name==='director'&&['pause','resume'].includes(arg)){
+  winterTrainer.directorPaused=arg==='pause';
+ }else if(name==='weather'&&arg==='reset'){
+  resetTrainerWeather();
+ }else return fieldHelp;
+ refreshWinterTrainer();
+ return trainerStatus();
+}
+consoleInput.addEventListener('keydown',event=>{
+ if(event.key!=='Enter')return;
+ event.preventDefault();event.stopPropagation();
+ consoleOutput.textContent=runFieldCommand(consoleInput.value);
+ consoleInput.select();
+});
+fieldConsole.querySelector('.console-command').onsubmit=event=>{
+ event.preventDefault();
+ consoleOutput.textContent=runFieldCommand(consoleInput.value);
+ consoleInput.select();
+};
+function openFieldConsole(){
+ if(!overlay)pause();
+ fieldConsole.showModal();
+ consoleOutput.textContent=trainerStatus();
+ consoleInput.focus();
+}
+function refreshWinterTrainer(){
+ if(typeof invalidateWinterClimate==='function')invalidateWinterClimate();
+ if(typeof waterClimateCells!=='undefined'){waterClimateCells.clear();refreshIceClimate()}
+ for(const row of winterControls)row.refresh?.();
+ const date=fieldDateAt(record.fieldMinutes);
+ if(overlay==='winter'){
+  const surface=trainerStatus().split('\n')[1];
+  $('keys').textContent=date.label+' · '+date.season+' · '+fieldClockTime(Math.floor(record.fieldMinutes))+'   '+surface;
+ }
+ lastInkKey=null;
+}
+function showWinterTrainer(){
+ if(phase!=='desert')return;
+ showMenu('winter','Weather trainer','Back','');
+ refreshWinterTrainer();
+}
 function showMenu(mode,title,label,caption){
  surveyLook=null;
  clearSwordCharge();resetSpinGesture();
  resetPadMoonwalk();
  clearMouseGuardAndHold();
- mouseMenuButton.hidden=itemSlotButton.hidden=pausePadButton.hidden=inputTrace.button.hidden=mode!=='pause';
+ mouseMenuButton.hidden=itemSlotButton.hidden=pausePadButton.hidden=inputTrace.button.hidden=directorOverlay.button.hidden=mode!=='pause';
  $('title-pad-setup').hidden=mode!=='title';
  if(mode==='pause')itemSlotButton.textContent=(fieldPad.usingPad()?fieldPad.cap('map'):'I')+' item · '+equippedItem();
  for(const button of mouseOptionButtons)button.hidden=mode!=='mouse';
- moonwalking=false;shieldBackwalk=false;moonwalkTurnaround=false;moonwalkSide=0;guardStep.cutOnLanding=false;gameKeyboard.resetStick();cameraSettings.hidden=formatButton.hidden=mode!=='pause';cameraButton.hidden=mode!=='camera';pendingCut=false;pendingEvade=false;resetOrbit();overlay=mode;$('menu').dataset.screen=mode;document.getElementById("heading").removeAttribute('aria-label');keys.clear();$('menu').hidden=false;$('heading').textContent=title;$('start').textContent=label;$('keys').textContent=caption;$('start').focus();
+ temperatureButton.hidden=cameraSettings.hidden=formatButton.hidden=mode!=='pause';
+ winterMenuButton.hidden=mode!=='pause'||phase!=='desert';
+ for(const row of winterControls)row.hidden=mode!=='winter';
+ moonwalking=false;shieldBackwalk=false;moonwalkTurnaround=false;moonwalkSide=0;guardStep.cutOnLanding=false;gameKeyboard.resetStick();cameraButton.hidden=mode!=='camera';pendingCut=false;pendingEvade=false;resetOrbit();overlay=mode;$('menu').dataset.screen=mode;document.getElementById("heading").removeAttribute('aria-label');keys.clear();$('menu').hidden=false;$('heading').textContent=title;$('start').textContent=label;$('keys').textContent=caption;$('start').focus();
  followSensitivity.hidden=resetFollowSensitivity.hidden=idleRecenterButton.hidden=mode!=='camera';
  syncCameraFollow();
  $('hint').hidden=true;$('wander').hidden=true;$('scatter').hidden=true;syncRateSwitch();
 }
 function play(){
+ if(overlay==='winter'){overlay='';pause();winterMenuButton.focus();return}
  if(overlay==='camera'){overlay='';pause();cameraSettings.focus();return}
  if(overlay==='mouse'){overlay='';pause();mouseMenuButton.focus();return}
  if(fixture?.play())return;
@@ -141,7 +354,9 @@ function play(){
  if(overlay==='pause'){soundInit();overlay='';$('menu').hidden=true}
 }
 function resumePauseFromPad(){
- if(overlay!=='pause'&&overlay!=='mouse'&&overlay!=='camera')return false;
+ if(fieldDateDialog.open){fieldDateDialog.close();return true}
+ if(fieldConsole.open){fieldConsole.close();return true}
+ if(overlay!=='pause'&&overlay!=='mouse'&&overlay!=='camera'&&overlay!=='winter')return false;
  overlay='pause';play();return true;
 }
 $('start').onclick=play;
@@ -296,6 +511,58 @@ const inputTrace=(()=>{
  }
  return {button,update};
 })();
+const directorOverlay=(()=>{
+ const button=document.createElement('button');
+ button.id='toggle-director-overlay';
+ button.hidden=true;
+ inputTrace.button.after(button);
+ const panel=document.createElement('pre');
+ panel.id='director-overlay';
+ panel.setAttribute('aria-label','Director debug readout');
+ panel.hidden=true;
+ panel.style.cssText='position:absolute;z-index:22;left:2%;bottom:5%;margin:0;padding:.55em .7em;color:#fff2cc;background:#101510ed;font:600 clamp(11px,1.65cqh,18px)/1.3 monospace;text-align:left;pointer-events:none;white-space:pre-wrap;max-width:62%';
+ screenEl.append(panel);
+ let enabled=false,lastPaint=-Infinity;
+ function sync(){
+  button.textContent='Director overlay · '+(enabled?'On':'Off');
+  button.setAttribute('aria-pressed',String(enabled));
+ }
+ button.onclick=()=>{
+  enabled=!enabled;
+  sync();
+  lastInkKey=null;
+  lastPaint=-Infinity;
+ };
+ sync();
+ function update(now){
+  const d=conductor;
+  const inField=phase==='desert'||phase==='regionalInterior'&&(regionalRoom?.annex||regionalRoom?.throughRoad);
+  panel.hidden=!enabled||!inField||!d||Boolean(overlay)||Boolean(yardTalk)||fieldPad.settingUp();
+  if(panel.hidden||now-lastPaint<160)return;
+  lastPaint=now;
+  const seconds=n=>Math.ceil(Math.max(0,n))+'s';
+  const waiting=d.pendingListen?'Answering the latch':
+   d.clock<d.listenUntil?'Listening · '+seconds(d.listenUntil-d.clock):
+   'Next decision in '+seconds(d.next-d.clock);
+  const active=[d.guest?'watcher nearby':'',d.feint?'feint in progress':''].filter(Boolean);
+  const last=d.lastDecision;
+  const odds=last&&beats.filter((_,i)=>last.weights[i]>0).map(beat=>
+   beat+' '+Math.round(100*last.weights[beats.indexOf(beat)]/last.total)+'%').join('  ');
+  panel.textContent=[
+   'DIRECTOR · '+d.beat.toUpperCase(),
+   waiting+' · recovery '+seconds(d.rest),
+   'Pressure '+Math.round(d.pressure*100)+'% · still '+seconds(d.still)+' · travel '+Math.round(d.travel)+' paces',
+   active.join(' · '),
+   d.lastHabitat?'Last habitat: '+d.lastHabitat.profile+' · '+Math.round(d.lastHabitat.x)+', '+Math.round(d.lastHabitat.z):'',
+   last?'Last roll: '+last.previous+' → '+last.next+' · '+last.act:'',
+   odds?'Odds at last roll: '+odds:'',
+   ...fieldReturnDebug(d),
+   watershedDispatchDebug(hero.position),
+   throughRoadDebug(d,hero.position)
+  ].filter(Boolean).join('\n');
+ }
+ return {button,update};
+})();
 $('title-pad-setup').onclick=fieldPad.showSetup;
 let selectedItem='Field map',lanternLit=true;
 try{selectedItem=localStorage.getItem('field-item-slot')||selectedItem}catch{}
@@ -361,6 +628,8 @@ screenEl.addEventListener('mousedown',event=>{
  else if(!targetLocked){requestTargetLock();mouseOwnsLock=targetLocked}
 });
 function pressFieldSword(input){
+  if(iceFallActive())return;
+  if(riding){mountedCut();return}
   if(shieldBash.time<shieldBashTiming.release)return;
   if(swordStowed&&canChargeSword()){
    setSwordStowed(false);
@@ -399,6 +668,7 @@ function pressFieldSword(input){
 }
 screenEl.addEventListener('auxclick',event=>{if(event.button===1&&fieldMouseActive(event))event.preventDefault()});
 function requestTargetLock(){
+ if(riding)return;
  mouseOwnsLock=false;
  if(ferry?.passenger||isPinned())return;
  toggleCombatLock();
@@ -442,7 +712,7 @@ function pause(){
   [fieldPad.cap('leftC')+' / '+fieldPad.cap('rightC'),'Turn view'],[fieldPad.cap('upC'),'Look around'],
   [fieldPad.cap('map'),equippedItem()],[fieldPad.cap('shield')+' + '+fieldPad.cap('upC'),'Shield bash'],[fieldPad.cap('start'),'Resume']
  ]:bindings;
- for(const [key,action] of padBindings){
+ for(const [key,action] of riding?horsePauseBindings():padBindings){
   const row=document.createElement('span'),binding=document.createElement('b');
   row.className='binding';binding.textContent=key;row.append(binding,action);$('keys').append(row);
  }
@@ -452,6 +722,24 @@ function fieldKeyDown(e){
  if(!e.code?.startsWith('FieldPad-'))fieldPad.keyboardInput();
  if(fieldPad.settingUp()){
   if(e.key==='Escape'){e.preventDefault();fieldPad.cancelSetup()}
+  return;
+ }
+ if(fieldDateDialog.open)return;
+ if(fieldConsole.open){
+  if(e.key==='F9'){e.preventDefault();fieldConsole.close()}
+  if(e.key==='Enter'&&e.target===consoleInput){
+   e.preventDefault();
+   consoleOutput.textContent=runFieldCommand(consoleInput.value);
+   consoleInput.select();
+  }
+  return;
+ }
+ if(e.key==='F9'&&phase==='desert'&&(!overlay||overlay==='pause'||overlay==='winter')){
+  e.preventDefault();if(!e.repeat)openFieldConsole();return;
+ }
+ if(e.key==='F10'&&phase==='desert'&&(!overlay||overlay==='pause'||overlay==='winter')){
+  e.preventDefault();
+  if(!e.repeat){if(overlay==='winter')play();else showWinterTrainer()}
   return;
  }
  const key=gameKeyboard.edge(e,true);if(key===null)return;
@@ -479,6 +767,9 @@ function fieldKeyDown(e){
   if(k==='enter'){e.preventDefault();const control=document.activeElement;if(control?.tagName==='BUTTON')control.click();else closeChart()}
   return;
  }
+ if(overlay==='winter'&&['arrowleft','arrowright'].includes(k)){
+  document.activeElement.adjust?.(k==='arrowleft'?-1:1);return;
+ }
  if(overlay==='camera'&&document.activeElement===followSensitivity&&(k==='arrowleft'||k==='arrowright')){
   setFollowPercent(followPercent+(k==='arrowleft'?-10:10));
   return;
@@ -489,6 +780,19 @@ function fieldKeyDown(e){
   const choices=controls.filter(el=>!el.hidden);
   const i=Math.max(0,choices.indexOf(document.activeElement));
   choices[(i+(k==='arrowup'?-1:1)+choices.length)%choices.length].focus();return;
+ }
+ if(!overlay&&iceFallActive()&&[' ','e','f','x','g','p'].includes(k))return;
+ if(!overlay&&riding){
+  if(k==='e'||e.code==='FieldPad-upC'){if(!riding.jump&&!swing)leaveHorse();return}
+  if(k===' '){horseJump();return}
+  if(k==='f'){
+   if(e.code==='FieldPad-shield')keys.add(k);
+   else spurHorse();
+   return;
+  }
+  if(['v','z','g','x'].includes(k))return;
+  if(k==='i'&&equippedItem()!=='Field map')return;
+  if(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright','shift'].includes(k)){keys.add(k);return}
  }
  if(!overlay&&surveyLook){
   if(k==='z'){requestTargetLock();return}
@@ -507,7 +811,7 @@ function fieldKeyDown(e){
   return;
  }
  if(!overlay&&phase==='desert'&&!isPinned()&&k==='m'){openChart();return}
- if(overlay){if(k==='enter'&&document.activeElement===$('sound')){$('sound').click();return}if(k==='enter'&&$('menu').contains(document.activeElement)&&document.activeElement.tagName==='BUTTON'){document.activeElement.click();return}if(k==='enter'||((overlay==='pause'||overlay==='mouse'||overlay==='camera')&&k==='escape'))play();return}
+ if(overlay){if(k==='enter'&&document.activeElement===$('sound')){$('sound').click();return}if(k==='enter'&&$('menu').contains(document.activeElement)&&document.activeElement.tagName==='BUTTON'){document.activeElement.click();return}if(k==='enter'||((overlay==='pause'||overlay==='mouse'||overlay==='camera'||overlay==='winter')&&k==='escape'))play();return}
  if(k==='escape')return pause();
  if(['q','r','c'].includes(k))beginOrbit(k);
  if(k==='g'){
@@ -516,15 +820,17 @@ function fieldKeyDown(e){
   return;
  }
  if(k==='i'){useEquippedItem();return}
-
  if((k===' '||k==='e')&&targetLocked&&guardTarget?.attention){
   const selected=lockedInteraction();
   if(selected&&!isPinned()&&!heroToolBusy()&&!guardStep.phase)selected.fn();
   return;
  }
+ if(action?.horse&&!riding&&(k==='p'||e.code==='FieldPad-a'&&shieldHeld())){
+  petHorse(action.horse);return;
+ }
  if(k==='e'&&shieldHeld()){beginShieldBash();return}
  if(k===' '&&jumpSwordChord()){e.preventDefault();beginJumpCut();return}
- if((k===' '||k==='e')&&action&&!isPinned()&&!heroToolBusy()&&!guardStep.phase){action.fn();return}
+ if((k==='e'||k===' '&&(!action?.horse||e.code==='FieldPad-a'))&&action&&!isPinned()&&!heroToolBusy()&&!guardStep.phase){action.fn();return}
  if(k===' '&&canPutAway()){setSwordStowed(true);pendingEvade=false;return}
  if(k==='w'||k==='arrowup'){
   if(!keyboardForward())
@@ -567,12 +873,13 @@ function fieldKeyUp(e){const key=gameKeyboard.edge(e,false);if(key===null)return
  }
  if(!axis.x&&!axis.z)strideBearing=null}
 window.addEventListener('keydown',fieldKeyDown);window.addEventListener('keyup',fieldKeyUp);
-function canWalk(x,z,vaultBody=null){
+function canWalk(x,z,vaultBody=null,waterExit=false){
  if(phase==='lift'&&!liftFloorAllows(x,z))return false;
  if(phase==='intake'&&!intakeFloorAllows(x,z))return false;
+ if(phase==='regionalInterior'&&!regionalInteriorFloorAllows(x,z))return false;
  const bounds={pyramid:[8,-8,8],crypt:[4.8,-8.7,8.2]}[phase]||fixture?.bounds[phase];
  if(bounds&&(Math.abs(x)>bounds[0]||z<bounds[1]||z>bounds[2]))return false;
- if(phase==='desert'&&lakeDistance(x,z)<.74)return false;
+ if(phase==='desert'&&!waterExit&&lakeDistance(x,z)<.74&&!fieldIceAt(x,z).covered)return false;
  if(phase==='pyramid'&&!onStair(x,z))return false;
  return !obstacles.some(o=>{
  if(o===vaultBody)return false;
@@ -586,32 +893,58 @@ function stepHero(dt,x,z,running,cornerSpeed=1,holdFacing=false){
  const m=locomotion,p=hero.position,input=Math.hypot(x,z);
  if(m.actor!==hero){m.actor=hero;m.speed=0;m.dx=m.dz=0}
  if(isPinned()||(phase==='desert'&&ferry?.passenger)){m.speed=0;return}
+ if(iceFallActive()){moveIceFall(dt);return}
+ if(riding)return steerHorse(dt,x,z);
  if(heroToolBusy()||benchRest){m.speed=0;return}
  if(!swing&&swordCharge.time>=.18&&!guardStep.phase){m.speed=0;return}
  const guard=guarding();
  if(stepCombatMovement(dt,m,x,z))return;
  const gearStowed=swordStowed&&rig.shieldCarry===1;
  const runSpeed=(phase==='desert'?10:7)*(gearStowed?1.06:1);
+ const footing=phase==='desert'?winterFooting(p.x,p.z):null;
+ const ice=footing?.ice??0,mud=footing?.mud??0,loss=Math.max(ice,mud*.66),priorX=m.dx,priorZ=m.dz;
  const top=moonwalking?(manualGlide.active?manualGlide.speed:2.8):guard?2.2:(targetLocked||holdFacing)?4.1:running?runSpeed:5;
  if(input){
   x/=input;z/=input;
   if(manualGlide.launch){
    m.speed=manualGlide.launch;m.dx=x;m.dz=z;manualGlide.launch=0;
   }
-  if(m.dx*x+m.dz*z<-.35)m.speed=Math.min(m.speed,3.6);
+  if(loss<.22&&m.dx*x+m.dz*z<-.35)m.speed=Math.min(m.speed,3.6);
   const angle=Math.atan2(-x,-z),turn=arcDelta(angle,hero.rotation.y);
   if(!guard&&!targetLocked&&!holdFacing&&!moonwalking){
    hero.rotation.y+=Math.sign(turn)*Math.min(Math.abs(turn),(running?19:24)*dt);
    m.dx=-Math.sin(hero.rotation.y);m.dz=-Math.cos(hero.rotation.y);
-   if(Math.abs(arcDelta(angle,hero.rotation.y))>Math.PI/2){m.speed=0;return}
+   if(loss<.22&&Math.abs(arcDelta(angle,hero.rotation.y))>Math.PI/2){m.speed=0;return}
   }else{m.dx=x;m.dz=z}
  }
+ if(loss>.06&&m.speed>0&&input){
+  const grip=1-Math.exp(-dt*(footing?.sheet?10-7.8*ice:mud>.1?12-7*mud:15-12*ice));
+  m.dx=THREE.MathUtils.lerp(priorX,m.dx,grip);
+  m.dz=THREE.MathUtils.lerp(priorZ,m.dz,grip);
+ }
  if(guard||holdFacing)m.speed=Math.min(m.speed,holdFacing&&!input?0:top);
- const goal=Math.min(1,input)*top*cornerSpeed,old=m.speed,delta=goal-old;
+ const water=phase==='desert'?fieldLiquidAt(p.x,p.z):null;
+ const wading=water?blendAt(water.depth,.09,.54):0;
+ const drag=(footing?1-.30*footing.snow-.11*footing.wet-.26*mud:1)*(1-.42*wading);
+ const goal=Math.min(1,input)*top*cornerSpeed*drag,old=m.speed,delta=goal-old;
+ if(phase==='desert'){
+  const alignment=input?(priorX*x+priorZ*z):1;
+  const turning=input?blendAt(1-alignment,.09,.75):0;
+  const braking=blendAt(old-goal,1.2,7);
+  if(testIceBalance(dt,footing,turning,braking,priorX*z-priorZ*x,guard||!running&&old<5.2))return;
+ }
+  // Mud shears sideways, but suction adds resistance when the stride ends.
+ const longitudinal=mud>.08?(goal<old?1+.28*mud:1-.42*mud):
+  footing?.sheet&&goal<old?1-.86*ice:1-.78*ice;
+ const tractionTime=dt*longitudinal;
  const rollingOut=guardStep.kind==='roll'&&guardStep.phase===2&&input&&!guard&&m.speed>goal;
- m.speed=rollingOut?Math.max(goal,old-22*dt):window.fieldKernels?.accelerate(old,goal,dt)??
-  (old+Math.sign(delta)*Math.min(Math.abs(delta),dt*(delta>0?(old<5?40:27):80)));
+ m.speed=rollingOut?Math.max(goal,old-22*dt):window.fieldKernels?.accelerate(old,goal,tractionTime)??
+  (old+Math.sign(delta)*Math.min(Math.abs(delta),tractionTime*(delta>0?(old<5?40:27):80)));
  let stride=(old+m.speed)*.5*dt;
+ if(phase==='desert'&&stride>0){
+  const windPace=fieldWindPace(fieldWindAt(p.x,p.z),m.dx,m.dz,guard);
+  stride*=frontierSitePace(p)*frontierTravelPace(p)*windPace;
+ }
  if(targetLocked&&guardTarget){
   // Stop forward travel at contact without suppressing the sideways part of a diagonal.
   const dx=guardTarget.x-p.x,dz=guardTarget.z-p.z,range=Math.hypot(dx,dz);
@@ -637,10 +970,15 @@ function stepHero(dt,x,z,running,cornerSpeed=1,holdFacing=false){
    }
   }
  }
- if(!stride)return;
- const count=Math.max(1,Math.ceil(stride/.24));
+ const currentGain=guard?.12:.24;
+ const currentTime=water?.speed>0?wading*Math.min(currentGain,.85/water.speed)*dt:0;
+ const moveX=m.dx*stride+(water?.flowX??0)*currentTime;
+ const moveZ=m.dz*stride+(water?.flowZ??0)*currentTime;
+ const distance=currentTime?Math.hypot(moveX,moveZ):stride;
+ if(!distance)return;
+ const count=Math.ceil(distance/.24);
  for(let i=0;i<count;i++){
-  const cx=p.x+m.dx*stride/count,cz=p.z+m.dz*stride/count;
+  const cx=p.x+moveX/count,cz=p.z+moveZ/count;
   if(canWalk(cx,p.z))p.x=cx;
   if(canWalk(p.x,cz))p.z=cz;
  }
@@ -790,7 +1128,7 @@ function move(dt){
  }
  let {x,z}=gameKeyboard.movement(keys);
  followIdleHeading(dt,x,z);
- updatePadMoonwalk(dt,{x,z});
+ if(!riding)updatePadMoonwalk(dt,{x,z});
  const padPlant=padMoonwalk.state==='center'||padMoonwalk.state==='planted';
  if(padPlant){x=0;z=0}
  if(canChargeSword()&&!guardStep.phase){
@@ -836,7 +1174,7 @@ function move(dt){
  }
  const moonEvade=guardStep.phase!==0&&guardStep.moonwalk;
  const keepGlide=moonwalking&&(!guardStep.phase||moonEvade);
- const backwalk=z>0&&(!x||moonwalking||gameKeyboard.padActive&&Math.abs(x)<z*.28)&&!targetLocked&&!ordinarySwing&&(keepGlide||(!pendingEvade&&!guardStep.phase))&&!isPinned()&&!heroToolBusy()&&!benchRest&&!ferry?.passenger;
+ const backwalk=!riding&&z>0&&(!x||moonwalking||gameKeyboard.padActive&&Math.abs(x)<z*.28)&&!targetLocked&&!ordinarySwing&&(keepGlide||(!pendingEvade&&!guardStep.phase))&&!isPinned()&&!heroToolBusy()&&!benchRest&&!ferry?.passenger;
  if(moonwalkTurnaround||moonwalkSide)moonwalking=true;
  else if((!backwalk&&!moonEvade)||(!couldMoonwalk&&!padMoonwalk.axis))moonwalking=false;
  else if(shieldBackwalk||moonEvade)moonwalking=true;
@@ -848,7 +1186,14 @@ function move(dt){
  const running=!keys.has('shift')&&!guarding()&&!isPinned();
  const oldX=p.x,oldZ=p.z;
  let cornerSpeed=1;
- {
+ if(riding){
+  if(!gameKeyboard.padActive){
+   // Ramp the reins independently so diagonals keep full forward speed.
+   gameKeyboard.travel(x,z,dt,5);
+   x=x?gameKeyboard.stickX:0;
+   z=z?gameKeyboard.stickZ:0;
+  }
+ }else{
   let heading=targetLocked?lockedMovementBearing():(guarding()||holdFacing||moonwalking)?hero.rotation.y:movementBearing(x,z);
   if(guarding()||holdFacing)strideBearing=null;
   const steerRun=z<0&&!gameKeyboard.padActive&&!moonwalkTurnaround&&fieldSteering()&&!targetLocked&&!shieldHeld()&&(!swing||(swordAction.running&&!swordAction.blocked&&!swordAction.spin))&&(!guardStep.phase||guardStep.kind==='roll');
@@ -916,20 +1261,38 @@ function move(dt){
   const c=Math.cos(heading),s=Math.sin(heading);[x,z]=[c*x+s*z,-s*x+c*z];
  }
  tickContactCels(dt);tickFieldCondition(dt);
+ if(phase==='desert')tickHorseKickRecovery();
+ tickHeroWetness(dt);
  stepHero(dt,x,z,running,cornerSpeed,holdFacing);
- followPadHeading(dt,x,z,holdFacing);
+ if(!riding)followPadHeading(dt,x,z,holdFacing);
  if(phase==='intake')tickIntake(dt);
  if(phase==='lift')tickLiftHouse(dt);
+ if(phase==='regionalInterior'){
+  tickRegionalInterior(dt);
+  if(phase!=='regionalInterior')return;
+ }
  hero.position.y=phase==='intake'?intakeWalkingHeight(p.x,p.z):phase==='lift'?liftFloorHeight(p.x,p.z):0;advanceCombat(dt);
- animateHero(dt,Math.hypot(p.x-oldX,p.z-oldZ),running);
+ const distance=Math.hypot(p.x-oldX,p.z-oldZ);
+ animateHero(dt,riding?0:distance,running);
  if(phase==='desert'){
+  if(tryStepThroughRoad(p,oldX,oldZ))return;
+  tickFieldIceLoad(p,dt);
   updatePassage(dt,oldX,oldZ);tickAqueductRoute(oldX,oldZ);updateBasin(dt);
  }
- applyHeroTool(dt);poseBenchRest(dt);resolveSwordContact();
+ applyHeroTool(dt);poseBenchRest(dt);
+ if(phase==='desert'){
+  tickFieldHorses(dt,distance);
+  if(riding?.transfer)poseSaddleTransfer(riding,dt);
+  poseHeroWind(dt);
+  poseIceFall();
+  poseHorsePetting();
+ }
+ resolveSwordContact();
  if(phase==='desert'){
   updateInlandRoad(dt);tickQuarry(dt);tickSettlements(dt);updateFreightKitchen(dt);tickFreightSurvey(dt);chartCartRuts(p,dt);tickYardTalk(dt);
   tickDirector(dt,oldX,oldZ);tickFreightMemory(dt,oldX,oldZ);updateHopper(dt);
-  stepAtSill(dt,!ferry?.passenger&&(p.x!==oldX||p.z!==oldZ));
+  paintFieldIce(p);
+  stepAtSill(dt,!riding&&!ferry?.passenger&&(p.x!==oldX||p.z!==oldZ));
   brushGrass(dt,oldX,oldZ);cutGrass(dt);
  }
  if(phase==='pyramid')updateStair();
@@ -943,10 +1306,27 @@ function move(dt){
   if(label){action=t;hint=label;nearest=dist}
  }
 
- hint=(phase==='lift'?(hint||liftCreatureHint()):combatHint())||fixture?.hint()||hint;
+ if(phase==='regionalInterior')hint=hint||regionalEncounterHint();
+ else hint=(phase==='lift'?(hint||liftCreatureHint()):combatHint())||fixture?.hint()||hint;
  if(targetLocked&&guardTarget?.attention){action=lockedInteraction();hint=action?friendlyLabel(action):''}
  if(benchRest)hint='E · Stand up';
- hint=hint.replaceAll('E ·','Space ·');
+ if(phase==='desert'){
+  const horse=riding?null:nearbyHorse(p,nearest);
+  if(horse){
+   action={horse,fn:()=>mountHorse(horse)};
+   const permission=horsePermission(horse);
+   const pad=fieldPad.usingPad(),pat=pad?fieldPad.cap('shield')+'+'+fieldPad.cap('a'):'P';
+   hint=permission==='settle'?'Stand quietly':permission==='owned'?
+    (pad?'Space':'E')+' · '+horse.traits.owner+'’s horse   '+pat+' · Pet':
+    (pad?'Space':'E')+' · Mount   '+pat+' · Pet';
+   if(horsePetting?.h===horse)hint='';
+  }
+  if(riding){
+   action=null;
+   hint=riding.jump||riding.transfer?'':riding.pacing?'Matching cart':locomotion.speed<.2?(fieldPad.usingPad()?fieldPad.cap('upC')+' · Dismount':'E · Dismount'):'';
+  }
+ }
+ if(!riding&&!action?.horse)hint=hint.replaceAll('E ·','Space ·');
  if(fieldPad.usingPad()){
   const caps={Space:'a',Click:'b',Z:'lock',F:'shield'};
   hint=hint.replace(/\b(Space|Click|Z|F)(?= ·)/g,key=>fieldPad.cap(caps[key]))
@@ -1062,6 +1442,7 @@ function frame(now){
  if(!overlay&&!fieldPad.settingUp()){advanceFieldTime(dt);move(dt);messageTime-=dt;if(messageTime<=0)$('notice').textContent=''}
  updateBorderCaption();
  inputTrace.update(now);
+ directorOverlay.update(now);
  if(phase==='title'){
  titleSkiff.position.y=.035*Math.sin(elapsed*.71);titleSkiff.rotation.z=.015*Math.sin(elapsed*.84);
  titleWater.uniforms.time.value=elapsed;
@@ -1073,6 +1454,7 @@ function frame(now){
  if(phase==='desert'){camera.updateMatrixWorld();evaluationFrame(dt)}
  }else if(phase==='lift'){liftCamera(dt);
  }else if(phase==='intake'){intakeCamera();
+ }else if(phase==='regionalInterior'){regionalInteriorCamera(dt);
  }else if(phase==='desert'){fieldView(dt);camera.updateMatrixWorld();evaluationFrame(dt);
  }else if(phase==='pyramid'){
  const p=hero.position, d=7;

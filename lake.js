@@ -3,7 +3,7 @@ let lakeside=null,lakeHorizon=null,paintTexture=null;
 function makeLakeside(){
  const gate=reedGate(),yaw=Math.atan2(gate.x-peak.x,gate.z-peak.z);
  const frame=group(gate.x,0,gate.z);frame.rotation.y=yaw;
- lakeside={frame,gate,center:passagePoint(frame,3,-27)};
+ lakeside={frame,gate,center:passagePoint(frame,3,-27),cosYaw:Math.cos(yaw),sinYaw:Math.sin(yaw)};
  const house=group(-6.5,-.28,-48.8,frame);house.rotation.y=.3;
  const reflectionPieces=[];
  function timber(x,y,z,w,h,d,color=0x665642,blocking=false){
@@ -59,7 +59,68 @@ function makeLakeside(){
  const toward=new THREE.Vector2(b.x-a.x,b.z-a.z).normalize();
  if(a.x>b.x)toward.negate();
  buildPaintedHorizon(toward);
+ lakeside.chop=buildLakeChop();
+}
 
+// One fixed batch of short crosswind crests. They sit on the existing water
+// instead of moving its collision surface or the reflection plane.
+function buildLakeChop(){
+ const count=28,positions=new Float32Array(count*12),vertices=new THREE.BufferAttribute(positions,3);
+ const indices=new Uint16Array(count*6);
+ for(let i=0;i<count;i++){
+  const first=i*4;
+  indices.set([first,first+1,first+2,first,first+2,first+3],i*6);
+ }
+ const geometry=new THREE.BufferGeometry();
+ geometry.setAttribute('position',vertices.setUsage(THREE.DynamicDrawUsage));
+ geometry.setIndex(new THREE.BufferAttribute(indices,1));
+ const material=new THREE.MeshBasicMaterial({color:0xa2c3bc,side:THREE.DoubleSide,
+  transparent:true,depthWrite:false,opacity:0});
+ const mesh=new THREE.Mesh(geometry,material);
+ mesh.userData.temporary=true;mesh.frustumCulled=false;mesh.renderOrder=3;
+ world.add(mesh);
+ const patches=Array.from({length:count},(_,i)=>({
+  x:48*(tileNoise(i,0,1741)-.5),z:53*(tileNoise(i,0,1742)-.5),
+  phase:tileNoise(i,0,1743),reach:.28+.94*tileNoise(i,0,1744)
+ }));
+ return {mesh,vertices,patches,x:0,z:0,phase:0,clock:elapsed};
+}
+
+function viewLakeChop(chop,p){
+ const {mesh,vertices,patches}=chop,{x,z}=lakeside.center;
+ const dt=Math.max(0,Math.min(.1,elapsed-chop.clock));
+ chop.clock=elapsed;
+ if(Math.abs(p.x-x)>62||Math.abs(p.z-z)>62){mesh.visible=false;return}
+ const wind=fieldWindAt(x,z),speed=wind.speed+.46*wind.gust,strength=blendAt(speed,1.2,10.5);
+ mesh.visible=strength>.01;
+ if(!mesh.visible)return;
+ const travel=.23+.37*speed;
+ chop.x+=wind.x*travel*dt;
+ chop.z+=wind.z*travel*dt;
+ chop.phase=(chop.phase+dt*(.30+speed*.034))%1;
+ const wrap=(q,span)=>q-Math.floor((q+span*.5)/span)*span;
+ chop.x=wrap(chop.x,48);chop.z=wrap(chop.z,53);
+ let count=0;
+ for(const patch of patches){
+  const a=x+wrap(patch.x+chop.x,48),b=z+wrap(patch.z+chop.z,53);
+  if(lakeDistance(a,b)>.85)continue;
+  const cycle=(chop.phase+patch.phase)%1;
+  const crest=Math.sin(Math.PI*cycle),half=patch.reach*(.33+.73*strength)*crest;
+  if(half<.19)continue;
+  const width=(.041+.036*strength)*crest,dx=wind.z*half,dz=-wind.x*half;
+  const u=wind.x*width,v=wind.z*width,h=.486;
+  vertices.setXYZ(count++,a-dx,h,b-dz);
+  vertices.setXYZ(count++,a+u,h,b+v);
+  vertices.setXYZ(count++,a+dx,h,b+dz);
+  vertices.setXYZ(count++,a-u,h,b-v);
+ }
+ mesh.geometry.setDrawRange(0,count*1.5);
+ if(count){
+  vertices.clearUpdateRanges();
+  vertices.addUpdateRange(0,count*3);
+  vertices.needsUpdate=true;
+ }
+ mesh.material.opacity=strength*.45;
 }
 // Project the mirrored silhouette onto the water, where a single depth-tested
 // ink layer can meet pilings cleanly. Use the source mesh only above water.
@@ -108,8 +169,10 @@ function makeWaterImage(source,level,stretch,skip,pieces){
 }
 function lakeDistance(x,z){
  if(!lakeside||Math.abs(x-lakeside.center.x)>60||Math.abs(z-lakeside.center.z)>60)return 4;
- const q=localPoint(lakeside.frame,x,z);
- return Math.hypot((q.x-3+.95*Math.sin(q.z*.16))/19.5,(q.z+27)/23.3);
+ const {frame,cosYaw,sinYaw}=lakeside;
+ const dx=x-frame.position.x,dz=z-frame.position.z;
+ const localX=cosYaw*dx-sinYaw*dz,localZ=sinYaw*dx+cosYaw*dz;
+ return Math.hypot((localX-3+.95*Math.sin(localZ*.16))/19.5,(localZ+27)/23.3);
 }
 // Keep the wading shelf intact. Only the basin below the walkable bank drops away.
 function lakeBed(radius){
@@ -168,6 +231,7 @@ function buildPaintedHorizon(toward){
  lakeHorizon.frustumCulled=false;lakeHorizon.renderOrder=-5;lakeHorizon.userData.passageWater=true;world.add(lakeHorizon);
 }
 function viewLakeside(p){
+ viewLakeChop(lakeside.chop,p);
  const d=Math.hypot(p.x-lakeside.center.x,p.z-lakeside.center.z);
  lakeHorizon.visible=d<106;
  if(!lakeHorizon.visible)return;

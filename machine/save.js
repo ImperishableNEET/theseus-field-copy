@@ -74,7 +74,7 @@
     this.persisted = true;
    } else {
     const entries = new Map();
-    for (const key of legacy) {
+    for (const key of name==='field-station-043'?legacy:[]) {
      try {
       const value = this.storage?.getItem(key);
       if (value != null) entries.set(key, value);
@@ -151,6 +151,26 @@
     if (!entries.size) return false;
     entries.clear(); return true;
    });
+  }
+
+  // Snapshot and commit only the recorder's region. A failed write must not
+  // leave the shared battery dirty or overwrite another station's history.
+  readTales(length) {
+   this.refresh();
+   return this.ram.slice(userOffset, userOffset + length);
+  }
+
+  writeTales(previous, next) {
+   this.refresh();
+   if (this.dirty || next.length !== previous.length || next.length > capacity - userOffset ||
+       previous.some((byte, i) => byte !== this.ram[userOffset + i])) {
+    throw new Error('Tale bank changed');
+   }
+   const image = this.ram.slice();
+   image.set(next, userOffset);
+   const committed = this.store(image);
+   this.ram = image;
+   return committed;
   }
 
   read(offset) {

@@ -6,3 +6,8 @@ debug-intro.*
 __pycache__/
 /dist/
 /.netlify/
+*.wad
+*.WAD
+/iwad.fc32
+*.private.fc32
+*.private.html

@@ -1,0 +1,44 @@
+'use strict';
+const assert = require('node:assert/strict');
+require('./devices.js');
+const context = {
+ createImageData:(w,h)=>({data:new Uint8ClampedArray(w*h*4)}),
+ putImageData(){}, drawImage(){}
+};
+const canvas = {hasAttribute:()=>false,getContext:()=>context,ownerDocument:{createElement:()=>({getContext:()=>context})}};
+const d = new FieldDevices(canvas);
+const pixel = (x,y)=>Array.from(d.image.data.slice(4*(320*y+x),4*(320*y+x+1)));
+assert.equal(d.read(0x120),0);
+d.write(0x120,1);
+d.write(0x124,255);
+d.write(0x128,0x030507);
+assert.equal(d.read(0x124),0);
+d.write(0x124,255);
+assert.equal(d.read(0x128),0x030507);
+d.write(0x10c,255);
+d.writeVRAM(0,0x818200ff);
+assert.equal(d.readVRAM(0),0x818200ff);
+d.writeVRAM(64000,1);
+assert.equal(d.readVRAM(64000),0);
+d.write(0x104,1);
+assert.deepEqual(pixel(0,0),[3,5,7,255]);
+assert.deepEqual(pixel(1,0),[0,0,0,255]);
+assert.deepEqual(pixel(319,239),[3,5,7,255]);
+const src = Uint8Array.from({length:64000},(_,i)=>Math.floor(i/320));
+const rgb = Uint8Array.from({length:768},(_,i)=>Math.floor(i/3));
+d.indexedFrame(src,rgb);
+assert.equal(d.frontBank,1);
+for(let y=0;y<240;y++)assert.equal(pixel(0,y)[0],Math.floor((y+.5)*5/6));
+rgb.set([231,31,27]);
+d.indexedFrame(src,rgb);
+assert.equal(d.frontBank,0);
+assert.deepEqual(pixel(0,0),[231,31,27,255]);
+src.fill(42);rgb.fill(0);
+d.flip();
+assert.deepEqual(pixel(0,0),[231,31,27,255]);
+d.write(0x120,0);
+d.writeVRAM(0,0x001f7c00);
+d.flip();
+assert.deepEqual(pixel(0,0),[255,0,0,255]);
+assert.deepEqual(pixel(1,0),[0,0,255,255]);
+console.log('Indexed mode, palette changes, VRAM, aspect correction and RGB555 restore passed');

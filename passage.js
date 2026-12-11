@@ -21,7 +21,7 @@ function buildCrossingDoors(){
  if(collide){const p=passagePoint(g,x,z);solid(p.x,p.z,w,d,g.rotation.y)}
  return m;
  }
- // Twin halves overlap inside the drainage gallery. Both use the same chipped stone.
+ // Twin halves overlap inside the burial gallery. Both use the same chipped stone.
  for(const plane of [0,wetSill]){
  for(const side of [-1,1])block(side*1.55,1.38,plane,.53,2.9,.85,0xb9ae93,true);
  block(0,3.04,plane,4.15,.49,1.05,0xb2a38b).rotation.z=.095;
@@ -76,8 +76,8 @@ function buildWater(g){
  const center=new THREE.Vector3(0,.5,wetSill-21.5);
  const water=reflectedStrips(g,center,0,42,126,t=>{
   if(t<.035||t>.965)return 0;
-  const arm=[.28,.54,.80].findIndex(center=>Math.abs(t-center)<.022);
-  return arm<0?.18:1.23+.21*arm;
+  const tier=(t*3)%1;
+  return tier<.085?0:.16+Math.floor((1-tier)*7)*.19+t*.58;
  },nightSky?0x283b34:0x384c47,.42,.85);
  return {water};
 }
@@ -102,18 +102,23 @@ function stepAtSill(dt,moving){
   const channel=foot&&foot.z<wetSill-.5&&foot.z>wetSill-43&&Math.abs(foot.x)<5.5;
   const audible=guardStep.phase!==1&&elapsed>=(rig.bootFoleyAfter??0);
   const effort=.70+.42*blendAt(rig.speed,2,8),side=2*i-1;
-  if(!drySill&&(channel||wetGround(bootPoint.x,bootPoint.z))){
+  const onIce=fieldIceAt(bootPoint.x,bootPoint.z).covered;
+  if(onIce){
+   if(audible)playTraversalCue('bootStone',effort*.8,side);
+  }else if(!drySill&&(channel||wetGround(bootPoint.x,bootPoint.z))){
    evaluationWaded(bootPoint.x,bootPoint.z);
    const force=.65+.50*blendAt(rig.speed,2,8);
-   surfaceRipples[wakeSlot++%surfaceRipples.length].set(bootPoint.x,bootPoint.z,elapsed,force);
+   emitWaterRipple(bootPoint.x,bootPoint.z,force);
    if(audible&&!playTraversalCue('bootWater',effort,side))noise(.055+.045*force,.026*force);
   }else if(stone||drySill){
    if(audible&&!playTraversalCue('bootStone',effort,side)){noise(.032,.029);tone(121,.047,'triangle')}
   }else{
-   leaveFootprint(rig.contacts[i],i);
-   if(audible)playTraversalCue(fieldBootMaterial(bootPoint.x,bootPoint.z),effort,side);
+   const contact=rig.contacts[i],surface=groundContactProfile(contact.x,contact.z);
+   leaveFootprint(contact,i,false,surface,.32+.65*blendAt(rig.speed,2,8));
+   if(audible)playTraversalCue(surface.cue,effort,side);
   }
  }
+ tickGrit();
  paintWakeField();
 }
 

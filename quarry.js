@@ -315,6 +315,7 @@ function buildQuarry(){
  q.catchBeam=solid(42,21.5,3.05,.24,quarryYaw);
  const stock=slab(12,24.1,2.2,1.25,1.10,face);
  box(0,.54,.64,2,.08,.05,0x857a64,stock);
+ syncQuarryReturn(q);
  poseQuarry(q);
 }
 function poseQuarry(q){
@@ -371,6 +372,15 @@ function tickQuarry(dt){
 }
 
 function randomFieldApproach(){
+ const picks=Object.values(record.frontierStarts??{}).reduce((sum,n)=>sum+n,0);
+ if(picks%4!==3||Math.random()<.35){
+  const frontier=frontierStart();
+  if(frontier)return {...frontier,landmark:frontier};
+ }else{
+  // Keep one traditional start in each group without repeating a province.
+  (record.frontierStarts??={}).traditional=(record.frontierStarts.traditional??0)+1;
+  saveBasin();
+ }
  const known=Object.values(record.survey).filter(s=>Number.isFinite(s?.x)&&Number.isFinite(s?.z)&&s.name);
  const anchors=[...sites,peak,inlandLift,{x:59,z:35},{x:57,z:5},...ferry.docks.map(d=>d.stop)];
  if(known.length)anchors.push(known[Math.floor(Math.random()*known.length)]);
@@ -380,11 +390,13 @@ function randomFieldApproach(){
 function settleFieldApproach(landmark){
  // Stream the district first: all ruin walls, trees and moving carts now
  // participate in the same collision query as an ordinary walking step.
+ if(landmark.biome&&settleFrontierApproach(landmark))return;
  const angle=Math.random()*Math.PI*2;
  for(const radius of [14,19,23,10,28]){
   for(let i=0;i<24;i++){
    const a=angle+i*Math.PI/12,x=landmark.x+Math.sin(a)*radius,z=landmark.z+Math.cos(a)*radius;
    if(lakeDistance(x,z)<.93||!canWalk(x,z))continue;
+   if(landmark.biome&&(groundBiome(x,z)!==landmark.biome||frontierTidalDepth(x,z)>.14))continue;
    if(![[1.2,0],[-1.2,0],[0,1.2],[0,-1.2]].every(([dx,dz])=>canWalk(x+dx,z+dz)))continue;
    hero.position.set(x,sandHeight(x,z),z);
    hero.rotation.y=viewAngle=a;
@@ -394,6 +406,35 @@ function settleFieldApproach(landmark){
  }
  // The inland yard's regular entrance is a safe landing on unusual old saves.
  hero.position.set(0,sandHeight(0,23),23);hero.rotation.y=viewAngle=0;streamTiles(hero.position);
+}
+
+function settleFrontierApproach(landmark){
+ const views=[];
+ for(const tile of loadedTiles.values())for(const view of tile.frontierViews??[]){
+  const distance=Math.hypot(view.x-landmark.x,view.z-landmark.z);
+  if(view.kind===landmark.biome&&distance<110)views.push({view,distance});
+ }
+ views.sort((a,b)=>a.distance-b.distance);
+ const turnStart=Math.random()*Math.PI*2;
+ for(const {view} of views.slice(0,12))for(const radius of [24,30,18]){
+  for(let i=0;i<10;i++){
+   const yaw=turnStart+i*Math.PI*.20,x=view.x+Math.sin(yaw)*radius,z=view.z+Math.cos(yaw)*radius;
+   const tileKey=Math.floor(x/tileSize+.5)+','+Math.floor(z/tileSize+.5);
+   if(!loadedTiles.has(tileKey)||groundBiome(x,z)!==landmark.biome||
+      !canWalk(x,z)||frontierTidalDepth(x,z)>.10)continue;
+   const h=sandHeight(x,z),end=sandHeight(view.x,view.z)+view.height;
+   if(![.14,.30,.47,.64,.80].every(t=>{
+    const a=x+(view.x-x)*t,b=z+(view.z-z)*t;
+    return sandHeight(a,b)<h+2.7+(end-h-2.7)*t;
+   }))continue;
+   if(![[1,0],[-1,0],[0,1],[0,-1]].every(([dx,dz])=>canWalk(x+dx,z+dz)))continue;
+   hero.position.set(x,h,z);
+   hero.rotation.y=viewAngle=yaw;
+   rig.lastX=x;rig.lastZ=z;rig.lastFacing=yaw;
+   return true;
+  }
+ }
+ return false;
 }
 
 // A short shelf between the running iron and the headrace. The apron at its

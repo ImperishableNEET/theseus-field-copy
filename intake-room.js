@@ -102,7 +102,9 @@ function enterIntake(side){
  target(wheelX,wheelZ+.47,()=>record.intakeDrained||
   (floating&&!onIntakePontoon(hero.position.x,hero.position.z))?'':'E · Turn drain wheel',()=>{
   if(record.intakeDrained)return;
-  record.intakeDrained=true;saveBasin();
+  record.intakeDrained=true;
+  fieldTales.observe('drain','intake');
+  saveBasin();
   if(audio){
    const now=audio.currentTime;
    playFoley('windingRatchet',now,176,.32,.23);

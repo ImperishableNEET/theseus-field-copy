@@ -14,17 +14,32 @@ screenIcons.src='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAYCAYAAAC8/
 let lastInkKey=null,freezeActor=null,inkRevision=0;
 const cappedFrameRate=30,presentationPeriod=1000/cappedFrameRate;
 let uncapPicture=false,nextPicture=null,showRateSwitch=false;
-try{uncapPicture=localStorage.getItem('return-copy-043-free-refresh')==='1'}catch{}
+try{uncapPicture=localStorage.getItem('mio-free-refresh')==='1'}catch{}
 const formatKey='theseus-picture-format';
 let widePicture=false,frameBounds;
 try{widePicture=localStorage.getItem(formatKey)==='wide'}catch{}
 const formatButton=document.createElement('button');
 formatButton.type='button';formatButton.id='picture-format';formatButton.hidden=true;
 document.getElementById('level-select').after(formatButton);
+const temperatureUnitKey='theseus-temperature-unit';
+let temperatureUnit='C';
+try{if(localStorage.getItem(temperatureUnitKey)==='F')temperatureUnit='F'}catch{}
+const temperatureButton=document.createElement('button');
+temperatureButton.type='button';temperatureButton.id='temperature-unit';temperatureButton.hidden=true;
+formatButton.after(temperatureButton);
+function syncTemperatureUnit(){
+ temperatureButton.textContent='Temperature · '+(temperatureUnit==='F'?'Fahrenheit':'Celsius');
+}
+temperatureButton.onclick=()=>{
+ temperatureUnit=temperatureUnit==='C'?'F':'C';
+ try{localStorage.setItem(temperatureUnitKey,temperatureUnit)}catch{}
+ syncTemperatureUnit();
+};
+syncTemperatureUnit();
 let followHeading=true;
 try{followHeading=localStorage.getItem('theseus-camera-follow')!=='off'}catch{}
 const cameraButton=document.createElement('button');
-cameraButton.type='button';cameraButton.hidden=true;formatButton.after(cameraButton);
+cameraButton.type='button';cameraButton.hidden=true;temperatureButton.after(cameraButton);
 const followSensitivityKey='theseus-pad-follow-percent';
 let followPercent=100;
 try{
@@ -111,7 +126,7 @@ function syncRateSwitch(){
 }
 function togglePictureRate(){
  uncapPicture=!uncapPicture;nextPicture=null;
- try{localStorage.setItem('return-copy-043-free-refresh',uncapPicture?'1':'0')}catch{}
+ try{localStorage.setItem('mio-free-refresh',uncapPicture?'1':'0')}catch{}
  syncRateSwitch();
 }
 rateButton.onclick=togglePictureRate;
@@ -192,7 +207,8 @@ function drawCartridge(){
   const flash=document.getElementById('wash').getAnimations()[0];
   const wash=flash?Number(flash.effect.getKeyframes()[0].opacity)*(1-(flash.effect.getComputedTiming().progress??1)):0;
   window.fieldSurface.picture(scene,camera,THREE,screenInk,{
-   phase,overlay,widePicture,lakeHorizon,revision:lastInkKey,wash,elapsed,actor:hero,
+   phase,overlay,widePicture,lakeHorizon,revision:lastInkKey,wash,elapsed,actor:hero,relief:fieldReliefFrame(),
+   fieldSky:world?.userData.atmosphere?.uniforms,
    frameWidth:frameBounds.width,frameHeight:frameBounds.height
   });
   document.documentElement.classList.add('signal-ready');return;
@@ -251,7 +267,33 @@ function poolFlame(){
  const card=geo('wick card',()=>new THREE.PlaneGeometry(.79,1.04).translate(0,.52,0));
  return new THREE.Mesh(card,poolFlameFrames[0]);
 }
+let wickSmokeWorld,wickSmokeMesh;
+function paintWickSmoke(sources){
+ if(wickSmokeWorld!==world){wickSmokeWorld=world;wickSmokeMesh=null}
+ if(!sources.length){if(wickSmokeMesh)wickSmokeMesh.visible=false;return}
+ if(!wickSmokeMesh){
+  const g=new THREE.BufferGeometry();
+  for(const [name,size] of [['position',3],['color',4]])
+   g.setAttribute(name,new THREE.BufferAttribute(new Float32Array(18*3*size),size).setUsage(THREE.DynamicDrawUsage));
+  wickSmokeMesh=new THREE.Mesh(g,new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide,transparent:true,depthWrite:false}));
+  wickSmokeMesh.frustumCulled=false;wickSmokeMesh.renderOrder=3;world.add(wickSmokeMesh);
+ }
+ const g=wickSmokeMesh.geometry,{position,color}=g.attributes,m=camera.matrixWorld.elements;
+ let n=0;
+ for(const source of sources.slice(0,6))for(let i=0;i<3;i++){
+  const t=(elapsed*.65+i/3+source.x*.023+Math.abs(source.z)*.013)%1,age=t<0?t+1:t;
+  const spread=.13+.36*age,drift=age*age*.25*(source.wind.speed+.6*source.wind.gust);
+  const x=source.x+drift*source.wind.x,y=source.y+.8+age*(1.9+.4*source.wind.shelter),z=source.z+drift*source.wind.z;
+  const alpha=.24*Math.sin(age*Math.PI)*(1-.43*age);
+  for(const [left,up] of [[-1,-.5],[1,-.5],[.16,1]]){
+   position.setXYZ(n,x+spread*(m[0]*left+m[4]*up),y+spread*(m[1]*left+m[5]*up),z+spread*(m[2]*left+m[6]*up));
+   color.setXYZW(n++,.39,.38,.34,alpha);
+  }
+ }
+ g.setDrawRange(0,n);position.needsUpdate=color.needsUpdate=true;wickSmokeMesh.visible=true;
+}
 function facePoolFlames(){
+ const sources=[];
  for(const tile of loadedTiles.values()){
   const lamps=tile.parts?.lamps;if(!lamps)continue;
   const site=tile.site;
@@ -264,8 +306,18 @@ function facePoolFlames(){
    glint.rotation.y=Math.atan2(camera.position.x-site.x,camera.position.z-site.z)-site.angle;
    const x=site.x+site.scale*(lamp.position.x*c+lamp.position.z*s);
    const z=site.z+site.scale*(lamp.position.z*c-lamp.position.x*s);
-   lamp.rotation.y=Math.atan2(camera.position.x-x,camera.position.z-z)-site.angle;
-   lamp.material=poolFlameFrames[(Math.floor(elapsed*(7+i%3))+i)%4];
+   const face=Math.atan2(camera.position.x-x,camera.position.z-z);
+   const wind=fieldWindAt(x,z),air=wind.speed+wind.gust;
+   const range=Math.hypot(x-camera.position.x,z-camera.position.z);
+   if(range<46)sources.push({x,y:tile.parts.g.position.y+lamp.position.y*site.scale,z,range,wind});
+   const bend=blendAt(air,.6,16)*(.8+.2*Math.sin(elapsed*11+i*1.7));
+   const across=wind.x*Math.cos(face)-wind.z*Math.sin(face);
+   lamp.rotation.set(0,face-site.angle,-.69*across*bend,'YXZ');
+   lamp.scale.set(1+.16*bend,1-.32*bend,1);
+   lamp.material=poolFlameFrames[(Math.floor(elapsed*(7+i%3+.48*Math.min(air,16)))+i)%4];
   }
  }
+ sources.sort((a,b)=>a.range-b.range);
+ world.userData.wickSmokeSources=sources;
+ paintWickSmoke(sources);
 }

@@ -24,13 +24,75 @@ function hudBearing(){
  const e=camera.matrix.elements;
  return Math.round(Math.atan2(e[8],e[10])*72/(Math.PI*2));
 }
+function fieldClockMinute(){
+ return Number.isFinite(record?.fieldMinutes)&&phase!=='title'?Math.floor(record.fieldMinutes):null;
+}
+let hudWeatherSource,hudWeatherUnit,hudWeatherTick,hudWeatherKey,hudWeatherBearing,hudWeatherText,hudWeatherDamp;
+function fieldHudWeather(minute){
+ if(minute===null||phase!=='desert'||!hero)return null;
+ const reading=fieldWeatherAt(hero.position.x,hero.position.z,minute);
+ const tick=Math.floor(record.fieldMinutes*3),override=winterTrainer.wind;
+ const bearing=Math.round(hero.rotation.y*12),damp=Math.round((record.heroWetness??0)*50);
+ if(reading===hudWeatherSource&&temperatureUnit===hudWeatherUnit&&tick===hudWeatherTick&&override===hudWeatherKey&&bearing===hudWeatherBearing&&damp===hudWeatherDamp)return hudWeatherText;
+ hudWeatherSource=reading;hudWeatherUnit=temperatureUnit;hudWeatherTick=tick;hudWeatherKey=override;hudWeatherBearing=bearing;hudWeatherDamp=damp;
+ const {temperature,humidity,pressure}=reading,wind=fieldWindAt(hero.position.x,hero.position.z);
+ const displayed=degrees=>Math.round(temperatureUnit==='F'?degrees*9/5+32:degrees);
+ const format=degrees=>String(displayed(degrees)).replace('-', '−')+'°'+temperatureUnit;
+ const group=['N','NE','E','SE','S','SW','W','NW'][Math.round(fieldWindHeading(wind)/45)%8];
+ const feels=fieldFeelsLike(hero.position,reading,wind);
+ const difference=displayed(feels)-displayed(temperature);
+ const showFeels=Math.abs(difference)>=2;
+ return hudWeatherText=[format(temperature),wind.speed<.55?'Calm':group+' '+Math.round(wind.speed)+' m/s',
+  showFeels?(difference<0?'−':'+')+Math.abs(difference)+'°':'',humidity+'%',pressure+' hPa',showFeels?'Feels '+format(feels):'','Air '+fieldAirQuality(hero.position.x,hero.position.z).index];
+}
+function paintFieldClock(ctx,w,h,minute,weather){
+ if(minute===null)return;
+ const date=fieldDateAt(minute),active=Math.min(w,h*4/3),line=Math.min(h/240,active/240);
+ const x=Math.round((w+active)*.5-active*.055),left=x-94*line;
+ ctx.save();ctx.textAlign='left';ctx.textBaseline='middle';
+ ctx.font=(9*line)+'px Register, sans-serif';
+ hudInk(ctx,date.label.toUpperCase(),left,18*line,'#f6e8c4');
+ ctx.textAlign='right';
+ hudInk(ctx,fieldClockTime(minute),x,18*line,'#f6e8c4');
+ if(weather){
+  const [temperature,wind,chill,humidity,pressure,feels,air]=weather;
+  ctx.font=(7.75*line)+'px Register, sans-serif';
+  const gap=4*line;
+  const airWidth=ctx.measureText(temperature).width;
+  const chillWidth=ctx.measureText(chill).width;
+  const feelsWidth=ctx.measureText(feels).width;
+  const windWidth=ctx.measureText(wind).width;
+  const rowWidth=airWidth+chillWidth+feelsWidth+windWidth+3*gap;
+  const weatherLeft=feels?Math.min(left,x-rowWidth):left;
+  ctx.textAlign='left';
+  hudInk(ctx,temperature,weatherLeft,29*line,'#f3e3bc');
+  if(feels){
+   const chillX=weatherLeft+airWidth+gap;
+   hudInk(ctx,chill,chillX,29*line,'#d8cba4');
+   hudInk(ctx,feels,chillX+chillWidth+gap,29*line,'#f3e3bc');
+  }
+  ctx.textAlign='right';
+  hudInk(ctx,wind,x,29*line,'#f3e3bc');
+  ctx.font=(7.6*line)+'px Register, sans-serif';
+  ctx.textAlign='left';hudInk(ctx,air,left,39*line,'#e2d3ab');
+  ctx.textAlign='right';
+  hudInk(ctx,humidity,x-42*line,39*line,'#e2d3ab');
+  hudInk(ctx,pressure,x,39*line,'#e2d3ab');
+ }
+ ctx.restore();
+}
 function hudPlaneKey(){
- const deck=hudNode('hud'),sense=hudNode('compass'),hint=hudNode('hint'),sound=hudNode('sound');
- const menu=!hudNode('menu').hidden;
- return [innerWidth,innerHeight,document.fonts.status,fieldConditionKey(),yardTalk?.id,yardTalk?.index,yardTalk?.visible,deck.hidden,menu,overlay,
+ // Paused and chart frames never draw the field instruments.
+ if(overlay==='chart')return 'chart';
+ if(!hudNode('menu').hidden){
+  const sound=hudNode('sound');
+  return 'menu|'+soundOn+'|'+sound.matches(':hover,:focus-visible');
+ }
+ if(hudNode('hud').hidden)return 'hidden';
+ const sense=hudNode('compass'),hint=hudNode('hint'),minute=fieldClockMinute();
+ return [innerWidth,innerHeight,horseGaugeState(),document.fonts.status,fieldConditionKey(),minute,fieldHudWeather(minute),yardTalk?.id,yardTalk?.index,yardTalk?.visible,
   borderCaption.ink,borderCaption.ink?borderCaption.name:'',hudNode('slots').textContent,sense.hidden?'':hudBearing(),
   hint.hidden?'':hint.textContent,hudNode('notice').textContent,
-  menu?soundOn:'',menu&&sound.matches(':hover,:focus-visible'),
   typeof screenIcons!=='undefined'&&screenIcons.complete].join('|');
 }
 // All measurements stay in CSS pixels. The caller supplies the transform into cartridge scanlines.
@@ -59,19 +121,26 @@ function hudCaption(ctx,node,centered,maxWidth,family='Survey',value=node.textCo
 function hudCompass(ctx,node){
  const rect=screenRect(node),r=Math.min(rect.width,rect.height)/2;
  if(!r)return;
+ const tick=hudBearing(),degrees=(-tick*5+360)%360;
+ const cardinal=['N','NE','E','SE','S','SW','W','NW'][Math.round(degrees/45)%8];
  ctx.save();ctx.translate(rect.left+rect.width/2,rect.top+rect.height/2);
  // Enamel pocket dial, scaled in instrument units so the rim survives at 240 lines.
  ctx.scale(r/12,r/12);
  function disc(radius,color){ctx.fillStyle=color;ctx.beginPath();ctx.arc(0,0,radius,0,Math.PI*2);ctx.fill()}
  disc(11.9,'#302920');disc(10.8,'#b48448');disc(9.2,'#38372e');disc(8.3,'#eee2b5');
  ctx.beginPath();ctx.arc(0,0,10.2,Math.PI*.93,Math.PI*1.78);ctx.lineWidth=1.1;ctx.strokeStyle='#ffe5a0';ctx.stroke();
- ctx.rotate(hudBearing()*Math.PI/36);
+ ctx.rotate(tick*Math.PI/36);
  for(let i=0;i<4;i++){ctx.fillStyle='#655f48';ctx.fillRect(-.55,-8.3,1.1,1.65);ctx.rotate(Math.PI/2)}
  function needle(y,light,shade){
   ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(-2.7,0);ctx.lineTo(0,1);ctx.fillStyle=light;ctx.fill();
   ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(2.7,0);ctx.lineTo(0,1);ctx.fillStyle=shade;ctx.fill();
  }
  needle(6.8,'#596455','#39483f');needle(-8,'#ec7148','#a94434');disc(1.25,'#564130');
+ ctx.restore();
+ ctx.save();ctx.textAlign='center';ctx.textBaseline='middle';
+ ctx.font=(r*.72)+'px Register, sans-serif';
+ hudInk(ctx,String(degrees).padStart(3,'0')+'° '+cardinal,
+  rect.left+rect.width/2,rect.bottom+r*.55,'#e8d49e');
  ctx.restore();
 }
 function paintActionLine(ctx,node,w){
@@ -105,6 +174,52 @@ function paintActionLine(ctx,node,w){
   ctx.restore();
  });
 }
+function horsePauseBindings(){
+ const pad=fieldPad.usingPad(),cap=fieldPad.cap;
+ const cut=pad?cap('b'):'L click',horse=riding.traits;
+ const sex=horse.sex==='female'?'mare':horse.gelded?'gelding':'stallion';
+ return [
+  [pad?'Stick':'W A D','Ride / steer'],[pad?'Pull back':'S','Brake / reverse'],
+  [pad?cap('a'):'F','Spur on beat'],[pad?cap('lock'):'Space','Jump'],
+  [pad?cap('shield'):'Shift','Walk / pace cart'],[pad?cap('upC'):'E','Dismount'],
+  [cut,'Cut to side'],[cut+' again','Return cut'],
+  [pad?cap('leftC')+' / '+cap('rightC'):'Q / R','Turn view'],[pad?cap('downC'):'C','Recenter'],
+  [horse.age+' yr',sex],[horse.nature,horse.breed.name]
+ ];
+}
+// Quantize recharge and pulse only the next usable shoe. The HUD stays cached
+// between changes instead of uploading a texture for every frame of a stride.
+function horseGaugeState(){
+ const h=riding;
+ if(!h||yardTalk)return -1;
+ const beat=h.stamina>=1&&!h.transfer&&!h.jump&&!h.refusal&&!h.cooldown&&!shieldHeld()&&horseSpurBeat(h);
+ return Math.floor(h.stamina*4)+(beat?32:0)+(h.flash>0?64:0);
+}
+let horseShoeStrip;
+function paintHorseGauge(ctx,w,h){
+ if(!horseShoeStrip){
+  const strip=document.createElement('canvas');strip.width=63;strip.height=9;
+  const ink=strip.getContext('2d');
+  const die=['..#####..','.##+++##.','##+ooo+##','#+o###o+#','#oo#.#oo#','#oo#.#oo#','#o+#.#+o#','#oo#.#oo#','####.####'];
+  // Four recovery stages, ready, leading hoof and spent.
+  for(let n=0;n<7;n++)for(let y=0;y<9;y++)for(let x=0;x<9;x++){
+   const mark=die[y][x];if(mark==='.')continue;
+   const lit=y>=8-2*n;
+   ink.fillStyle=mark==='#'?'#31261d':n===6?'#f39352':n===5?'#fff9d6':
+    lit?(mark==='+'?'#ffe7a1':'#e4a24c'):(mark==='+'?'#998571':'#635546');
+   ink.fillRect(n*9+x,y,1,1);
+  }
+  horseShoeStrip=strip;
+ }
+ const state=horseGaugeState(),full=(state&31)>>2,unit=h/240;
+ ctx.save();ctx.imageSmoothingEnabled=false;
+ ctx.translate(w/2-26.5*unit,38*unit);ctx.scale(unit,unit);
+ for(let i=0;i<5;i++){
+  const tile=i<full?(i===full-1&&(state&32)?5:4):i===full?((state&64)?6:state&3):0;
+  ctx.drawImage(horseShoeStrip,tile*9,0,9,9,i*11,0,9,9);
+ }
+ ctx.restore();
+}
 function paintHudPlane(ctx,w,h){
  ctx.save();
  const menu=!hudNode('menu').hidden;
@@ -128,7 +243,10 @@ function paintHudPlane(ctx,w,h){
   }
   const hint=hudNode('hint');
   if(!yardTalk&&!hint.hidden&&hint.textContent)paintActionLine(ctx,hint,w);
+  const minute=fieldClockMinute();
+  paintFieldClock(ctx,w,h,minute,fieldHudWeather(minute));
   paintFieldCondition(ctx,w,h);
+  if(riding&&!yardTalk)paintHorseGauge(ctx,w,h);
   if(yardTalk)paintYardTalk(ctx,w,h);else hudCaption(ctx,hudNode('notice'),true,Math.min(w,h*4/3)*.88);
  }
  if(menu&&overlay!=='chart'){

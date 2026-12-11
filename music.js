@@ -7,10 +7,13 @@ const scoreProfiles={
  sand:{root:196,clock:.30,meter:8,voice:'gut'},
  wood:{root:146.83,clock:.37,meter:7,voice:'reed'},
  chalk:{root:246.94,clock:.24,meter:9,voice:'glass'},
+ needle:{root:164.81,clock:.27,meter:10,voice:'wire'},
+ tidal:{root:146.83,clock:.39,meter:8,voice:'tine'},
+ canopy:{root:196,clock:.37,meter:7,voice:'bow'},
  crypt:{root:98,clock:.46,meter:8,voice:'reed',notes:[0,-5,-2,3],steps:[1,3,4,7]},
- relay:{root:130.81,clock:.31,meter:9,voice:'glass',notes:[0,2,3,7],steps:[0,2,4,7]}
+ pyramid:{root:130.81,clock:.31,meter:9,voice:'glass',notes:[0,2,3,7],steps:[0,2,4,7]}
 };
-let windGain,scoreBus,nextPulse=0,bar=0,stepInBar=0,scoreScene='',scoreHunt=0,scoreStride=0,lastMusicPoint;
+let windGain,windFilter,windPan,scoreBus,nextPulse=0,bar=0,stepInBar=0,scoreScene='',scoreHunt=0,scoreStride=0,lastMusicPoint;
 const liftScoreProfile={root:196,clock:.255,meter:8};
 const freightCall=[
  [0,'reed',0,.15,-.20],[.16,'reed',5,.115,-.20],[.45,'reed',4,.12,-.12],
@@ -29,6 +32,7 @@ const liftWorkSoundTime={};
 const instrumentBank=new Map();
 // Short, deliberately bandwidth-limited instrument samples. Synthesized voices use a 196 Hz root. Recorded pitches are measured at the playback sample rate.
 const sampleRoots={pluck:523,bow:522.4};
+const missingInstruments=new Set();
 function instrumentSample(name){
  if(instrumentBank.has(name))return instrumentBank.get(name);
  if(name==='glassTone')return instrumentSample('glass');
@@ -41,9 +45,16 @@ function instrumentSample(name){
   }
   instrumentBank.set(name,sample);return sample;
  }
- const rate=16000,length={swish:.17,gut:.67,reed:1.10,glass:1.58,bronze:1.16,heel:.15,breath:.22,clinker:.69,tine:1.53,husk:.23,wire:.47,block:.14}[name];
+ const rate=16000,length={swish:.17,gut:.67,reed:1.10,glass:1.58,bronze:1.16,heel:.15,breath:.22,clinker:.69,tine:1.53,husk:.23,wire:.47,block:.14,thunder:5.4}[name];
+ if(!Number.isFinite(length)||length<=0){
+  if(!missingInstruments.has(name)){
+   missingInstruments.add(name);
+   console.warn('Skipping unknown instrument',name);
+  }
+  return null;
+ }
  const sample=audio.createBuffer(1,Math.ceil(length*rate),rate),out=sample.getChannelData(0);
- let random=123456,previous=0,low=0,high=0;
+ let random=123456,previous=0,low=0,high=0,sub=0;
  for(let i=0;i<out.length;i++){
   const t=i/rate,a=t*196*Math.PI*2;
   random=(Math.imul(random,1664525)+1013904223)>>>0;
@@ -67,6 +78,18 @@ function instrumentSample(name){
    case 'glass':v=(Math.sin(a)+.35*Math.sin(2.008*a)+.16*Math.sin(3.6*a)*Math.exp(-7*t))*Math.exp(-3.2*t);break;
    case 'heel':v=(Math.sin(t*340+2.2*(1-Math.exp(-90*t)))+.45*hiss*Math.exp(-60*t))*Math.exp(-33*t);break;
    case 'breath':v=(hiss-previous)*.65*Math.exp(-17*t);break;
+   case 'thunder':{
+    low+=.067*(hiss-low);
+    high+=.27*(hiss-high);
+    sub+=.013*(hiss-sub);
+    const crack=(1-Math.exp(-180*t))*Math.exp(-15*t);
+    const roll=(1-Math.exp(-13*t))*(
+     .67*Math.exp(-1.16*t)+.72*Math.exp(-(((t-.47)/.29)**2))+
+     .45*Math.exp(-(((t-1.36)/.51)**2))+.25*Math.exp(-(((t-2.44)/.78)**2)));
+    const rumble=4.2*sub+2.4*(low-sub)+.55*(high-low);
+    v=(.66*high+.21*hiss)*crack+rumble*roll*Math.min(1,(length-t)*1.5);
+    break;
+   }
   }
   previous=hiss;
   out[i]=Math.max(-1,Math.min(1,v*.55))*Math.min(1,i/28,(out.length-1-i)/96);
@@ -75,8 +98,9 @@ function instrumentSample(name){
 }
 function playStem(name,time,pitch,gain,pan=0,voices=null,bus=scoreBus){
  if(gain<.001||(voices&&voices.size>=9))return;
+ const sample=instrumentSample(name);if(!sample)return;
  const source=audio.createBufferSource(),level=audio.createGain(),position=audio.createStereoPanner();
- source.buffer=instrumentSample(name);source.playbackRate.value=pitch/(sampleRoots[name]||196);
+ source.buffer=sample;source.playbackRate.value=pitch/(sampleRoots[name]||196);
  level.gain.value=gain;position.pan.value=pan;
  source.connect(level).connect(position).connect(bus);
  const dispose=()=>{
@@ -97,6 +121,12 @@ function playFoley(name,time,pitch,gain,pan=0){
  if(audio?.state==='running'&&soundOn&&!overlay)
   playStem(name,time,pitch,gain,pan,null,audioMaster);
 }
+function playFieldThunder(strength,pan=0){
+ if(audio?.state!=='running')return;
+ const near=Math.max(0,Math.min(1,strength));
+ const direction=Math.max(-1,Math.min(1,pan));
+ playFoley('thunder',audio.currentTime,196*(.75+.27*near),.70*near,direction);
+}
 let waterVoice=null;
 function waterBed(gain,rate,pan){
  if(!waterVoice&&gain>.0005){
@@ -111,14 +141,88 @@ function waterBed(gain,rate,pan){
  waterVoice.source.playbackRate.setTargetAtTime(rate,now,.18);
  waterVoice.position.pan.setTargetAtTime(pan,now,.12);
 }
-function waterPerspective(active,outside){
+// Sparse room responses leave space for the boot contacts and for still machinery.
+const regionalInteriorPhrases={
+ water:{work:'gate',period:13.4,notes:[[0,'glass',146.83,.058,-.28],[.72,'glass',196,.04,.20],[4.5,'bronze',98,.038,.31]]},
+ kiln:{work:'kiln',period:17.2,notes:[[0,'clinker',97.99,.082,-.19],[.32,'clinker',146.83,.04,.17],[6.1,'gut',82.41,.048,-.08]]},
+ observatory:{work:'align',period:19.1,notes:[[0,'tine',261.63,.063,.28],[1.45,'tine',369.99,.045,-.21],[2.1,'reed',146.83,.048,.06]]}
+};
+const regionalWorkCues={
+ gate:[[0,'chain',179,.23,-.22],[.19,'block',127,.14,-.12],[.30,'water',184,.084,.20]],
+ kiln:[[0,'clinker',110,.20,-.16],[.16,'block',156,.15,.21],[.34,'bronze',82.41,.071,.05]],
+ align:[[0,'wire',196,.15,-.15],[.18,'tine',293.66,.13,.23],[.49,'glass',392,.065,.16]],
+ complete:[[0,'block',141,.18,-.10],[.12,'chain',205,.13,.06],[.27,'clinker',130.81,.095,-.07]]
+};
+const regionalSoundVoices=new Map();
+let regionalVoiceRoom=null,regionalPhraseTime=0,regionalGearTime=0,regionalCueTime=0;
+function resetRegionalSound(room){
+ for(const [source,dispose] of regionalSoundVoices){
+  source.onended=null;
+  source.stop();
+  dispose();
+ }
+ regionalVoiceRoom=room;
+ regionalPhraseTime=audio.currentTime+1.3;
+ regionalGearTime=0;
+ regionalCueTime=0;
+}
+function regionalStem(name,time,pitch,gain,pan){
+ playStem(name,time,pitch,gain,pan,regionalSoundVoices,audioMaster);
+}
+function regionalInteriorWorkSound(kind){
+ if(phase!=='regionalInterior'||audio?.state!=='running'||!soundOn||overlay||!Object.hasOwn(regionalWorkCues,kind))return;
+ if(regionalVoiceRoom!==regionalRoom)resetRegionalSound(regionalRoom);
+ const now=audio.currentTime;
+ if(now<regionalCueTime)return;
+ regionalCueTime=now+.65;
+ for(const [offset,name,pitch,gain,pan] of regionalWorkCues[kind])
+  regionalStem(name,now+offset,pitch,gain,pan);
+}
+function regionalWaterLoad(room){
+ return Math.max(0,Math.min(1,(room.level??0)/.60));
+}
+function updateRegionalSound(room){
+ if(regionalVoiceRoom!==room)resetRegionalSound(room);
+ if(!room)return;
+ const now=audio.currentTime,phrase=regionalInteriorPhrases[room.style];
+ if(!phrase)return;
+ if(room.moving){
+  if(now>=regionalGearTime&&now>=regionalCueTime){
+   const [,name,pitch,gain,pan]=regionalWorkCues[phrase.work][0];
+   regionalStem(name,now,pitch*.78,gain*.29,pan);
+   regionalGearTime=now+.86;
+  }
+  regionalPhraseTime=Math.max(regionalPhraseTime,now+1.2);
+  return;
+ }
+ if(now<regionalPhraseTime||now<regionalCueTime)return;
+ const load=room.style==='water'?regionalWaterLoad(room):0;
+ for(const [offset,name,pitch,gain,pan] of phrase.notes)
+  regionalStem(name,now+offset,pitch*(1-.19*load),gain*(1-.24*load),pan);
+ regionalPhraseTime=now+phrase.period;
+}
+
+function waterPerspective(active,outside,wind){
  let gain=0,rate=.85,pan=0;
  if(active&&phase==='intake'){
   gain=record.intakeDrained?.025:.13;rate=record.intakeDrained?.73:1.05;pan=-.18;
+ }else if(active&&phase==='regionalInterior'&&regionalRoom?.style==='water'){
+  const load=regionalWaterLoad(regionalRoom);
+  const runoff=Math.max(0,Math.min(1,regionalRoom.runoff??load));
+  gain=.012+.051*load+.039*runoff;
+  rate=.72+.18*load+.25*runoff;
+  pan=-.23;
+ }else if(active&&phase==='regionalInterior'&&regionalRoom?.throughRoad){
+  gain=.011+.054*(regionalRoom.seep??0);rate=.88+.28*(regionalRoom.seep??0);pan=-.24;
  }else if(active&&outside){
   const p=hero.position;
   const shore=1-blendAt(Math.abs(lakeDistance(p.x,p.z)-.90),.12,.54);
   gain=shore*.062;
+  if(wind&&shore>.01){
+   const chop=blendAt(wind.speed+wind.gust*.40,2,10);
+   gain*=.90+.43*chop;
+   rate+=.19*chop;
+  }
   if(quarryWorks?.root.parent===world){
    const d=((p.x-13)*46+(p.z-21)*14)/quarryRun;
    const at=quarryRailPoint(Math.max(7,Math.min(42,d)),-6-quarryWorks.draw*2.7);
@@ -128,6 +232,17 @@ function waterPerspective(active,outside){
     gain=race;rate=1.04+.23*quarryWorks.draw;
     pan=THREE.MathUtils.clamp((dx*camera.matrixWorld.elements[0]+dz*camera.matrixWorld.elements[2])/(range+1),-.75,.75);
    }
+  }
+  for(const river of [runningWaterNear(p.x,p.z),throughRoadWaterVoice(p.x,p.z),springFallWaterVoice(p.x,p.z)])if(river&&river.gain>gain){
+   const view=camera.matrixWorld.elements;
+   gain=river.gain;rate=river.rate;
+   pan=THREE.MathUtils.clamp((river.dx*view[0]+river.dz*view[2])/(river.range+1),-.75,.75);
+  }
+  const flats=frontierWeight(frontierLand(p.x,p.z),'tidal');
+  if(flats>.37){
+   const creek=frontierTidalCreek(p.x,p.z),stage=frontierTideLevel(p.x,p.z,record.fieldMinutes);
+   const wash=(1-blendAt(creek.distance,creek.width,creek.width+8))*flats*(.017+.021*blendAt(stage,-.47,.12));
+   if(wash>gain){gain=wash;rate=.65+.28*blendAt(stage,-.5,.2);pan=0}
   }
   if(ferrySpeech||(conductor&&conductor.clock<conductor.listenUntil))gain*=.4;
  }
@@ -362,11 +477,30 @@ const fieldScore={
   [[[0,0],[2,4],[5,7]],[[1,9],[4,7]]],
   [[[2,11],[5,12]],[[1,7],[3,2],[5,4]]],
   [[[1,4],[3,7],[5,9]],[[0,12],[4,9]]]
+ ],
+ needle:[
+  [[[0,0],[3,2],[8,7]],[[1,9],[5,7],[8,0]]],
+  [[[0,5],[3,4],[7,0]],[[2,-5],[5,-3],[8,0]]],
+  [[[0,0],[2,7],[5,9],[8,4]],[[3,2],[7,0]]],
+  [[[1,-5],[4,0],[7,2]],[[3,7],[6,4],[9,0]]]
+ ],
+ tidal:[
+  [[[1,7],[4,5]],[[2,2],[7,0]]],
+  [[[0,0],[5,2]],[[1,9],[5,7]]],
+  [[[1,4],[5,2]],[[0,-5],[6,0]]],
+  [[[0,9],[4,5],[7,2]],[[3,0]]]
+ ],
+ canopy:[
+  [[[0,0],[2,4],[6,9]],[[1,7],[5,4]]],
+  [[[1,2],[4,7]],[[0,4],[4,9],[6,7]]],
+  [[[0,12],[4,9]],[[1,7],[5,0]]],
+  [[[1,0],[5,2]],[[0,4],[4,7],[6,4]]]
  ]
 };
 const fieldStyle={
  sand:[.134,-.16,2],wood:[.127,-.24,1],chalk:[.114,.24,1],
- copper:[.149,-.18,1],frost:[.119,.13,2],basalt:[.163,-.19,1],orchard:[.138,.30,1]
+ copper:[.149,-.18,1],frost:[.119,.13,2],basalt:[.163,-.19,1],orchard:[.138,.30,1],
+ needle:[.115,.10,1],tidal:[.094,-.10,2],canopy:[.107,.12,2]
 };
 const fieldPlayers=new Map();
 for(const [index,[name,takes]] of Object.entries(fieldScore).entries()){
@@ -470,8 +604,9 @@ function playFieldBar(part,player,weight,step,root,answer=false){
  const {name}=player,[gain,pan]=fieldStyle[name];
  const note=phrase.notes.find(([at])=>Math.floor(at*fieldLead.meter/part.meter)===step);
  // Let a return phrase change articulation while retaining the biome's melody.
- const secondVoice={sand:'pluck',wood:'bow',chalk:'glassTone',orchard:'pluck',basalt:'drum',copper:'pluck',frost:'glassTone'};
- const voice=phrase.line===1?secondVoice[name]:part.voice;
+ const secondVoice={sand:'pluck',wood:'bow',chalk:'glassTone',orchard:'pluck',basalt:'drum',copper:'pluck',frost:'glassTone',
+  needle:'clinker',tidal:'glassTone',canopy:'reed'};
+ const voice=phrase.line===1?(secondVoice[name]??part.voice):part.voice;
  if(note){
   // On a border the second instrument answers on a shared root or fifth.
   const pitch=answer?[ -12,-5,0,7,12,19 ].reduce((a,b)=>Math.abs(b-note[1])<Math.abs(a-note[1])?b:a):note[1];
@@ -599,15 +734,30 @@ function updateMusic(){
   scoreBus=audio.createGain();scoreBus.gain.value=0;scoreBus.connect(audioMaster);
   const buffer=audio.createBuffer(1,audio.sampleRate*2,audio.sampleRate),samples=buffer.getChannelData(0);
   for(let i=0;i<samples.length;i++)samples[i]=Math.random()*2-1;
-  const wind=audio.createBufferSource(),air=audio.createBiquadFilter();air.type='lowpass';air.frequency.value=570;
-  wind.buffer=buffer;wind.loop=true;windGain=audio.createGain();windGain.gain.value=0;wind.connect(air).connect(windGain).connect(audioMaster);wind.start();
+  const wind=audio.createBufferSource();
+  windFilter=audio.createBiquadFilter();windFilter.type='lowpass';windFilter.frequency.value=460;
+  windPan=audio.createStereoPanner();
+  windGain=audio.createGain();windGain.gain.value=0;wind.buffer=buffer;wind.loop=true;
+  wind.connect(windFilter).connect(windPan).connect(windGain).connect(audioMaster);wind.start();
  }
  const now=audio.currentTime,outside=phase==='desert',insideLift=phase==='lift';
  if(liftVoiceScene!==phase||(liftScoreVoices.size&&(!soundOn||overlay||audio.state!=='running'))){
   clearLiftVoices();liftVoiceScene=phase;
  }
- windGain.gain.setTargetAtTime(outside&&soundOn&&!overlay?.019+.006*Math.sin(elapsed*.37):0,now,.065);
- waterPerspective(soundOn&&!overlay,outside);
+ const audible=soundOn&&!overlay&&audio.state==='running';
+ const point=hero?.position,wind=audible&&outside&&point?fieldWindAt(point.x,point.z):null;
+ let airGain=0;
+ if(wind){
+  const speed=wind.speed+.57*wind.gust,view=camera.matrixWorld.elements;
+  const speech=ferrySpeech?.42:1,shelter=.44+.56*wind.shelter;
+  airGain=(.007+.038*blendAt(speed,.6,12))*shelter*speech;
+  windFilter.frequency.setTargetAtTime((260+65*speed)*shelter,now,.3);
+  const flank=-(wind.x*view[0]+wind.z*view[2]);
+  windPan.pan.setTargetAtTime(flank*.32*shelter,now,.24);
+ }
+ windGain.gain.setTargetAtTime(airGain,now,.12);
+ waterPerspective(audible,outside,wind);
+ updateRegionalSound(audible&&phase==='regionalInterior'?regionalRoom:null);
  const active=soundOn&&!overlay&&(outside||insideLift||scoreProfiles[phase]);
  const listening=outside&&conductor&&conductor.clock<conductor.listenUntil;
  scoreBus.gain.setTargetAtTime(active?(ferrySpeech?.20:listening?.16:1):0,now,listening?.27:.12);
@@ -626,6 +776,14 @@ function updateMusic(){
   parts=[[scoreProfiles.sand,(1-wood)*inland],[scoreProfiles.wood,wood*(1-chalk)*inland],[scoreProfiles.chalk,chalk*inland],
    [scoreProfiles.basalt,Math.max(0,fringe)*lowland],[scoreProfiles.orchard,Math.max(0,-fringe)*lowland],
    [scoreProfiles.copper,Math.max(0,upland)],[scoreProfiles.frost,Math.max(0,-upland)]];
+  const outer=frontierLand(x,z);
+  if(outer){
+   const weight=outer.first;
+   for(const part of parts)part[1]*=1-weight;
+   const outerParts=frontierTypes.map(kind=>[scoreProfiles[kind]??scoreProfiles.frost,frontierWeight(outer,kind)**3]);
+   const total=outerParts.reduce((sum,part)=>sum+part[1],0);
+   for(const part of outerParts)parts.push([part[0],weight*part[1]/total]);
+  }
  }
  const dominant=parts.reduce((a,b)=>a[1]>=b[1]?a:b)[0],step=stepInBar;
  const lead=outside&&step?fieldLead:dominant;
@@ -633,7 +791,7 @@ function updateMusic(){
  const delta=previous?Math.hypot(x-previous.x,z-previous.z):0;
  lastMusicPoint={x,z};
  scoreStride+=.42*((delta<8?Math.min(1,delta/(lead.clock*5)):0)-scoreStride);
- const fight=outside&&hopper&&['glide','wind','recoil'].includes(hopper.state);
+ const fight=outside&&hopper&&['air','wind','pin','recoil'].includes(hopper.state);
  scoreHunt+=(fight?.52:.18)*(Number(!!fight)-scoreHunt);
  const seed=record?.seed??31,section=Math.floor(bar/4);
  const take=((Math.imul(section+3,1597334677)^seed)>>>0)%7;
@@ -657,7 +815,7 @@ function updateMusic(){
    for(const [part] of fieldLayers){
     const answer=part!==lead;
     if(answer&&(leadSounded||step===0||step<lead.meter/2))continue;
-    const biomeWeight=parts.find(([profile])=>profile===part)[1];
+    const biomeWeight=parts.find(([profile])=>profile===part)?.[1]??0;
     const strength=biomeWeight*(1-.62*scoreHunt)*(part===scoreProfiles.sand?1-.43*open:1);
     if(strength>.02)leadSounded=playFieldBar(part,fieldPlayers.get(part),strength*(answer?.55:1),step,lead.root*night,answer);
    }
@@ -688,8 +846,8 @@ function updateMusic(){
   const frequency=lead.root*night;
   if(fight&&scoreHunt>.12&&step===0)
    playStem('bow',nextPulse,frequency*.5,scoreHunt*.10,.04);
-  if(!outside&&phase==='relay'&&step===6){
-   const turns=bar;
+  if(!outside&&phase==='pyramid'&&step===6){
+   const turns=Math.floor(Math.max(0,stairTravel)/Math.PI);
    playStem('bronze',nextPulse,frequency*2**((turns%3)*.25),.10,.55);
   }
  }

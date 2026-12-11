@@ -35,7 +35,7 @@ function kite(parent,w,h,thick,color,z){
 }
 // Each joint is a rigid display list. Static buckles and painted panels are
 // folded into that list; eyes, cloth morphs, heraldry and moving pivots stay live.
-function packHeroJoints(pivots){
+function packHeroJoints(pivots,prefix='surveyor joint/'){
  const mobile=new Set(pivots);
  for(const [number,joint] of pivots.entries()){
   const parts=[];
@@ -47,7 +47,7 @@ function packHeroJoints(pivots){
    }
   }
   visit(joint);if(parts.length<2)continue;
-  const geometry=geo('surveyor joint/'+number,()=>{
+  const geometry=geo(prefix+number,()=>{
    joint.updateWorldMatrix(true,true);
    const inverse=joint.matrixWorld.clone().invert(),local=new THREE.Matrix4();
    const position=[],color=[],index=[],v=new THREE.Vector3(),tint=new THREE.Color();
@@ -94,7 +94,7 @@ function makeHero(x,z){
  taper(elbow,0,-.13,0,.099,.085,.27,.92,0x82563a,6);rock(0,-.26,-.02,.105,.11,.108,skin,elbow);
  arms.push(arm);elbows.push(elbow);
  }
- const {eyes,hat,pin}=makeCarvedHead(head);
+ const {eyes,hat,pin,hair}=makeCarvedHead(head);
  // Both props attach to the hands. The guard hangs vertically as the elbow bends.
  const shield=group(0,-.26,-.09,elbows[0]);shield.name='Forward shield';
  kite(shield,.64,.78,.07,0xc5b48a,-.05);kite(shield,.54,.66,.025,0x43546a,-.081);
@@ -112,9 +112,23 @@ function makeHero(x,z){
  rock(0,.323,0,.064,.068,.052,0xab8751,hilt);
  packHeroJoints([body,chest,head,hat,pin,hem,...hips,...knees,...boots,...arms,...elbows,shield,sword,
   ...eyes.flatMap(eye=>[eye.socket,eye.iris]),hilt]);
- rig={hilt,shieldRest:0,shieldCarry:swordStowed?1:0,gearBeat:0,body,chest,head,hat,hem,panels,pin,hips,knees,boots,arms,elbows,shield,eyes,
+ rig={hilt,shieldRest:0,shieldCarry:swordStowed?1:0,gearBeat:0,body,chest,head,hat,hem,panels,pin,hair,hips,knees,boots,arms,elbows,shield,eyes,
   contacts:hips.map(()=>({held:false,x:0,z:0,yaw:0,goal:new THREE.Vector3()})),cut:0,speed:0,capDrag:0,clothDrag:0,lastX:x,lastZ:z,forward:1,lateral:0,
   lastFacing:hero.rotation.y,neckTurn:0,hold:0,still:0,eyeAngle:0,blinkClock:0,blinkIndex:0};animateHero(0,0,false);
+}
+function poseHeroWind(dt){
+ if(!dt||phase!=='desert')return;
+ const p=hero.position,yaw=hero.rotation.y,wind=fieldWindAt(p.x,p.z);
+ const cos=Math.cos(yaw),sin=Math.sin(yaw);
+ const side=wind.x*cos-wind.z*sin,back=wind.x*sin+wind.z*cos;
+ const force=blendAt(wind.speed+.7*wind.gust,1.4,16);
+ const flutter=force*(.86+.14*Math.sin(elapsed*10.2)+.09*Math.sin(elapsed*16.3));
+ const flex=rig.hair.morphTargetInfluences,rate=1-Math.exp(-dt*8);
+ flex[0]+=(side*flutter-flex[0])*rate;
+ flex[1]+=(back*flutter-flex[1])*rate;
+ // The coat responds after its gait and attack poses are composed.
+ rig.hem.rotation.x-=.21*back*flutter;
+ rig.hem.rotation.z+=.24*side*flutter;
 }
 function setSwordStowed(stowed){
  if(swordStowed===stowed)return;
@@ -129,7 +143,7 @@ function canPutAway(){
  return rig.still>.28&&Math.hypot(x,z)<.12&&locomotion.speed<.4;
 }
 function shieldHeld(){return keys.has('shift')||keys.has('f')||keys.has('mouseGuard')}
-function guarding(){return shieldHeld()&&(swing<=0||swordAction.shieldThrust)&&swordCharge.time<.18&&!isPinned()&&!heroToolBusy()&&!benchRest}
+function guarding(){return !riding&&shieldHeld()&&(swing<=0||swordAction.shieldThrust)&&swordCharge.time<.18&&!isPinned()&&!heroToolBusy()&&!benchRest}
 function animateFace(dt,moving,attack){
  const r=rig,head=r.head;
  const angle=hero.rotation.y-r.lastFacing;
@@ -337,11 +351,12 @@ function solveBoot(i){
  bootAim.setFromEuler(bootAngles.set(contact.pitch,contact.localYaw,0,'YXZ'));
  boot.quaternion.copy(legOrientation).multiply(bootAim);
 }
-function phaseIsGrounded(){return !isPinned()&&(phase==='desert'||phase==='intake'||phase==='lift')}
+function phaseIsGrounded(){return !isPinned()&&(phase==='desert'||phase==='intake'||phase==='lift'||phase==='regionalInterior')}
 function bootFloor(x,z){
  if(phase==='intake')return intakeWalkingHeight(x,z);
  if(phase==='lift')return liftFloorHeight(x,z);
- return sandHeight(x,z);
+ if(phase==='regionalInterior')return 0;
+ return fieldStandingHeight(x,z);
 }
 function animateHero(dt,distance,running){
  const r=rig,{body,chest,hat,hem,arms,elbows,shield}=r;
@@ -474,7 +489,7 @@ function animateHero(dt,distance,running){
  }
  if((guarding()||bashing)&&r.shieldCarry<.25)r.shieldRest=.68;
  else r.shieldRest=Math.max(0,r.shieldRest-dt);
- const onBack=swordStowed&&!guarding()&&!bashing&&r.shieldRest===0;
+ const onBack=riding||swordStowed&&!guarding()&&!bashing&&r.shieldRest===0;
  const carry=r.shieldCarry=THREE.MathUtils.clamp(r.shieldCarry+(onBack?dt/.38:-dt/(bashing?.075:.26)),0,1);
  const blend=carry*carry*(3-2*carry),lift=Math.sin(Math.PI*blend);
  arms[0].rotation.x=THREE.MathUtils.lerp(arms[0].rotation.x,.19-free*.41,blend)+.88*lift;
@@ -522,5 +537,5 @@ function animateHero(dt,distance,running){
   if(!swing&&!heroToolBusy()){const reach=Math.sin(Math.PI*r.gearBeat/.23);arms[1].rotation.z-=.64*reach;elbows[1].rotation.x+=.41*reach}
  }
  poseEvade();
- if(dt>0)tickTraversalFoley(distance);
+ if(dt>0&&!riding)tickTraversalFoley(distance);
 }

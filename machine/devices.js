@@ -39,6 +39,18 @@
    this.image = this.nativeContext.createImageData(width, height);
    this.rgba = new Uint32Array(this.image.data.buffer);
    this.banks = [new Uint16Array(pixels), new Uint16Array(pixels)];
+   // Indexed mode reuses the first 64,000 bytes of each physical bank.
+   this.indices = this.banks.map(bank => new Uint8Array(bank.buffer, 0, 320 * 200));
+   this.videoMode = 0;
+   // Three 256-byte transfer RAMs between the pixel mux and the DAC.
+   this.transfer = Uint32Array.from({length:256}, (_,i)=>i*0x010101);
+   this.transferIndex = 0;
+   this.transferEnabled = false;
+   this.mappedColors = new Uint32Array(256);
+   this.rails = new Uint32Array(96);
+   this.colorIndex = 0;
+   this.colors = new Uint32Array(256);
+   this.colors.fill(palette[0]);
    this.drawBank = 0;
    this.frontBank = 0;
    this.integerScale = options.integerScale !== false;
@@ -53,23 +65,83 @@
   // 320x240 RGB555. The first of the two pixels is the low halfword.
   readVRAM(offset) {
    if ((offset & 3) || offset < 0 || offset >= pixels * 2) return 0;
+   if (this.videoMode) {
+    const b = this.indices[this.drawBank];
+    if (offset >= b.length) return 0;
+    return (b[offset] | b[offset+1]<<8 | b[offset+2]<<16 | b[offset+3]<<24) >>> 0;
+   }
    const bank = this.banks[this.drawBank], index = offset >>> 1;
    return (bank[index] | bank[index + 1] << 16) >>> 0;
   }
 
   writeVRAM(offset, value) {
    if ((offset & 3) || offset < 0 || offset >= pixels * 2) return;
+   if (this.videoMode) {
+    const b = this.indices[this.drawBank];
+    if (offset >= b.length) return;
+    b[offset]=value; b[offset+1]=value>>>8; b[offset+2]=value>>>16; b[offset+3]=value>>>24; return;
+   }
    const bank = this.banks[this.drawBank], index = offset >>> 1;
    bank[index] = value & 0x7fff;
    bank[index + 1] = (value >>> 16) & 0x7fff;
   }
 
+  setColor(i, r, g, b) {
+   this.colors[i] = littleEndian ? (0xff000000 | b<<16 | g<<8 | r)
+                                : (r<<24 | g<<16 | b<<8 | 255);
+  }
+
+  // SDK bulk transfer. Snapshot both WASM views before the next game tick.
+  indexedFrame(indices, rgb) {
+   if (indices.length !== 64000 || rgb.length !== 768) throw Error('Expected 320x200 indexed display');
+   this.videoMode = 1;
+   this.drawBank = 1 - this.frontBank;
+   this.indices[this.drawBank].set(indices);
+   for (let i=0, j=0; i<256; i++, j+=3) this.setColor(i, rgb[j], rgb[j+1], rgb[j+2]);
+   this.flip();
+   return this.nativeFrame;
+  }
+
+  // Build only three 32-entry rails for direct color, or remap the 256
+  // active CLUT entries. Raw VRAM and palette readback never see the effect.
+  mapColor(r,g,b) {
+   const t=this.transfer;
+   r=t[r]>>>16; g=t[g]>>>8&255; b=t[b]&255;
+   return littleEndian ? (0xff000000|b<<16|g<<8|r) : (r<<24|g<<16|b<<8|255);
+  }
+
   flip() {
    this.frontBank = this.drawBank;
    const bank = this.banks[this.frontBank], rgba = this.rgba;
-   for (let i = 0; i < pixels; i++) rgba[i] = palette[bank[i]];
+   if (this.videoMode) {
+    const src = this.indices[this.frontBank], colors = this.transferEnabled ? this.mappedColors : this.colors;
+    if(this.transferEnabled) for(let i=0;i<256;i++){
+     const c=this.colors[i];
+     colors[i]=littleEndian ? this.mapColor(c&255,c>>>8&255,c>>>16&255)
+                            : this.mapColor(c>>>24,c>>>16&255,c>>>8&255);
+    }
+    // Center-sampled 5:6 line repeat preserves the 4:3 display aperture.
+    for (let y=0, dst=0; y<height; y++) {
+     const row = Math.floor((y+.5)*5/6)*width;
+     for (let x=0; x<width; x++) rgba[dst++] = colors[src[row+x]];
+    }
+   } else if(this.transferEnabled) {
+    const rails=this.rails;
+    for(let i=0;i<32;i++){
+     const v=(i<<3)|(i>>2),c=this.mapColor(v,v,v);
+     rails[i]=c&0xff0000ff;
+     rails[32+i]=c&(littleEndian?0xff00:0xff0000);
+     rails[64+i]=c&(littleEndian?0xff0000:0xff00);
+    }
+    for(let i=0;i<pixels;i++){
+     const c=bank[i];
+     rgba[i]=rails[c>>10&31]|rails[32+(c>>5&31)]|rails[64+(c&31)];
+    }
+   } else {
+    for (let i = 0; i < pixels; i++) rgba[i] = palette[bank[i] & 0x7fff];
+   }
    this.nativeContext.putImageData(this.image, 0, 0);
-   this.present();
+   if (!this.canvas.hidden) this.present();
   }
 
   // Re-present the latched image after a panel resize, without another guest flip.
@@ -143,6 +215,15 @@
     case 0x100: return this.drawBank;
     case 0x104: return this.frontBank;
     case 0x108: return this.pad;
+    case 0x12c: return Number(this.transferEnabled);
+    case 0x130: return this.transferIndex;
+    case 0x134: return this.transfer[this.transferIndex];
+    case 0x120: return this.videoMode;
+    case 0x124: return this.colorIndex;
+    case 0x128: {
+     const c = this.colors[this.colorIndex];
+     return littleEndian ? ((c & 255)<<16 | (c & 0xff00) | (c>>>16 & 255)) : c>>>8;
+    }
     case 0x110: return this.voices[0].hz;
     case 0x114: return this.voices[0].control;
     case 0x118: return this.voices[1].hz;
@@ -155,7 +236,22 @@
    switch (offset) {
     case 0x100: this.drawBank = value & 1; break;
     case 0x104: this.flip(); break;
-    case 0x10c: this.banks[this.drawBank].fill(value & 0x7fff); break;
+    case 0x10c:
+     if (this.videoMode) this.indices[this.drawBank].fill(value);
+     else this.banks[this.drawBank].fill(value & 0x7fff);
+     break;
+    case 0x12c: this.transferEnabled = !!(value&1); break;
+    case 0x130: this.transferIndex = value&255; break;
+    case 0x134:
+     this.transfer[this.transferIndex]=value&0xffffff;
+     this.transferIndex=(this.transferIndex+1)&255;
+     break;
+    case 0x120: this.videoMode = value & 1; break;
+    case 0x124: this.colorIndex = value & 255; break;
+    case 0x128:
+     this.setColor(this.colorIndex, value>>>16 & 255, value>>>8 & 255, value & 255);
+     this.colorIndex = (this.colorIndex + 1) & 255;
+     break;
     case 0x110: case 0x114: case 0x118: case 0x11c: {
      const voice = this.voices[(offset - 0x110) >> 3];
      if (offset & 4) voice.control = value >>> 0;

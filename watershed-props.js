@@ -1,18 +1,24 @@
 // Two old routes meet here: spring water runs to the weir under a cart road.
 const watershedMasonry={
  wood:{stone:0x787264,cap:0xa39b81,rut:0x7e7665,green:0x58634b,mark:0x786045},
+ cirque:{stone:0x646e80,cap:0xa0b2bd,rut:0x85969b,green:0x637578,mark:0x687f87},
+ frostwood:{stone:0x777971,cap:0xabb0a0,rut:0x8b8e7a,green:0x53694e,mark:0x8b7957},
  frost:{stone:0x6d7784,cap:0xb2c1c3,rut:0x849394,green:0x667771,mark:0x725749},
  copper:{stone:0x925d45,cap:0xb48161,rut:0xa5795a,green:0x60644b,mark:0x527c6c},
  basalt:{stone:0x53535b,cap:0x847879,rut:0x776969,green:0x666649,mark:0xb27548},
  chalk:{stone:0x8b8180,cap:0xc0b4a0,rut:0xa59c90,green:0x68725a,mark:0x895944},
  sand:{stone:0x8c755f,cap:0xc0aa83,rut:0xa18a6e,green:0x696c50,mark:0x876554},
- orchard:{stone:0x74685d,cap:0xa69d84,rut:0x8d7d6a,green:0x54634d,mark:0x795940}
+ orchard:{stone:0x74685d,cap:0xa69d84,rut:0x8d7d6a,green:0x54634d,mark:0x795940},
+ needle:{stone:0x806959,cap:0xbea88d,rut:0x9b8976,green:0x767651,mark:0x9a6b4f},
+ tidal:{stone:0x6a746c,cap:0xa3a899,rut:0x888577,green:0x777c56,mark:0x867457},
+ canopy:{stone:0x777663,cap:0xa5a286,rut:0x7f7862,green:0x4f644d,mark:0x825f4a}
 };
 
 function buildWatershedProps(t){
  const batches={stone:[],block:[],reed:[]};
  const transform=new THREE.Object3D();
  for(const route of t.weirRoutes??[]){
+  buildFordDistrict(t,route);
   const site=route.site,originI=Math.floor(site.x),originJ=Math.floor(site.z);
   const noise=n=>tileNoise(originI,originJ,1500+n);
   for(const [role,distance] of [['spring',route.spring],['ford',route.crossing]]){
@@ -62,16 +68,19 @@ function buildWatershedProps(t){
     }
     // Water issues from a low seam in the rock before it spreads into the pool.
     const lip=hand*1.28;
+    if(biome==='wood'||biome==='canopy'||biome==='chalk'){
+     prop('stone',lip,-3.48,point.y+1.16,2.0,1.93,1.37,palette.stone,-.22*hand);
+     prop('stone',lip,-3.32,point.y+2.04,1.44,.29,1.28,palette.cap,-.11*hand);
+     buildSpringFall(t,route,point,at(lip,-2.77));
+    }
     prop('stone',lip,-3.1,point.y+.82,2.9,.68,1.55,palette.cap,-.24*hand,.075*hand);
     prop('stone',lip,-2.92,point.y+.34,2.48,.48,1.43,0x4a5552,.1*hand);
     prop('stone',lip-.48*hand,-1.96,point.y+.20,.77,.27,1.10,0x739893,-.24*hand,.03);
     prop('stone',lip-.56*hand,-1.3,point.y+.09,.92,.11,.77,0x9fb3a6,.14);
-    body(lip,-3.1,3.75,2.1,-.24*hand);
-    body(high,-3.8,3.9,3.75);
     const counterBed=grade(low,-4.5);
     prop('stone',low,-4.5,counterBed+.40,3.4,1.62,2.4,palette.stone,-.47*hand);
     prop('stone',low+.7*hand,-4.8,counterBed+1.77,2.85,.65,1.8,palette.cap,-.3*hand,-.23*hand);
-    body(low,-4.5,3.8,3.25,-.28*hand);
+    for(const q of watershedSpringFootings(route))t.bodies.push(solid(q.x,q.z,q.width,q.depth,q.yaw));
     for(let n=0;n<9;n++){
      const side=n<5?hand:-hand;
      const x=side*(point.halfWidth+.2+noise(11+n)*1.1),z=-1.9+n*.92;
@@ -84,8 +93,7 @@ function buildWatershedProps(t){
 
    // Cross-river wheelways spread apart as they climb the banks. Broken courses leave
    // their rhythm legible in the ground from either entrance to the ford.
-   const turn=.13+(noise(4)-.5)*.45;
-   const line=x=>x*turn+Math.sign(x)*Math.max(0,Math.abs(x)-8)**2*.012;
+   const {line}=fordPlan(route);
    for(const side of [-1,1]){
     for(let n=0;n<16;n++){
      const x=side*(1.6+n*1.12),stride=.83+Math.min(n,7)*.022;
@@ -100,8 +108,8 @@ function buildWatershedProps(t){
      }
     }
    }
-   const tall=hand*(point.halfWidth+2.25),short=-hand*(point.halfWidth+3.95);
-   const tallZ=line(tall)+2.75,shortZ=line(short)-2.85;
+   const [marker,stub]=watershedFordMarkers(route);
+   const {x:tall,z:tallZ}=marker,{x:short,z:shortZ}=stub;
    const tallBed=grade(tall,tallZ),shortBed=grade(short,shortZ);
    const upright=biome==='frost'||biome==='chalk'||biome==='basalt';
    prop('stone',tall,tallZ,tallBed+.24,1.45,.69,1.26,palette.stone,.2);
@@ -118,12 +126,12 @@ function buildWatershedProps(t){
     prop('block',tall-.71*hand,tallZ,tallBed+2.02,.37,1.88,.38,wood,.14,-.56*hand);
     prop('block',tall-.24*hand,tallZ,tallBed+2.53,.59,.19,.71,palette.mark,.14,.12*hand);
    }
-   body(tall,tallZ,1.1,1.05);
+   body(tall,tallZ,marker.width,marker.depth);
    prop('stone',short,shortZ,shortBed+.40,1.4,.83,1.03,palette.stone,-.13);
    prop('stone',short+.20*hand,shortZ,shortBed+1.12,.98,.44,.87,palette.cap,.20);
    prop('block',short-1.67*hand,shortZ-.63,grade(short-1.67*hand,shortZ-.63)+.14,
     2.75,.42,.65,upright?palette.stone:0x665141,.46*hand,.05);
-   body(short,shortZ,1.30,1.03);
+   body(short,shortZ,stub.width,stub.depth);
    for(let n=0;n<4;n++){
     const x=(point.halfWidth+.6+n*.88)*hand,z=line(x)-2.4-noise(n+600)*1.2;
     sedge(x,z,610+n*5);
@@ -144,6 +152,59 @@ function buildWatershedProps(t){
  }
 }
 
+function buildSpringFall(tile,route,point,at){
+ const frame=group(at.x,point.y,at.z,tile.root);frame.rotation.y=point.yaw;
+ const count=22,xyz=new Float32Array(count*18),color=new Float32Array(count*18),geometry=new THREE.BufferGeometry();
+ geometry.setAttribute('position',new THREE.BufferAttribute(xyz,3).setUsage(THREE.DynamicDrawUsage));
+ geometry.setAttribute('color',new THREE.BufferAttribute(color,3));
+ const material=new THREE.MeshBasicMaterial({vertexColors:true,transparent:true,opacity:.76,
+  side:THREE.DoubleSide,depthWrite:false});
+ const curtain=new THREE.Mesh(geometry,material);
+ curtain.userData.temporary=true;curtain.frustumCulled=false;curtain.renderOrder=2;frame.add(curtain);
+ const shades=[0xa1bebb,0xd0d9c7,0x66898a,0x768f88].map(c=>new THREE.Color(c));
+ for(let i=0;i<count;i++)for(let k=0;k<6;k++)shades[i%4].toArray(color,(i*6+k)*3);
+ const fall={frame,curtain,xyz,route};
+ (tile.springFalls??=[]).push(fall);poseSpringFall(fall,0);
+}
+
+function poseSpringFall(fall,tick){
+ const lower=stageAt(fall.route,fall.route.spring)+.017;
+ const xyz=fall.xyz;
+ const drop=2.15-lower;
+ const bend=y=>.62*((2.15-y)/drop)**1.8;
+ function quad(i,x,y,z,w,h,d){
+  const xx=w*.5;
+  xyz.set([x-xx,y,z,x+xx,y,z,x+xx,y+h,z+d,x-xx,y,z,x+xx,y+h,z+d,x-xx,y+h,z+d],i*18);
+ }
+ for(let i=0;i<6;i++){
+  const x=(i-2.5)*.165;
+  quad(i,x,lower,.61,.187,drop*.48,-.42);
+  quad(6+i,x,lower+drop*.48,.19,.182,drop*.52,-.22);
+ }
+ for(let i=0;i<7;i++){
+  const f=((tick*(.071+i*.003)+i*.307)%1),y=2.15-drop*f;
+  const length=Math.min(.15+f*.22,2.18-y);
+  quad(12+i,(i-3)*.125,y,bend(y)+.035,.054+i%2*.045,length,-length*.24);
+ }
+ for(let i=0;i<3;i++){
+  const f=((tick*.06+i*.32)%1);
+  quad(19+i,(i-1)*.23,lower+.02+f*.045,.65+f*.58,.43+f*.36,.033,.082);
+ }
+ fall.curtain.geometry.attributes.position.needsUpdate=true;
+}
+
+function springFallWaterVoice(x,z){
+ let loudest=null;
+ for(const tile of loadedTiles.values())for(const fall of tile.springFalls??[]){
+  const dx=fall.frame.position.x-x,dz=fall.frame.position.z-z;
+  const range=Math.hypot(dx,dz);
+  if(range>=13)continue;
+  const gain=.095*(1-blendAt(range,1.5,13));
+  if(gain>(loudest?.gain??0))loudest={dx,dz,range,gain,rate:1.14};
+ }
+ return loudest;
+}
+
 function buildCurrentFlecks(tile){
  const flecks=[],shapes=[];
  for(const route of tile.weirRoutes){
@@ -153,7 +214,7 @@ function buildCurrentFlecks(tile){
    if(Math.floor(p.x/tileSize+.5)!==tile.i||Math.floor(p.z/tileSize+.5)!==tile.j)continue;
    if(p.y<sandHeight(p.x,p.z)+.025)continue;
    const phase=Math.abs(Math.sin(d*2.41)*6)%1;
-   flecks.push({x:p.x,z:p.z,y:p.y+.035,yaw:p.yaw,fall:route.fall,phase,width:.28+.45*phase});
+   flecks.push({route,x:p.x,z:p.z,yaw:p.yaw,phase,width:.28+.45*phase});
    shapes.push(0,0,0,0,0,0,0,0,0);
   }
  }
@@ -173,8 +234,11 @@ function runCurrentFlecks(tile,tick){
  const pos=mesh.geometry.attributes.position;
  mesh.userData.currentFlecks.forEach((p,i)=>{
   const beat=(tick/16+p.phase)%1,travel=beat*2.05-.99;
-  const x=p.x+Math.sin(p.yaw)*travel,z=p.z+Math.cos(p.yaw)*travel,y=p.y-p.fall*travel;
-  const w=p.width*Math.sin(beat*Math.PI)**2;
+  const x=p.x+Math.sin(p.yaw)*travel,z=p.z+Math.cos(p.yaw)*travel;
+  const d=(z-p.route.site.z)*p.route.direction;
+  const y=streamSurface(p.route,d)+.035;
+  const wet=blendAt(y-.035-sandHeight(x,z),.02,.09);
+  const w=p.width*Math.sin(beat*Math.PI)**2*wet;
   const dx=w*Math.cos(p.yaw),dz=-w*Math.sin(p.yaw);
   pos.setXYZ(i*3,x-dx,y,z-dz);pos.setXYZ(i*3+1,x+dx*.63,y,z+dz*.63);
   pos.setXYZ(i*3+2,x+dx*.27+Math.sin(p.yaw)*w*.31,y,z+dz*.27+Math.cos(p.yaw)*w*.31);

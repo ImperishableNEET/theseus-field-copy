@@ -7,6 +7,7 @@ class FieldVideo {
   this.raster=raster;
   this.images=new WeakMap();
   this.vertices=[];
+  this.indexSpans=new WeakMap();
   this.srgb=new Float32Array(4097);
   for(let i=0;i<this.srgb.length;i++){
    const x=i/4096;this.srgb[i]=x<=.0031308?12.92*x:1.055*x**(1/2.4)-.055;
@@ -108,8 +109,9 @@ class FieldVideo {
   const bg=scene.background?.isColor?scene.background:scene.fog?.color;
   r.clear(bg?(Math.round(this.encode(bg.r)*31)<<10)|(Math.round(this.encode(bg.g)*31)<<5)|Math.round(this.encode(bg.b)*31):0);
   if(options.background)options.background(r);
+  const relief=options.relief,reliefDrawn=relief&&bg&&relief.draw(r,camera,bg);
   const meshes=[],lights={sun:null,sky:null,points:[]};let wakes=null;
-  const stats={meshes:0,instances:0,triangles:0,culled:0};
+  const stats={meshes:0,instances:0,triangles:0,culled:0,reliefSamples:relief?.samples??0,reliefPixels:relief?.covered??0};
   const visit=node=>{
    if(!node.visible)return;
    if(node.isLOD&&node.autoUpdate)node.update(camera);
@@ -121,7 +123,7 @@ class FieldVideo {
      const mat=node.material,uniforms=mat.uniforms;
      if(uniforms?.displacement&&uniforms?.density)wakes=uniforms;
      // The screen-aligned painted sky is composited by the background unit.
-     if(!uniforms?.wood&&mat.visible!==false){
+     if(!uniforms?.wood&&!node.userData.fieldSky&&mat.visible!==false){
       if(node.frustumCulled&&!node.isSprite&&!t.frustum.intersectsObject(node))stats.culled++;
       else{
        const w=node.matrixWorld.elements,v=camera.matrixWorldInverse.elements;
@@ -140,7 +142,8 @@ class FieldVideo {
   meshes.sort((a,b)=>a.node.renderOrder-b.node.renderOrder||
    (+!!a.node.material.transparent)-(+!!b.node.material.transparent)||
    (a.node.material.transparent?b.z-a.z:a.z-b.z));
-  const frame={T,camera,lights,stats,fog:scene.fog,wakes,wake:this.wakeMap(wakes)};
+  const frame={T,camera,lights,stats,fog:scene.fog,wakes,wake:this.wakeMap(wakes),
+   reliefLimit:reliefDrawn?relief.registers[5]+19:Infinity};
   for(const {node} of meshes){
    stats.meshes++;
    if(node.isInstancedMesh){
@@ -195,13 +198,13 @@ class FieldVideo {
   if(alpha<=0)return;
   const lamp=mat.isMeshLambertMaterial||mat.isMeshPhongMaterial||mat.isMeshStandardMaterial;
   const m=matrix.elements,mv=t.modelView.multiplyMatrices(camera.matrixWorldInverse,matrix).elements;
-  const normal=t.normal.getNormalMatrix(matrix),view=camera.matrixWorldInverse.elements;
+  const normal=lamp?t.normal.getNormalMatrix(matrix):null,view=camera.matrixWorldInverse.elements;
   const cp=camera.matrixWorld.elements,pr=camera.projectionMatrix.elements;
   const width=raster.width,height=raster.height,near=camera.near,far=camera.far;
   const morph=node.morphTargetInfluences,targets=g.morphAttributes.position;
   const colors=mat.vertexColors?at.color:null;
   const sun=lights.sun,sky=lights.sky,dir=t.dir;
-  const flip=matrix.determinant()<0?-1:1;
+  const flip=mat.side===T.DoubleSide?1:matrix.determinant()<0?-1:1;
   const useFog=mat.fog!==false&&fog&&!mirror&&!strips;
   const hw=width*.5,hh=height*.5;
   const project=v=>{
@@ -209,7 +212,29 @@ class FieldVideo {
    v.x=hw*(1+(pr[0]*v.cx+pr[4]*v.cy-pr[8]*v.z+pr[12])*q);
    v.y=hh*(1-(pr[1]*v.cx+pr[5]*v.cy-pr[9]*v.z+pr[13])*q);
   };
-  for(let i=0;i<positions.count;i++){
+  let vertexStart=indices?0:start,vertexEnd=indices?positions.count:end;
+  if(indices&&(start>0||end<indices.count)){
+   let cached=this.indexSpans.get(indices);
+   if(cached?.version!==indices.version){
+    cached={version:indices.version,spans:new Map()};
+    this.indexSpans.set(indices,cached);
+   }
+   const range=start+','+end;
+   let span=cached.spans.get(range);
+   if(!span){
+    let low=positions.count,high=-1;
+    for(let n=start;n<end;n++){
+     const i=indices.getX(n);
+     if(i<low)low=i;
+     if(i>high)high=i;
+    }
+    span=[low,high+1];
+    if(cached.spans.size>=12)cached.spans.clear();
+    cached.spans.set(range,span);
+   }
+   [vertexStart,vertexEnd]=span;
+  }
+  for(let i=vertexStart;i<vertexEnd;i++){
    let x=positions.getX(i),y=positions.getY(i),z=positions.getZ(i);
    if(targets&&morph){
     const bx=x,by=y,bz=z;
@@ -300,6 +325,7 @@ class FieldVideo {
   };
   for(let i=start;i+2<end;i+=3){
    const a=this.vertices[indices?indices.getX(i):i],b=this.vertices[indices?indices.getX(i+1):i+1],c=this.vertices[indices?indices.getX(i+2):i+2];
+   if(node.userData.terrainGeometry&&Math.min(a.z,b.z,c.z)>frame.reliefLimit&&Math.max(a.z,b.z,c.z)<239)continue;
    if(a.z<near&&b.z<near&&c.z<near||a.z>far&&b.z>far&&c.z>far)continue;
    if(a.z>=near&&b.z>=near&&c.z>=near&&a.z<=far&&b.z<=far&&c.z<=far){emit(a,b,c);continue;}
    let polygon=[a,b,c];

@@ -333,10 +333,12 @@ const fieldPad=(()=>{
  function action(role){
   padPrompts=true;
   if(role==='lock'){
+   if(!overlay&&!yardTalk&&riding){horseJump();return}
    if(!overlay&&!yardTalk&&!targetLocked){requestTargetLock();ownsLock=targetLocked}
    return;
   }
   if(role==='a'){
+   if(!overlay&&!yardTalk&&riding&&!isPinned()){spurHorse();return}
    if(overlay==='title'&&!document.getElementById('level-select').contains(document.activeElement))
     document.getElementById('start').focus();
    key(role,overlay&&overlay!=='intake-photo'?'Enter':' ',true);
@@ -358,10 +360,10 @@ const fieldPad=(()=>{
   leftC:'C-Left',rightC:'C-Right',upC:'C-Up',downC:'C-Down',
   up:'D-pad Up',down:'D-pad Down',left:'D-pad Left',right:'D-pad Right'};
  const layout=document.createElement('dialog');
- layout.id='field-pad-controls';layout.setAttribute('aria-labelledby','field-controls-title');
+ layout.id='field-pad-controls';layout.setAttribute('aria-labelledby','fs32-controls-title');
  layout.innerHTML=`
- <header><h2 id="field-controls-title">Field Station pad</h2></header>
- <svg class="pad-diagram" viewBox="0 0 400 218" aria-label="Two-grip Field Station pad with a front view and underside Z trigger" role="img">
+ <header><h2 id="fs32-controls-title">Controller reference</h2></header>
+ <svg class="pad-diagram" viewBox="0 0 400 218" aria-label="Two-grip N32 pad with a front view and underside Z trigger" role="img">
   <path class="pad-shell" d="M96 32H304Q343 32 352 64L373 150Q382 184 361 194Q344 202 323 178L293 143H107L77 178Q56 202 39 194Q18 184 27 150L48 64Q57 32 96 32Z"/>
   <path class="pad-shoulder" data-control="map" d="M62 35Q71 20 94 20H134V35Z"/><text x="101" y="31">L</text>
   <path class="pad-shoulder" data-control="shield" d="M266 35V20H306Q329 20 338 35Z"/><text x="299" y="31">R</text>

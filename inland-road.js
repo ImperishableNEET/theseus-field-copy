@@ -314,7 +314,7 @@ function updateInlandRoad(dt){
  road.bellTime=Math.max(0,road.bellTime-dt);
  road.dispatchBell.rotation.z=Math.sin((1.8-road.bellTime)*15)*road.bellTime*.26;
  road.dispatchRope.rotation.z=road.dispatchBell.rotation.z*.44;
- road.rolling=false;
+ road.rolling=false;road.pace=0;
  if(record.liftFreightReleased&&!record.liftFreightDelivered){
   road.departure+=dt;
   if(road.gateMotion>=.94)road.distance=road.endDistance;
@@ -324,7 +324,7 @@ function updateInlandRoad(dt){
    const next=Math.min(road.distance,road.travel+Math.min(start,brake)*dt);
    if(dt>0&&yardTalk?.name!=='Edda'&&freightStepClear(road,next)){
     if(!road.travel)liftWorkSound('departure');
-    road.travel=next;road.rolling=true;
+    road.pace=(next-road.travel)/dt;road.travel=next;road.rolling=true;
     if(Math.floor(next/8)>Math.floor((record.liftRollingPaces||0)/8))saveFreightTravel();
    }
   }

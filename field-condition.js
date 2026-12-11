@@ -18,10 +18,10 @@ function fieldConditionProtected(){
  const windowDuration=guardStep.kind==='flip'?.53:guardStep.duration;
  return elapsed<fieldCondition.protectionUntil||(guardStep.phase===1&&guardStep.time>windowDuration*.21&&guardStep.time<windowDuration*.67);
 }
-function bruiseFieldCondition(){
+function bruiseFieldCondition(points=1){
  if(!record||fieldConditionProtected())return false;
- const remaining=currentFieldCondition()-1;
- const exhausted=remaining===0;
+ const remaining=currentFieldCondition()-points;
+ const exhausted=remaining<=0;
  record.condition=exhausted?conditionMax:remaining;
  fieldCondition.event=exhausted?'setback':'hurt';
  fieldCondition.recentUntil=elapsed+2.1;fieldCondition.flashUntil=elapsed+(exhausted?.32:.16);
@@ -92,6 +92,7 @@ function fieldConditionThreat(){
 }
 function fieldConditionKey(){
  if(overlay||(phase!=='desert'&&phase!=='lift')||phase==='desert'&&ferry?.passenger)return '';
+ if(horseKickCollapse)return 'setback:0';
  if(elapsed>=fieldCondition.recentUntil&&!fieldConditionThreat())return '';
  if(elapsed<fieldCondition.flashUntil)return fieldCondition.event+':'+currentFieldCondition();
  return String(currentFieldCondition());
@@ -99,7 +100,7 @@ function fieldConditionKey(){
 function paintFieldCondition(ctx,w,h){
  const key=fieldConditionKey();if(!key)return;
  const active=Math.min(w,h*4/3),scale=Math.min(h/240,active/240),right=(w+active)*.5-active*.055;
- const y=h*.064,x=right-41*scale;
+ const y=Math.max(h*.064,fieldClockMinute()===null?0:(phase==='desert'?48:27)*scale),x=right-41*scale;
  const count=key.startsWith('setback:')?0:currentFieldCondition(),hurt=key.startsWith('hurt:')||key.startsWith('setback:');
  ctx.save();ctx.translate(x,y);ctx.scale(scale,scale);
  ctx.fillStyle='rgba(27,27,20,.80)';

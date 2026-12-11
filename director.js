@@ -58,10 +58,12 @@ function knockAtDoor(){
   const gap=now-previous.time;
   if(gap>=.32&&gap<=1.6){
    const patterns=d.memory.knocks??={},known=patterns[id];
+   const repeated=known?.departed && Math.abs(known.gap-gap)<.22;
+   fieldTales.observe(repeated?'repeat':'pair',id,{gap});
    if(!known){patterns[id]={gap,departed:false};saveBasin()}
    else if(known.departed){
     known.departed=false;saveBasin();
-    if(Math.abs(known.gap-gap)<.22){
+    if(repeated){
      d.pendingListen={entry,gap:known.gap,due:now+.45,taps:0};
      d.listenUntil=d.pendingListen.due+known.gap+.32;
     }
@@ -76,7 +78,15 @@ function updateDoorAnswer(d,p,step,combat){
   const id=entry.wet?'wood':'sand',pattern=d.memory.knocks?.[id];
   if((pattern&&!pattern.departed||d.knock?.id===id)&&Math.hypot(p.x-entry.latch.x,p.z-entry.latch.z)>8){
    if(d.knock?.id===id)d.knock=null;
-   if(pattern&&!pattern.departed){pattern.departed=true;saveBasin()}
+   if(pattern&&!pattern.departed){
+    pattern.departed=true;
+    entry.taleReturned=false;
+    fieldTales.observe('leave',id);
+    saveBasin();
+   }
+  }else if(pattern?.departed&&!entry.taleReturned&&Math.hypot(p.x-entry.latch.x,p.z-entry.latch.z)<2.5){
+   entry.taleReturned=true;
+   fieldTales.observe('return',id);
   }
  }
  const answer=d.pendingListen;
@@ -88,7 +98,10 @@ function updateDoorAnswer(d,p,step,combat){
  playDoorTap(answer.entry.latch,p);
  if(answer.taps===0){
   answer.taps=1;answer.due=d.clock+answer.gap;d.listenUntil=answer.due+.32;
- }else d.pendingListen=null;
+ }else{
+  fieldTales.observe('wait',answer.entry.wet?'wood':'sand',{gap:answer.gap});
+  d.pendingListen=null;
+ }
 }
 function playDoorTap(latch,p){
  if(!audio||!soundOn)return;
@@ -152,27 +165,22 @@ function stageGuest(d){
  const p=hero.position,old=d.guest?.root.position;
  if(old&&(Math.hypot(old.x-p.x,old.z-p.z)<40||(!behindCamera(old.x,old.z)&&Math.hypot(old.x-p.x,old.z-p.z)<85)))return false;
  let nearest=null,best=old?Math.min(130,Math.hypot(old.x-p.x,old.z-p.z)-18):130;
- function consider(id,x,z){
-  const dist=Math.hypot(x-p.x,z-p.z);
-  if(dist>=best||d.memory.encounters.includes(id)||!canWalk(x,z)||
+ function consider(nest){
+  const {id,x,z}=nest,dist=Math.hypot(x-p.x,z-p.z);
+  if(dist>=best||d.memory.encounters.includes(id)||!watcherIsActive(nest)||!canWalk(x,z)||
      (typeof settlementReserve==='function'&&settlementReserve(x,z)))return;
   // Stream the animal beyond sight, or behind the camera on a fast arrival.
   if(d.clock>1&&(dist<18||dist<45&&!behindCamera(x,z)))return;
-  nearest={id,x,z};best=dist;
+  nearest=nest;best=dist;
  }
- for(const nest of fieldNests)consider(nest.id,nest.x,nest.z);
- for(const tile of loadedTiles.values()){
-  const s=tile.site;
-  if(!s||![1,3,15].includes(s.kind))continue;
-  // Scavengers sit outside the ribs, on the lamp pool bank, or beside shell beds.
-  const offset=(s.kind===3?7.8:s.kind===1?3.8:5.1)*s.scale;
-  const x=s.x+Math.cos(s.angle)*offset,z=s.z-Math.sin(s.angle)*offset;
-  if(!protectedGround(x,z))consider(s.id,x,z);
- }
+ for(const nest of fieldNests)consider(nest);
+ for(const tile of loadedTiles.values())if(tile.fieldHabitat)consider(tile.fieldHabitat);
  if(!nearest)return false;
- if(old){world.remove(d.guest.root,d.guest.shadow);hopper=d.home}
- d.guest=createRunner(nearest.x,nearest.z);
- d.guest.nestId=nearest.id;
+ removeFieldGuest(d);
+ const guest=d.guest=createHopper(nearest.x,nearest.z,nearest.profile);
+ guest.nestId=nearest.id;
+ guest.wounds=guest.savedWounds=d.memory.watcherWounds?.[nearest.id]??0;
+ d.lastHabitat={id:nearest.id,profile:nearest.profile??'fixed',x:nearest.x,z:nearest.z};
  return true;
 }
 const lookoutTarget=new THREE.Vector3(),lookoutRay=new THREE.Raycaster();
@@ -214,6 +222,7 @@ function observeLookout(d,dt,step){
  }
 }
 function tickDirector(dt,oldX,oldZ){
+ if(winterTrainer.directorPaused)return;
  const d=conductor,p=hero.position;
  const step=Math.hypot(p.x-oldX,p.z-oldZ);
  settleAqueductVisits(d,p,dt);
@@ -224,22 +233,23 @@ function tickDirector(dt,oldX,oldZ){
  if(homeDist<10&&d.away){d.returned=true;d.away=false}
  if(d.guest){
  const g=d.guest.root.position,dist=Math.hypot(p.x-g.x,p.z-g.z);
- if(d.guest.state==='fallen'&&!d.memory.encounters.includes(d.guest.nestId)){
-  d.memory.encounters.push(d.guest.nestId);saveBasin();
- }
- if(dist>145||(dist>95&&behindCamera(g.x,g.z))){world.remove(d.guest.root,d.guest.shadow);d.guest=null;hopper=d.home}
+ rememberFieldGuest(d);
+ if(dist>145||(dist>95&&behindCamera(g.x,g.z)))removeFieldGuest(d);
  else hopper=dist<homeDist?d.guest:d.home;
  }
  if(d.clock>=(d.nextNestCheck??0)){
   d.nextNestCheck=d.clock+1;
-  if(stageGuest(d)&&Math.hypot(p.x-d.guest.root.position.x,p.z-d.guest.root.position.z)<homeDist)hopper=d.guest;
+  if(d.rest<=0&&!d.pendingListen&&!benchRest&&!ferry?.passenger&&stageGuest(d)&&Math.hypot(p.x-d.guest.root.position.x,p.z-d.guest.root.position.z)<homeDist)hopper=d.guest;
  }
- const combat=['glide','wind','set','air','skid','pin','recoil','stun'].includes(hopper.state);
+ const combat=['air','wind','set','skid','pin','recoil','stun'].includes(hopper.state);
  if(combat){
- d.pressure=Math.min(1,d.pressure+dt*.24);
- d.rest=Math.max(d.rest,15);d.beat='recover';
+ d.pressure=Math.min(1,d.pressure+dt*(hopper.state==='pin'?.85:.24));
+ d.rest=Math.max(d.rest,hopper.state==='pin'?35:15);d.beat='recover';
  }else{d.pressure=Math.max(0,d.pressure-dt*.035);d.rest=Math.max(0,d.rest-dt)}
  updateDoorAnswer(d,p,step,combat||(d.beat==='recover'&&d.rest>0));
+ tickFieldReturns(d,p,dt,step,combat);
+ tickShelterTravelers(d,p,dt,combat);
+ tickThroughRoads(d,p,dt,step,combat);
  for(const s of d.memory.mapSpots)if(!s.departed&&Math.hypot(p.x-s.x,p.z-s.z)>8)s.departed=true;
  if(d.feint){
  const f=d.feint;f.t+=dt;
@@ -256,7 +266,9 @@ function tickDirector(dt,oldX,oldZ){
  weights[2]*=calm&&(seat||canFeint)&&d.clock>=d.quiet?2:0;
  weights[3]*=calm&&d.travel>=12&&!d.guest&&!protectedGround(p.x,p.z)&&homeDist>28?(1-d.pressure):0;
  if(!calm){weights.fill(0);weights[4]=1}
- let roll=directorRoll(d)*weights.reduce((a,b)=>a+b,0);
+ const total=weights.reduce((a,b)=>a+b,0);
+ const previous=d.beat;
+ let roll=directorRoll(d)*total;
  const next=beats[weights.findIndex(w=>(roll-=w)<0)]||'roam';
  d.beat=next;let act='hold';
  if(next==='answer'){
@@ -267,6 +279,7 @@ function tickDirector(dt,oldX,oldZ){
  }else if(seat){buildSeat(seat);seat.built=true;act='map-seat'}
  saveBasin();d.quiet=d.clock+55;
  }else if(next==='stir'&&stageGuest(d)){act='pool-watcher';d.rest=18}
+ d.lastDecision={previous,next,weights,total,act};
  d.trace.push({time:Math.round(d.clock),beat:next,pressure:+d.pressure.toFixed(2),act});if(d.trace.length>32)d.trace.shift();
  d.next=d.clock+8+directorRoll(d)*6;d.travel=0;
 }

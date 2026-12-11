@@ -36,6 +36,7 @@ function prepareLakeShaft(){
   // One draw per inland excursion, saved before opening the gallery.
   m.excursion=false;m.tries++;
   if(tileNoise(m.tries,record.seed%997,1291)<.46)m.open=true;
+  if(m.open)fieldTales.observe('shaft','shaft');
   setLakeShaftCover();saveBasin();
  }
 }
@@ -92,6 +93,7 @@ function sampleLakeNavigation(dt){
    fork.arrival=near;
    const log=n.memory.log;
    fork.familiar=log.some(o=>o.fork===fork.fork&&o.origin===fork.origin&&o.exit===fork.exit&&o.arrival===near);
+   fieldTales.observe('fork',fork.fork,fork);
    log.push(fork);if(log.length>16)log.shift();n.fork=null;saveBasin();
   }
  }

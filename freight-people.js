@@ -40,7 +40,7 @@ function freightPart(parent,key,draw){
  }
  parent.add(new THREE.Mesh(geometry,freightPaint));
 }
-function buildFreightWorker(figure,coat,skin,hat,job){
+function buildFreightWorker(figure,coat,skin,hat,job,{register=true}={}){
  const asa=job==='foreman',key=job+'/';
  const leather=asa?0x4a382c:0x583928,cloth=asa?0x87835d:0xa16a48;
  const shade=asa?0x986950:0x754e3d,light=asa?0xc59471:0xad7b5c;
@@ -134,9 +134,11 @@ function buildFreightWorker(figure,coat,skin,hat,job){
   });
   freightPart(elbows[1],key+'stylus',({block})=>block(-.018,-.241,.106,.025,.029,.175,0x674838));
  }
- const workers=freightWorkerRegistry.get(world)??{};
  const rig={figure,legs,knees,body,head,arms,elbows,prop};
- workers[job]=rig;freightWorkerRegistry.set(world,workers);
+ if(register){
+  const workers=freightWorkerRegistry.get(world)??{};
+  workers[job]=rig;freightWorkerRegistry.set(world,workers);
+ }
  return rig;
 }
 

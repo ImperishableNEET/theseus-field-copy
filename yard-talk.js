@@ -196,7 +196,7 @@ function updateFreightKitchen(dt){
  k.spoon.rotation.x=.24+.17*Math.sin(elapsed*(serving?1.91:.79));
  k.soup.scale.setScalar(serving?.95:.83);
 }
-let brakeBench=null,benchRest=null;
+let benchRest=null;
 function buildBrakeBench(){
  const x=.50,z=14.66,y=sandHeight(x,z),yaw=-.54;
  const frame=group(x,y,z);frame.rotation.y=yaw;
@@ -208,17 +208,20 @@ function buildBrakeBench(){
   box(dx,(.46+low)/2,-.23,.14,.46-low,.14,0x544e3c,frame);
  }
  solid(x,z,1.86,.55,yaw);
+ registerFieldBench(frame,'E · Sit at the tally bench',{checkpoint:'yard'});
+}
+function registerFieldBench(frame,label,{checkpoint=null}={}){
  const front=passagePoint(frame,0,-1.05);
- brakeBench={world,frame,front};
- target(front.x,front.z,'E · Sit at the tally bench',()=>{
-  if(benchRest||swing||guarding()||heroToolBusy()||fieldConditionThreat())return;
+ target(front.x,front.z,label,()=>{
+  if(benchRest||swing||guardStep.phase||guarding()||isPinned()||heroToolBusy()||ferry?.passenger||fieldConditionThreat())return;
   const p=hero.position;
-  benchRest={world,frame,depart:{x:p.x,z:p.z},clock:0,healed:false};
-  hero.rotation.y=yaw;
-  p.set(frame.position.x,y,frame.position.z);
+  benchRest={world,frame,front,checkpoint,depart:{x:p.x,z:p.z},clock:0,healed:false};
+  hero.rotation.y=frame.rotation.y;
+  p.copy(frame.position);
   locomotion.actor=null;for(const f of rig.contacts)f.held=false;
   closeYardTalk();keys.clear();
  },1.28);
+ return targets.at(-1);
 }
 function leaveBrakeBench(){
  const rest=benchRest;benchRest=null;
@@ -226,7 +229,7 @@ function leaveBrakeBench(){
  const p=hero.position;
  // The standing point was valid on entry. Recheck it in case a moving object
  // passed the bench while the surveyor sat and listened.
- const options=[rest.depart,brakeBench.front,passagePoint(rest.frame,-1.34,0),passagePoint(rest.frame,1.34,0)];
+ const options=[rest.depart,rest.front,passagePoint(rest.frame,-1.34,0),passagePoint(rest.frame,1.34,0)];
  const at=options.find(v=>canWalk(v.x,v.z))||rest.depart;
  p.set(at.x,sandHeight(at.x,at.z),at.z);
  for(const f of rig.contacts)f.held=false;
@@ -235,7 +238,11 @@ function leaveBrakeBench(){
 function poseBenchRest(dt){
  if(!benchRest)return;
  benchRest.clock+=dt;
- if(!benchRest.healed&&benchRest.clock>=1.0){restFieldCondition();rememberFieldRest('yard');benchRest.healed=true}
+ if(!benchRest.healed&&benchRest.clock>=1.0){
+  restFieldCondition();
+  if(benchRest.checkpoint)rememberFieldRest(benchRest.checkpoint);
+  benchRest.healed=true;
+ }
  const seat=THREE.MathUtils.smoothstep(benchRest.clock,0,.26),r=rig;
  r.body.position.y-=seat*.26;r.chest.rotation.x+=.11*seat;
  for(let i=0;i<2;i++){
@@ -245,17 +252,21 @@ function poseBenchRest(dt){
   r.arms[i].rotation.x+=seat*.52;
  }
 }
-function rememberFieldRest(id){
+function rememberFieldRest(checkpoint){
+ const next=typeof checkpoint==='string'?{id:checkpoint}:checkpoint;
+ if(next.id.startsWith('shelter/'))rememberShelterJourney(next);
  const old=record.fieldRest;
- if(old?.id===id&&old.night===nightSky)return;
- record.fieldRest={id,night:nightSky};saveBasin();
+ if(old?.id===next.id&&old.night===nightSky&&old.x===next.x&&old.z===next.z)return;
+ record.fieldRest={...next,night:nightSky};saveBasin();
 }
 function continueInland(defaultNight){
  // The lake evaluation controls its own arrival dock. Only the inland menu
  // recalls a rest the player deliberately took, outside the work in progress.
  const stop=record.fieldRest;
  const pose=stop?.id==='yard'?{x:1.16,z:13.32,yaw:-.56}:
-  stop?.id==='shed'?{x:61.1,z:7.25,yaw:.22}:null;
+  stop?.id==='shed'?{x:61.1,z:7.25,yaw:.22}:
+  stop?.id?.startsWith('shelter/')&&[stop.x,stop.z,stop.yaw].every(Number.isFinite)?
+   {x:stop.x,z:stop.z,yaw:stop.yaw}:null;
  desert(pose?!!stop.night:defaultNight,pose);
  if(pose){
   // Re-evaluate with live terrain and colliders. Yard dressing can differ
