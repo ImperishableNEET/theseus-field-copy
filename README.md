@@ -16,6 +16,10 @@ In the current source build, **Desert** leads to an inland freight yard. Look fo
 | --- | --- | --- |
 | ![The surveyor wades in the shallows near the landing](screenshots/drowned-wood.png) | ![The surveyor approaches the freight yard and its red brake wheel](screenshots/freight-yard.png) | ![The same freight yard at dusk](screenshots/freight-yard-dusk.png) |
 
+| Riding through the winter freight yard | Ice at the drowned wood | Setting winter conditions |
+| --- | --- | --- |
+| ![The surveyor on horseback beside snow-covered quarry tracks](screenshots/winter-freight-yard.png) | ![The surveyor and horse on frozen shallows beside the landing](screenshots/frozen-drowned-wood.png) | ![Weather trainer with the calendar set to a winter morning](screenshots/weather-trainer.png) |
+
 ![Pause screen with keyboard and mouse controls](screenshots/pause-menu.png)
 
 ## Run from source
@@ -30,9 +34,9 @@ To boot the cartridge on its development kit, open [Field Station 32](emulator.h
 
 The surveyor starts with a working compass on every route. Move with WASD or the arrow keys. Running is the default. Hold Shift to walk with the shield raised. Hold W and S together to plant your facing, then A/D to sidestep or A/D + X to sidehop. Space takes the nearby interaction or rolls in open ground. Left click swings the sword. E is dedicated to interaction. I uses the item assigned in Pause. Tap V to look around from eye level, steer the view with the movement keys, and tap V again to return. Middle click or Z toggles target lock. Pause → Mouse controls lets you swap middle and right click and choose Hold or Toggle independently for shield and lock. The game remembers these choices. X is a dedicated evade shortcut. While shielding or locked on, evading with sideways input side-jumps and evading with backward or neutral input backflips. Release evade within 80 ms for a short side or backward hop. A fresh guard press with directional input on the descent of a short hop carries the landing into a slide. Hold right click or F to raise the shield and keep your facing. A left click during guard lowers the shield for the swing. Keep guard held to raise it again. In open ground, WASD turns the hero toward travel. Open **Pause → Camera settings** to toggle camera follow or adjust the controller follow sensitivity with Left and Right. Sensitivity is saved automatically. Q/R can turn the view manually. With the shield raised and feet planted, tap Q or R to pivot 3.75 degrees per press. Z switches to target-relative strafing and evasions. C recenters the view and M opens the field map. Escape pauses. In Pause, choose **Screen format** to switch between the default 4:3 picture and widescreen. The browser remembers your choice. Progress is saved in this browser. Resting at the tally bench or sharing a meal at the receiving shed sets your next inland starting point.
 
-## Host on Netlify
-
 Inland, open **Pause → Weather trainer → Set date and time** to test a specific season or time of day. The game calendar starts on 21 November 1994.
+
+## Host on Netlify
 
 Import this repository in Netlify and select the main branch. The included configuration builds the portable game as `dist/index.html`. The site root boots the emulator, and `/#licenses` opens the bundled notices. For a manual deploy, upload the built `dist` folder.
 
