@@ -16,6 +16,8 @@ In the current source build, **Desert** leads to an inland freight yard. Look fo
 
 Theseus Field Copy is presented as a field build for **Field Station 32**, the development kit for a fictional mid-1990s video game console that would have been sold as the **N32**. The N stands for nothing in particular.
 
+The surviving field copy carries a Torment Nexus, LLC filing credit. The platform holder is redacted.
+
 A few other projects show what the machine can do. [Doom](https://imperishableneet.github.io/fs32-doom/) brings Freedoom to the indexed display with enhanced impact effects. [Quake](https://github.com/ImperishableNEET/fs32-quake) uses the same 4:3 scanout for its 3D world. The [Another World motion study](https://github.com/ImperishableNEET/fs32-another-world#original-motion-study) uses FS32 surface tags to reveal the landscape between foreground silhouettes. Browse the [Field Station 32 cartridge catalog](https://imperishableneet.github.io/field-station-32/) for more.
 
 ## In the field
