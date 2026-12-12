@@ -951,7 +951,7 @@ function surveyDesert(p,dt){
   tickFieldLogCrossing(t,p);
   tickFrontierSites(t,p,dt);
   tickFrontierWorks(t,p,dt);
-  tickFrontierDiscoveries(t,p,dt);
+  tickFrontierDiscoveries(t,p);
   if(t.weirRoutes.length){
    tickDistricts(t,p,dt);
    if(t.currentFlecks)runCurrentFlecks(t,waterTick);

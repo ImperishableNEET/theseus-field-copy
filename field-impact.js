@@ -35,7 +35,7 @@ function flashShieldEdge(){
  rig.shield.localToWorld(shieldInkPoint.set(-.09,.04,-.12));emitContactCel(shieldInkPoint,true);
 }
 function tickContactCels(dt){
- tickSwordTrace(dt);
+ tickSwordTrace();
  for(let i=inkBursts.length-1;i>=0;i--){
   const b=inkBursts[i];b.age+=dt;
   if(b.age>=.147||b.world!==world){b.mesh.removeFromParent();inkBursts.splice(i,1);continue}

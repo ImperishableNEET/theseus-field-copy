@@ -267,7 +267,7 @@ function buildFrontierWorks(t){
     block(0,top-.07,v,4.60,.11,.11,oak);
     block(0,top-.52,v,4.45,.09,.13,aged);
     for(let n=0;n<12;n++){
-     const u=(n-5.5)*.36,h=.28+.24*tileNoise(t.i,t.j,6242+n+20*(v>0));
+     const u=(n-5.5)*.36,h=.28+.24*tileNoise(t.i,t.j,6242+n+20*Number(v>0));
      if((n+Math.floor(s.wear*11))%7===0)continue;
      block(u,top-.13-h/2,v,.28,h,.07,n%3===0?0xb58759:0xb7a66c);
      block(u,top-.16-h*.19,v,.30,.047,.083,0x91784d);
