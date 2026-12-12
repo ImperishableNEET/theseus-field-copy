@@ -29,7 +29,7 @@ for (let f = 0; f < fileCount; f++) {
  at += 6 + pathSize + dataSize;
 }
 assert.equal(at, cart.length - 4);
-for (const name of ['index.html', 'three.min.js', 'lettering/Register.woff', 'THIRD-PARTY.md', 'game.js']) {
+for (const name of ['index.html', 'three.min.js', 'lettering/Register.woff', 'THIRD-PARTY.md', 'game/game.js']) {
  assert(names.has(name), 'missing ' + name);
 }
 

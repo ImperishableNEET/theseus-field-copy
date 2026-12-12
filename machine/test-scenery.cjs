@@ -34,7 +34,7 @@ const sdk={
 };
 vm.createContext(sdk);
 for(const file of ['field-primitives.js','district-art.js']){
- vm.runInContext(fs.readFileSync(path.join(__dirname,'..',file),'utf8'),sdk);
+ vm.runInContext(fs.readFileSync(path.join(__dirname,'..','game',file),'utf8'),sdk);
 }
 
 const grove=new THREE.Scene(),farCamera=new THREE.PerspectiveCamera(55,80/60,.1,255);

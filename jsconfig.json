@@ -7,6 +7,6 @@
     "target": "ES2022",
     "lib": ["ES2022", "ES2023.Array", "DOM", "DOM.Iterable"]
   },
-  "include": ["*.js", "globals.d.ts"],
+  "include": ["*.js", "game/*.js", "globals.d.ts"],
   "exclude": ["three.min.js", "node_modules"]
 }

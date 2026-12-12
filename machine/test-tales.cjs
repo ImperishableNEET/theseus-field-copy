@@ -1,7 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const { FieldSave } = require('./save.js');
-const { TaleRecorder, pack, unpack, capacity } = require('../tales.js');
+const { TaleRecorder, pack, unpack, capacity } = require('../game/tales.js');
 
 const seed = 341;
 const sample = { category: 2, place: 3, entity: 4, time: 0x12345678, concepts: 0x35,
@@ -186,7 +186,7 @@ console.log('Tales: binary records, interest culling, reload, volatile saves, la
 
 // Replay timed knocks and movement samples through the actual director.
 const vm = require('node:vm');
-const source = require('node:fs').readFileSync(require.resolve('../director.js'), 'utf8');
+const source = require('node:fs').readFileSync(require.resolve('../game/director.js'), 'utf8');
 function replay(debug) {
  const t = new TaleRecorder(seed, null, debug);
  const position = { x:0, z:0 };

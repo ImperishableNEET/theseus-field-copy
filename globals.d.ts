@@ -77,7 +77,7 @@ interface FieldSurface {
 
 interface Window {
   FieldKeyboard: new () => FieldKeyboardInput;
-  TaleRecorder: typeof import('./tales.js').TaleRecorder;
+  TaleRecorder: typeof import('./game/tales.js').TaleRecorder;
   installTalePanel(recorder: InstanceType<Window['TaleRecorder']>, getDirector: () => typeof conductor): void;
   fieldAudioMixer?(context: AudioContext, master: AudioNode, profile: string): FieldAudioMix;
   fieldAudioPanel?: new (doc: Document, mixer: FieldAudioMix, options: {
