@@ -117,6 +117,30 @@ function watershedResidentReverse(resident){
  leg.index=0;leg.to=leg.from;
 }
 
+function watershedResidentBypass(resident,leg,dx,dz,dist){
+ const {anchor}=resident,ux=dx/dist,uz=dz/dist;
+ const reach=Math.min(1.8,dist);
+ for(const side of [1,-1]){
+  const offset=.95*side;
+  const around={x:anchor.x+ux*.18-uz*offset,z:anchor.z+uz*.18+ux*offset};
+  const ahead={x:around.x+ux*reach,z:around.z+uz*reach};
+  let from=anchor;
+  const clear=[around,ahead,leg.points[leg.index]].every(to=>{
+   const steps=Math.ceil(Math.hypot(to.x-from.x,to.z-from.z)/.26);
+   const start=from;
+   for(let i=1;i<=steps;i++){
+    const x=start.x+(to.x-start.x)*i/steps,z=start.z+(to.z-start.z)*i/steps;
+    if(!canWalk(x,z)||fieldWaterDepthAt(x,z)>.23||!fieldPlayerStepClear(from,x,z,.32)||
+       !fieldActorStepClear(from,x,z,.32,resident))return false;
+    from={x,z};
+   }
+   return true;
+  });
+  if(clear){leg.points.splice(leg.index,0,around,ahead);return true}
+ }
+ return false;
+}
+
 function watershedResidentAdvance(resident,network,seconds,player){
  const {anchor,conditions}=resident;
  resident.walking=false;
@@ -138,11 +162,14 @@ function watershedResidentAdvance(resident,network,seconds,player){
   const step=Math.min(dist,speed*seconds,player?Infinity:.4);
   if(dist>.0001){
    const x=anchor.x+dx*step/dist,z=anchor.z+dz*step/dist;
-   if(player){
-    const gap=Math.hypot(player.x-x,player.z-z);
-    if(gap<.68&&gap<Math.hypot(player.x-anchor.x,player.z-anchor.z))return;
+   const occupied=player&&(!fieldPlayerStepClear(anchor,x,z,.32)||!fieldActorStepClear(anchor,x,z,.32,resident));
+   const walkable=canWalk(x,z);
+   if(player&&(occupied||!walkable)&&dist>.4&&elapsed>=(resident.bypassAt??0)){
+    resident.bypassAt=elapsed+.85;
+    if(watershedResidentBypass(resident,leg,dx,dz,dist))return;
    }
-   if(!canWalk(x,z)){
+   if(occupied)return;
+   if(!walkable){
     if(!leg.retreat){
      resident.barriers.set(leg.edge.id,elapsed+6);
      watershedResidentReverse(resident);

@@ -42,7 +42,8 @@ function packHeroJoints(pivots,prefix='surveyor joint/'){
   function visit(parent){
    for(const child of parent.children){
     if(mobile.has(child))continue;
-    if(child.isMesh&&!child.material.map&&!child.morphTargetInfluences)parts.push(child);
+    if(child.isMesh&&child.material?.color&&!Array.isArray(child.material)&&
+       !child.material.map&&!child.morphTargetInfluences)parts.push(child);
     visit(child);
    }
   }

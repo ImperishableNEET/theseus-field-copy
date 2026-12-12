@@ -1,7 +1,7 @@
 'use strict';
 
 // Survey map video unit. The SDK supplies camera coefficients and a fog pen.
-// Map cells are interleaved quarter-pace height and RGB332 ink in guest RAM.
+// Map cells are interleaved quarter-pace height and color ink in guest RAM.
 class FieldReliefPlane {
  constructor(ram){
   this.ram=ram;
@@ -23,13 +23,14 @@ class FieldReliefPlane {
   if(port>=0x280&&port<0x28c)this.comb[(port-0x280)>>2]=value;
   if(port<0x278)this.registers[(port-0x260)>>2]=value;
  }
- draw(raster,camera,fog){
+ draw(raster,camera,fog,light,fogDensity){
   this.crossings=0;
   const [control,wet,salt]=this.comb,step=control&255,datum=control>>>8;
   if(step)this.previous.fill(-1);
-  const [base,enabled,originX,originZ,pitch,range]=this.registers;
+  const [base,enabled,originX,originZ,cellFormat,range]=this.registers;
+  const pitch=cellFormat&255,highColor=Boolean(cellFormat&0x100),cellSize=highColor?3:2;
   this.samples=0;this.covered=0;
-  if(!enabled||base<0||base+131072>this.ram.length||pitch<1)return false;
+  if(!enabled||base<0||base+cellSize*65536>this.ram.length||pitch<1)return false;
   const cam=camera.matrixWorld.elements,lens=camera.projectionMatrix.elements;
   const length=Math.hypot(cam[8],cam[10]);
   if(length<.65||Math.abs(cam[1])>.11)return false;
@@ -40,15 +41,20 @@ class FieldReliefPlane {
   this.skyline.fill(height);
   const mist=[fog.r,fog.g,fog.b].map(c=>Math.sqrt(Math.max(0,c))*31);
   const eyeX=cam[12],eyeY=cam[13],eyeZ=cam[14],ferry=enabled===2;
+  // The ferry deliberately gathers low mist. Overland hollows need a foggy
+  // atmosphere before they get an extra layer over the shared distance haze.
+  const pooling=ferry?.43:.11*Math.max(0,Math.min(1,((fogDensity??.006)-.006)*125));
   for(let band=0;band<64;band++){
    const d=range+band*(ferry?3.35:4.15),wide=d*length/lens[0];
+   const mistAtDistance=Number.isFinite(fogDensity)?1-Math.exp(-((d*length*fogDensity)**2)):
+    Math.min(.92,.16+band*.008);
    const rowX=Math.round(256*(eyeX+d*forwardX+rightX*wide*(-1+lens[8]+1/columns)-originX)/pitch);
    const rowZ=Math.round(256*(eyeZ+d*forwardZ+rightZ*wide*(-1+lens[8]+1/columns)-originZ)/pitch);
    const dx=Math.round(256*rightX*wide*2/(pitch*columns)),dz=Math.round(256*rightZ*wide*2/(pitch*columns));
    for(let col=0,fx=rowX,fz=rowZ;col<columns;col++,fx+=dx,fz+=dz){
     const x=fx>>8,z=fz>>8;
     if(x<0||x>255||z<0||z>255){if(step)this.previous[col]=-1;continue}
-    const k=base+2*(x+(z<<8)),ink=this.ram[k+1];this.samples++;
+    const k=base+cellSize*(x+(z<<8)),ink=this.ram[k+1]|(highColor?this.ram[k+2]<<8:0);this.samples++;
     if(!ink){if(step)this.previous[col]=-1;continue}
     const elevation=this.ram[k],h=(elevation-24)*.25,relative=h-eyeY;
     let seam=false;
@@ -63,10 +69,20 @@ class FieldReliefPlane {
     if(line>=bottom)continue;
     this.skyline[col]=line;
     const low=1-Math.max(0,Math.min(1,(h-(ferry?.42:1.20))/(ferry?6:4)));
-    const haze=Math.min(.92,.16+band*.008+(ferry?.43:.31)*low);
-    const r=((ink>>5)*4.0+2)*(1-haze)+mist[0]*haze;
-    const g=(((ink>>2)&7)*4.0+2)*(1-haze)+mist[1]*haze;
-    const b=((ink&3)*9+2)*(1-haze)+mist[2]*haze;
+    // Use the foreground's distance haze and add extra mist in hollows.
+    const haze=Math.min(.97,mistAtDistance+(1-mistAtDistance)*pooling*low);
+    let r=highColor?(ink>>10)&31:(ink>>5)*4+2;
+    let g=highColor?(ink>>5)&31:((ink>>2)&7)*4+2;
+    let b=highColor?ink&31:(ink&3)*9+2;
+    if(light){
+     r=Math.min(31,Math.sqrt(r*r*light.r*(1-haze)+mist[0]*mist[0]*haze));
+     g=Math.min(31,Math.sqrt(g*g*light.g*(1-haze)+mist[1]*mist[1]*haze));
+     b=Math.min(31,Math.sqrt(b*b*light.b*(1-haze)+mist[2]*mist[2]*haze));
+    }else{
+     r=r*(1-haze)+mist[0]*haze;
+     g=g*(1-haze)+mist[1]*haze;
+     b=b*(1-haze)+mist[2]*haze;
+    }
     let color=((r+.5)<<10)|((g+.5)<<5)|(b+.5);
     const q=1/viewZ;
     if(step&&elevation<datum)color=quarterPen(color,wet);

@@ -4,6 +4,8 @@
 
 **[Play Theseus Field Copy in your browser](https://imperishableneet.github.io/theseus-field-copy/)** · [Download the offline game](https://github.com/ImperishableNEET/theseus-field-copy/releases/latest/download/Theseus-Field-Copy.html) · [Download the cartridge](https://github.com/ImperishableNEET/theseus-field-copy/releases/latest/download/theseus.fc32)
 
+See the [full release notes](RELEASE-NOTES.md) for the frontier, surveying, weather and FS32 port changes.
+
 Open the downloaded HTML file in your browser to play offline. The game ships with a snapshot of the [Field Station 32 emulator](https://github.com/ImperishableNEET/field-station-32). [FS32 Doom](https://github.com/ImperishableNEET/fs32-doom) is available separately.
 
 From the west landing you can just make out a chimney through the trees. Take the ferry and find the building it belongs to. The survey office wants three observations before you come home. How long you stay on the far bank is up to you.
@@ -34,7 +36,7 @@ To boot the cartridge on its development kit, open [Field Station 32](emulator.h
 
 The surveyor starts with a working compass on every route. Move with WASD or the arrow keys. Running is the default. Hold Shift to walk with the shield raised. Hold W and S together to plant your facing, then A/D to sidestep or A/D + X to sidehop. Space takes the nearby interaction or rolls in open ground. Left click swings the sword. E is dedicated to interaction. I uses the item assigned in Pause. Tap V to look around from eye level, steer the view with the movement keys, and tap V again to return. Middle click or Z toggles target lock. Pause → Mouse controls lets you swap middle and right click and choose Hold or Toggle independently for shield and lock. The game remembers these choices. X is a dedicated evade shortcut. While shielding or locked on, evading with sideways input side-jumps and evading with backward or neutral input backflips. Release evade within 80 ms for a short side or backward hop. A fresh guard press with directional input on the descent of a short hop carries the landing into a slide. Hold right click or F to raise the shield and keep your facing. A left click during guard lowers the shield for the swing. Keep guard held to raise it again. In open ground, WASD turns the hero toward travel. Open **Pause → Camera settings** to toggle camera follow or adjust the controller follow sensitivity with Left and Right. Sensitivity is saved automatically. Q/R can turn the view manually. With the shield raised and feet planted, tap Q or R to pivot 3.75 degrees per press. Z switches to target-relative strafing and evasions. C recenters the view and M opens the field map. Escape pauses. In Pause, choose **Screen format** to switch between the default 4:3 picture and widescreen. The browser remembers your choice. Progress is saved in this browser. Resting at the tally bench or sharing a meal at the receiving shed sets your next inland starting point.
 
-Inland, **Pause → Weather readings** shows the wind, relative humidity, pressure, air quality and the Celsius/Fahrenheit setting. **Pause → Weather trainer → Set date and time** lets you test a specific season or time of day. The game calendar starts on 21 November 1994.
+Inland, **Pause → Weather readings** shows the wind, relative humidity, pressure, air quality the Celsius/Fahrenheit setting and an optional biome readout. **Pause → Weather trainer → Set date and time** lets you test a specific season or time of day. The game calendar starts on 21 November 1994.
 
 ## Host on Netlify
 
@@ -42,6 +44,6 @@ Import this repository in Netlify and select the main branch. The included confi
 
 ## Credits and licensing
 
-Theseus Field Copy is an independently made game for a fictional console. This project was developed with AI assistance. The wooded horizon and the inlet painting shared by the title and ferry crossing are generated artwork. The game constructs the surveyor, scenery, instrument samples and boatman's voice at runtime.
+Theseus Field Copy is an independently made game for a fictional console. This project was developed with AI assistance. The wooded horizon and the inlet painting shared by the title and ferry crossing are generated artwork. The game constructs the surveyor, scenery and boatman's voice at runtime. The soundtrack uses original music played with credited instrument recordings.
 
 Theseus Field Copy has no project-wide open-source license. The bundled Field Station 32 emulator is [MIT-licensed](LICENSE-FS32). The rendering engine, optional script interpreter, parser and fonts retain their respective licenses. See [third-party notices](THIRD-PARTY.md).

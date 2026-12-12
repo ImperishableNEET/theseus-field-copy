@@ -35,7 +35,7 @@ function fieldEncounterDistance(x,z){
   const p=creature.root.position;
   distance=Math.min(distance,Math.hypot(x-p.x,z-p.z));
  }
- return distance;
+ return Math.min(distance,fieldEnemyDistance(x,z));
 }
 function fieldRecoverySpot(x,z){
  if(!loadedTiles.has(Math.floor(x/tileSize+.5)+','+Math.floor(z/tileSize+.5)))return false;
@@ -86,7 +86,9 @@ function fieldConditionThreat(){
   const p=hero.position,q=enemy.root.position;
   return Math.abs(p.y-q.y)<.92&&Math.hypot(p.x-q.x,p.z-q.z)<7.3;
  }
- if(phase!=='desert'||ferry?.passenger||!hopper)return false;
+ if(phase!=='desert'||ferry?.passenger)return false;
+ if(fieldEnemyThreat())return true;
+ if(!hopper)return false;
  const p=hero.position,q=hopper.root.position;
  return ['wind','air','glide','pin','stun','recoil'].includes(hopper.state)&&Math.hypot(p.x-q.x,p.z-q.z)<8.2;
 }

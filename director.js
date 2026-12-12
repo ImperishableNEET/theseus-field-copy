@@ -121,6 +121,16 @@ function directorRoll(d){
  d.rng=window.fieldKernels?.random(d.rng)??((Math.imul(d.rng,1664525)+1013904223)>>>0);
  return d.rng/4294967296;
 }
+function rememberFerryPassenger(side){
+ const d=conductor;
+ if(!d||winterTrainer.directorPaused||d.rest>0||d.beat==='recover')return false;
+ const place=side?'jetty':'landing',ride=fieldTales.ferryRideFrom(place);
+ if(!ride||directorRoll(d)>=.125)return false;
+ d.trace.push({time:Math.round(d.clock),beat:d.beat,pressure:+d.pressure.toFixed(2),
+  act:'Ferry held at '+place+' · remembered boarding from there (ride #'+ride.time+')'});
+ if(d.trace.length>32)d.trace.shift();
+ return true;
+}
 function rememberMapStop(){
  const d=conductor;if(!d||phase!=='desert'||d.still<.35)return;
  const p=hero.position,spots=d.memory.mapSpots;
@@ -183,18 +193,22 @@ function stageGuest(d){
  d.lastHabitat={id:nearest.id,profile:nearest.profile??'fixed',x:nearest.x,z:nearest.z};
  return true;
 }
-const lookoutTarget=new THREE.Vector3(),lookoutRay=new THREE.Raycaster();
+const lookoutTarget=new THREE.Vector3(),lookoutScreen=new THREE.Vector3(),lookoutRay=new THREE.Raycaster();
 function canSeeTower(){
+ if(!towerBody?.visible||!landmarkLandLoaded(camera.position.x,camera.position.z,peak.x,peak.z))return false;
  const origin=camera.position;
  lookoutTarget.copy(towerBody.position);lookoutTarget.y+=35*towerBody.scale.y;
  const length=lookoutTarget.distanceTo(origin);
+ if(length>camera.far+4)return false;
+ lookoutScreen.copy(lookoutTarget).project(camera);
+ if(Math.abs(lookoutScreen.x)>.95||Math.abs(lookoutScreen.y)>.95||Math.abs(lookoutScreen.z)>1)return false;
  lookoutTarget.sub(origin).normalize();
  const facing=camera.getWorldDirection(directorSight);
  const alignment=(lookoutTarget.x*facing.x+lookoutTarget.z*facing.z)/(Math.hypot(lookoutTarget.x,lookoutTarget.z)*Math.hypot(facing.x,facing.z));
  if(alignment<.95)return false;
  for(let t=4;t<length;t+=4)if(origin.y+t*lookoutTarget.y<sandHeight(origin.x+t*lookoutTarget.x,origin.z+t*lookoutTarget.z)+.1)return false;
  lookoutRay.set(origin,lookoutTarget);lookoutRay.far=length;
- const blocked=lookoutRay.intersectObjects(fieldCamera.nearby,false)[0];
+ const blocked=lookoutRay.intersectObjects(fieldCamera.nearby,false).find(cameraHitBlocks);
  return !blocked||blocked.object.parent===towerBody;
 }
 function observeLookout(d,dt,step){
@@ -226,7 +240,7 @@ function tickDirector(dt,oldX,oldZ){
  const d=conductor,p=hero.position;
  const step=Math.hypot(p.x-oldX,p.z-oldZ);
  settleAqueductVisits(d,p,dt);
- observeGroundChoice(d,step);observeLookout(d,dt,step);
+ observeGroundChoice(d,step);observeFrontierExploration(d,step);observeLookout(d,dt,step);
  d.clock+=dt;d.still=step>.001?0:d.still+dt;if(step<1)d.travel+=step;
  const homeDist=Math.hypot(p.x-d.home.root.position.x,p.z-d.home.root.position.z);
  if(homeDist>22){d.away=true;d.returned=false}
@@ -250,6 +264,7 @@ function tickDirector(dt,oldX,oldZ){
  tickFieldReturns(d,p,dt,step,combat);
  tickShelterTravelers(d,p,dt,combat);
  tickThroughRoads(d,p,dt,step,combat);
+ tickFrontierCamps(d,p,dt,step,combat);
  for(const s of d.memory.mapSpots)if(!s.departed&&Math.hypot(p.x-s.x,p.z-s.z)>8)s.departed=true;
  if(d.feint){
  const f=d.feint;f.t+=dt;

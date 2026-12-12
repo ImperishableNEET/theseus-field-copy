@@ -134,7 +134,7 @@ function cutStone(x,y,z,w,h,d,color,parent=world,style='ashlar'){
 }
 
 // The shaft, belt course and capital share a silhouette. Mortar and runoff are painted.
-function aqueductPier(parent,x,courseOffset){
+function aqueductPierMaterial(){
  const key='aqueduct pier';
  if(!materials.has(key)){
   const c=document.createElement('canvas');c.width=c.height=64;
@@ -160,7 +160,11 @@ function aqueductPier(parent,x,courseOffset){
   map.wrapS=map.wrapT=THREE.RepeatWrapping;map.magFilter=THREE.NearestFilter;
   materials.set(key,new THREE.MeshLambertMaterial({map,vertexColors:true}));
  }
- const shape=geo(key+courseOffset,()=>{
+ return materials.get(key);
+}
+function aqueductPier(parent,x,courseOffset){
+ const material=aqueductPierMaterial();
+ const shape=geo('aqueduct pier'+courseOffset,()=>{
   const vertices=[],uv=[],colors=[],indices=[];
   // Half widths and depths. The toe sits below the sand, the collar above head height.
   const rings=[[-.5,.475,.85],[2.05,.45,.81],[2.12,.52,.88],[2.34,.52,.88],
@@ -186,5 +190,5 @@ function aqueductPier(parent,x,courseOffset){
   g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
   g.computeVertexNormals();return g;
  });
- const pier=new THREE.Mesh(shape,materials.get(key));pier.position.x=x;parent.add(pier);
+ const pier=new THREE.Mesh(shape,material);pier.position.x=x;parent.add(pier);
 }

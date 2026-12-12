@@ -69,6 +69,9 @@ function recordSurveyPlate(room){
  const entry=record.survey[site.id]??={name:site.name,x:site.x,z:site.z};
  const angle=Math.atan2(peak.x-site.x,peak.z-site.z);
  entry.copiedBearing=bearingDirection(angle);
+ noteFieldBearing(site.id+'/plate',site.name,angle,'Tower through the aligned mirrors.');
+ fieldNote('paper/'+spec.id,{kind:'Tracing',title:site.name,text:'Copied the plate in the survey chamber.',
+  tracing:Math.atan2(peak.x-site.x,site.z-peak.z)});
  room.puzzleComplete=regionalPuzzleRecord(room).complete=true;
  noteRegionalInterior(spec);
  saveBasin();

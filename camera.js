@@ -21,7 +21,7 @@ function collectCameraScenery(p){
  function visit(node){
   if(!node.visible||skip.has(node)||node.userData.grass)return;
   if(node.isMesh){
-   if(node.material.transparent||node.userData.temporary)return;
+   if(!node.material||node.material.transparent||node.userData.temporary)return;
    node.updateWorldMatrix(true,false);
    if(node.isInstancedMesh){if(!node.boundingSphere)node.computeBoundingSphere()}
    else if(!node.geometry.boundingSphere)node.geometry.computeBoundingSphere();
@@ -33,6 +33,17 @@ function collectCameraScenery(p){
   }else for(const child of node.children)visit(child);
  }
  visit(world);c.scanAt=elapsed+.22;c.scanX=p.x;c.scanZ=p.z;
+}
+function cameraHitBlocks(hit){
+ // Terrain and other grouped meshes select their material per face.
+ const materials=hit.object.material;
+ const material=Array.isArray(materials)?materials[hit.face?.materialIndex]:materials;
+ if(!material||material.transparent||material.visible===false)return false;
+ const mask=material.userData?.cameraMask;
+ if(!mask||!hit.uv)return true;
+ const x=THREE.MathUtils.clamp(Math.floor(hit.uv.x*mask.width),0,mask.width-1);
+ const y=THREE.MathUtils.clamp(Math.floor((1-hit.uv.y)*mask.height),0,mask.height-1);
+ return Boolean(mask.data[(y*mask.width+x)*4+3]);
 }
 // Ray samples include the width of the camera body for the short alternate shot.
 const alternateBooms=[[0,4.25,5.1],[.69,4.7,3.85],[-.69,4.7,3.85],
@@ -53,12 +64,7 @@ function cameraClearDistance(from,to,width=0){
   c.ray.set(c.rayOrigin,dir);c.ray.far=reach+.30;c.hits.length=0;
   c.ray.intersectObjects(c.nearby,false,c.hits);
   for(const hit of c.hits){
-   const mask=hit.object.material.userData.cameraMask;
-   if(mask&&hit.uv){
-    const x=Math.min(mask.width-1,Math.floor(hit.uv.x*mask.width));
-    const y=Math.min(mask.height-1,Math.floor((1-hit.uv.y)*mask.height));
-    if(!mask.data[(y*mask.width+x)*4+3])continue;
-   }
+   if(!cameraHitBlocks(hit))continue;
    reach=Math.min(reach,Math.max(0,hit.distance-.30));break;
   }
  }

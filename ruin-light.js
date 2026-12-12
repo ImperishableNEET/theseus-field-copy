@@ -20,7 +20,10 @@ function bakeRuinLight(ruin){
  for(const root of casters){
   root.updateWorldMatrix(true,true);
   root.traverseVisible(mesh=>{
-   if(!mesh.isMesh||mesh.material.transparent||mesh.userData.grass)return;
+   if(!mesh.isMesh||!mesh.material||mesh.userData.grass)return;
+   const materials=mesh.material,grouped=Array.isArray(materials);
+   const casts=m=>m&&m.visible!==false&&!m.transparent;
+   if(!(grouped?materials.some(casts):casts(materials)))return;
    const pos=mesh.geometry.attributes.position,index=mesh.geometry.index,proj=new Float32Array(pos.count*2);
    for(let i=0;i<pos.count;i++){
     point.fromBufferAttribute(pos,i).applyMatrix4(mesh.matrixWorld);
@@ -28,11 +31,18 @@ function bakeRuinLight(ruin){
     proj[2*i]=point.x-site.x+rise*.9;proj[2*i+1]=point.z-site.z+rise*.55;
    }
    const count=index?index.count:pos.count;
-   for(let i=0;i<count;i+=3){
-    const a=(index?index.getX(i):i)*2,b=(index?index.getX(i+1):i+1)*2,c=(index?index.getX(i+2):i+2)*2;
-    if((proj[b]-proj[a])*(proj[c+1]-proj[a+1])-(proj[b+1]-proj[a+1])*(proj[c]-proj[a])<=0)continue;
-    mask.moveTo(proj[a],proj[a+1]);mask.lineTo(proj[b],proj[b+1]);mask.lineTo(proj[c],proj[c+1]);mask.closePath();
-   }
+   const draw=(start,end)=>{
+    for(let i=start;i+2<end;i+=3){
+     const a=(index?index.getX(i):i)*2,b=(index?index.getX(i+1):i+1)*2,c=(index?index.getX(i+2):i+2)*2;
+     if((proj[b]-proj[a])*(proj[c+1]-proj[a+1])-(proj[b+1]-proj[a+1])*(proj[c]-proj[a])<=0)continue;
+     mask.moveTo(proj[a],proj[a+1]);mask.lineTo(proj[b],proj[b+1]);mask.lineTo(proj[c],proj[c+1]);mask.closePath();
+    }
+   };
+   const {start,count:drawCount}=mesh.geometry.drawRange,end=Math.min(count,start+drawCount);
+   if(grouped){
+    for(const group of mesh.geometry.groups)
+     if(casts(materials[group.materialIndex]))draw(Math.max(start,group.start),Math.min(end,group.start+group.count));
+   }else draw(start,end);
   });
  }
  ctx.fillStyle=nightSky?'rgba(30,34,54,.28)':'rgba(48,38,46,.40)';

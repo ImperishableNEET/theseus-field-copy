@@ -325,7 +325,7 @@ function makeLandingSights(e){
  // The same broken plank carries the check tallies on land and the stripe on the water.
  const bx=e.west.x+3.25*e.westUx-2.75*e.westUz,bz=e.west.z+3.25*e.westUz+2.75*e.westUx;
  const board=group(bx,sandHeight(bx,bz),bz),az=Math.atan2(bx-e.far.x,bz-e.far.z);board.rotation.y=az;
- for(const side of [-1,1])box(side*.72,1.1,0,.105,2.24,.135,0x665747,board);
+ for(const side of [-1,1])addFieldRimePost(box(side*.72,1.1,0,.105,2.24,.135,0x665747,board));
  markWestBoard(board);
  const plank=geo('split west tally board',()=>{
   const edge=new THREE.Shape();

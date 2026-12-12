@@ -13,8 +13,8 @@ function tileNoise(x,z,salt){
 }
 function resetExpanse(){
  loadedTiles.clear();tileX=tileZ=lastGroundCellX=lastGroundCellZ=null;currentLandmark=null;
- weirRoutes.clear();weirRouteTiles.clear();lastWatershedReading=null;
- record.survey??={};record.survey.shore??={name:'The far shore',x:0,z:16};
+ weirRoutes.clear();weirRouteTiles.clear();lastWatershedReading=lastChartWaterReading=null;
+ record.survey??={};resetAqueductLines();initGeographicPlacement();record.survey.shore??={name:'The far shore',x:0,z:16};
 }
 function remoteSite(i,j){
  const x=i*tileSize+Math.round((tileNoise(i,j,1)-.5)*40),z=j*tileSize+Math.round((tileNoise(i,j,2)-.5)*40);
@@ -39,6 +39,10 @@ function remoteSite(i,j){
  if(oldKind<0&&!outerSite&&Math.hypot(x,z)>232&&tileNoise(i,j,1301)<.4)kind=newLandKinds[groundBiome(x,z)]??kind;
  if(oldKind<0&&!outerSite&&kind!==8&&kind!==13&&Math.hypot(x,z)>232&&tileNoise(i,j,1709)<.44)
   kind=dealFieldFind(i,j,groundBiome(x,z));
+ // Give familiar monuments more space on fresh frontier ground. Waterworks
+ // keep their catchments, and prior visits retain the previous landmark deal.
+ if(oldKind<0&&outerSite&&kind<5&&!record.terrain?.legacyLandmarkDeck?.[provinceAt(x)+','+provinceAt(z)]&&
+   tileNoise(i,j,3078)<.34)return null;
  return {id:'sand/'+i+'/'+j,x,z,kind,name:epithets[Math.floor(tileNoise(i,j,4)*epithets.length)]+' '+landKinds[kind],scale:.83+tileNoise(i,j,5)*.49,count:4+Math.floor(tileNoise(i,j,6)*4),angle:kind===0&&(!prior||Number.isFinite(record.survey['sand/'+i+'/'+j]?.aqueductYaw))?
  (record.survey['sand/'+i+'/'+j]?.aqueductYaw??Math.atan2(peak.x-x,peak.z-z)+(tileNoise(i,j,7)-.5)*.72):tileNoise(i,j,7)*Math.PI*2};
 }
@@ -53,64 +57,83 @@ function groundWeatherState(){
  return [period,override?.temperature,override?.precipitation,override?.cover].join('/');
 }
 function refreshGroundWeather(t,state=groundWeatherState()){
- const tick=Math.floor(elapsed+(t.i*3+t.j*7)%11/11);
+ const delay=((t.i*3+t.j*7)%11+11)%11/11;
+ const tick=Math.floor(elapsed+delay);
  const g=t.ground.geometry;
  const climateChanged=t.weatherState!==state;
- if(t.weatherGeometry===g&&(!climateChanged||t.weatherTick===tick))return;
- if(climateChanged){
-  const samples=t.groundWeather??=new Float32Array(groundWeatherSide**2*3);
+ const geometryChanged=t.weatherGeometry!==g;
+ if(!geometryChanged&&elapsed<(t.nextGroundAppearance??0))return;
+ const maySample=climateChanged&&(geometryChanged||t.weatherTick!==tick);
+ if(!geometryChanged&&!maySample&&!t.seasonAppearance?.from)return;
+ const layers=groundWeatherSide**2*3;
+ let target=null;
+ if(maySample){
+  target=new Float32Array(layers+3);
   const stride=groundGrid/groundWeatherSteps;
   for(let j=0;j<=groundWeatherSteps;j++)for(let i=0;i<=groundWeatherSteps;i++){
    const h=(i+j*(groundGrid+1))*stride;
    const x=(t.i-.5+i/groundWeatherSteps)*tileSize,z=(t.j-.5+j/groundWeatherSteps)*tileSize;
    const {snow,ice,wet}=groundWinterAt(x,z,t.heights[h]);
    const offset=3*(i+j*groundWeatherSide);
-   samples[offset]=snow;samples[offset+1]=ice;samples[offset+2]=wet;
+   target[offset]=snow;target[offset+1]=ice;target[offset+2]=wet;
   }
   t.weatherTick=tick;
   t.weatherState=state;
- }
- const day=Math.floor(record.fieldMinutes/1440);
- if(t.seasonDay!==day){
-  const side=groundGrid+1;
-  t.seasonSoil=fieldClimateAt(t.i*tileSize,t.j*tileSize,record.fieldMinutes,t.heights[(side**2-1)/2]);
-  t.seasonDay=day;
- }
- const {growth,autumn,temperature}=t.seasonSoil;
- const drought=blendAt(temperature,24,36)*(1-blendAt(t.seasonSoil.rainfall,0,.35));
- const p=g.attributes.position,samples=t.groundWeather,colors=g.attributes.color;
- const lerp=THREE.MathUtils.lerp,clamp=THREE.MathUtils.clamp;
- for(let k=0;k<p.count;k++){
-  const px=p.getX(k),pz=p.getZ(k);
-  const x=(px/tileSize+.5)*groundWeatherSteps,z=(pz/tileSize+.5)*groundWeatherSteps;
-  const i=Math.min(x|0,groundWeatherSteps-1),j=Math.min(z|0,groundWeatherSteps-1);
-  const a=3*(i+j*groundWeatherSide),b=a+3,c=a+3*groundWeatherSide,d=c+3;
-  const u=x-i,v=z-j;
-  const cover=channel=>lerp(lerp(samples[a+channel],samples[b+channel],u),lerp(samples[c+channel],samples[d+channel],u),v);
-  const snow=cover(0),ice=cover(1),wet=cover(2);
-  const wx=t.i*tileSize+px,wz=t.j*tileSize+pz;
-  const drift=Math.sin(wx*.23+wz*.12+1.6*Math.sin(wz*.28))*Math.cos(wz*.19-wx*.084);
-  const grain=Math.sin(wx*.87+wz*.52+1.4*drift);
-  const snowAmount=clamp(snow*1.82-.14+.25*drift+.042*grain,0,1)*blendAt(snow,0,.17);
-  const iceAmount=clamp(.86+.24*drift,0,1)*blendAt(ice,0,.50);
-  const iceSeam=1-blendAt(Math.abs(grain),.03,.28);
-  const iceLight=.18+iceSeam*.54;
-  const snowLight=.62+.22*drift+.12*grain;
-  const gridX=Math.round((px+tileSize/2)/groundPitch),gridZ=Math.round((pz+tileSize/2)/groundPitch);
-  const sample=gridX+gridZ*(groundGrid+1),base=3*sample;
-  const fertile=t.growthSoil[sample]/255*(.81+.19*drift);
-  for(let channel=0;channel<3;channel++){
-   const summer=lerp(t.tint[base+channel],growingSoil[channel],.31*fertile*growth);
-   const litter=.42*autumn*fertile*(.76+.24*grain);
-   const dry=lerp(lerp(summer,autumnSoil[channel],litter),droughtSoil[channel],
-    .34*fertile*drought*(1-wet))*(1-.24*wet);
-   const frozen=lerp(frostSoilDark[channel],frostSoilPale[channel],iceLight);
-   const powder=lerp(snowSoilShade[channel],snowSoilLit[channel],snowLight);
-   colors.array[k*3+channel]=Math.round(lerp(lerp(dry,frozen,iceAmount),powder,snowAmount));
+  const day=Math.floor(record.fieldMinutes/1440);
+  if(t.seasonDay!==day){
+   const side=groundGrid+1;
+   t.seasonSoil=fieldClimateAt(t.i*tileSize,t.j*tileSize,record.fieldMinutes,t.heights[(side**2-1)/2]);
+   t.seasonDay=day;
   }
+  const {growth,autumn,temperature,rainfall}=t.seasonSoil;
+  target[layers]=growth;target[layers+1]=autumn;
+  target[layers+2]=blendAt(temperature,24,36)*(1-blendAt(rainfall,0,.35));
+ }
+ advanceSeasonAppearance(t,target,elapsed,1.1);
+ t.nextGroundAppearance=elapsed+.14;
+ const p=g.attributes.position,colors=g.attributes.color;
+ for(let k=0;k<p.count;k++){
+  const gridX=Math.round((p.getX(k)+tileSize/2)/groundPitch);
+  const gridZ=Math.round((p.getZ(k)+tileSize/2)/groundPitch);
+  terrainGroundInk(t,gridX,gridZ,colors.array,k*3);
  }
  colors.needsUpdate=true;
  t.weatherGeometry=g;
+}
+
+function terrainGroundInk(t,gridX,gridZ,ink,offset,weather=t.seasonAppearance?.value){
+ const sample=gridX+gridZ*(groundGrid+1),base=3*sample;
+ if(!weather){
+  for(let channel=0;channel<3;channel++)ink[offset+channel]=t.tint[base+channel];
+  return;
+ }
+ const lerp=THREE.MathUtils.lerp,clamp=THREE.MathUtils.clamp;
+ const layers=groundWeatherSide**2*3;
+ const growth=weather[layers],autumn=weather[layers+1],drought=weather[layers+2];
+ const x=gridX*groundWeatherSteps/groundGrid,z=gridZ*groundWeatherSteps/groundGrid;
+ const i=Math.min(x|0,groundWeatherSteps-1),j=Math.min(z|0,groundWeatherSteps-1);
+ const a=3*(i+j*groundWeatherSide),b=a+3,c=a+3*groundWeatherSide,d=c+3;
+ const u=x-i,v=z-j;
+ const cover=channel=>lerp(lerp(weather[a+channel],weather[b+channel],u),lerp(weather[c+channel],weather[d+channel],u),v);
+ const snow=cover(0),ice=cover(1),wet=cover(2);
+ const wx=(t.i-.5)*tileSize+gridX*groundPitch,wz=(t.j-.5)*tileSize+gridZ*groundPitch;
+ const drift=Math.sin(wx*.23+wz*.12+1.6*Math.sin(wz*.28))*Math.cos(wz*.19-wx*.084);
+ const grain=Math.sin(wx*.87+wz*.52+1.4*drift);
+ const snowAmount=clamp(snow*1.82-.14+.25*drift+.042*grain,0,1)*blendAt(snow,0,.17);
+ const iceAmount=clamp(.86+.24*drift,0,1)*blendAt(ice,0,.50);
+ const iceSeam=1-blendAt(Math.abs(grain),.03,.28);
+ const iceLight=.18+iceSeam*.54;
+ const snowLight=.62+.22*drift+.12*grain;
+ const fertile=t.growthSoil[sample]/255*(.81+.19*drift);
+ for(let channel=0;channel<3;channel++){
+  const summer=lerp(t.tint[base+channel],growingSoil[channel],.31*fertile*growth);
+  const litter=.42*autumn*fertile*(.76+.24*grain);
+  const dry=lerp(lerp(summer,autumnSoil[channel],litter),droughtSoil[channel],
+   .34*fertile*drought*(1-wet))*(1-.24*wet);
+  const frozen=lerp(frostSoilDark[channel],frostSoilPale[channel],iceLight);
+  const powder=lerp(snowSoilShade[channel],snowSoilLit[channel],snowLight);
+  ink[offset+channel]=Math.round(lerp(lerp(dry,frozen,iceAmount),powder,snowAmount));
+ }
 }
 const frostSoilDark=[65,100,112],frostSoilPale=[147,184,196];
 const snowSoilShade=[150,177,205],snowSoilLit=[224,237,245];
@@ -122,7 +145,7 @@ function sampleTerrain(t){
  t.protectedGround=new Uint8Array(side*side);
  t.soil=new Uint8Array(side*side);
  t.growthSoil=new Uint8Array(side*side);
- const color=new THREE.Color(),frontierTint=new THREE.Color();
+ const color=new THREE.Color(),frontierTint=new THREE.Color(),cutInk=new THREE.Color(0xa47a54);
  for(let iz=0;iz<side;iz++)for(let ix=0;ix<side;ix++){
  const x=(t.i-.5)*tileSize+ix*groundPitch,z=(t.j-.5)*tileSize+iz*groundPitch;
  const stream=groundWeir(x,z,t.weirRoutes);
@@ -134,8 +157,9 @@ function sampleTerrain(t){
  color.lerp(drySaltTint,salt*.43);
  const damp=wet*(1-chalk)*(1-blendAt(y,.25,1.3));
  color.lerp(wetPeatTint,damp*.55);
- const bed=chalk*(1-blendAt(Math.abs(Math.sin(y*1.17)),.08,.42));
- color.lerp(chalkBedTint,bed*.36);
+ const strata=y*1.17+.23*Math.sin(x*.026+z*.033);
+ const bed=chalk*(1-blendAt(Math.abs(Math.sin(strata)),.06,.55));
+ color.lerp(chalkBedTint,bed*.23);
  const mix=frontierMix(x,z);
  if(mix)color.lerp(mix>0?basaltTint:orchardTint,Math.abs(mix)*(.83+.08*Math.sin(y*.97)));
  const upland=uplandMix(x,z);
@@ -146,15 +170,20 @@ function sampleTerrain(t){
  t.growthSoil[v]=Math.round(255*woodland*(stream?.influence>.55?.38:1));
  const grainThreshold=.45+.12*Math.sin(x*.098+z*.069);
  if(outer&&outer.first>grainThreshold)t.soil[v]=1+frontierTypes.indexOf(outer.primary.kind);
+ else if(chalk>.66)t.soil[v]=frontierTypes.length+1;
  if(stream){
   const bed=stream.influence*(1-blendAt(stream.r,stream.halfWidth,stream.halfWidth+3.0));
   color.lerp(wetPeatTint,bed*.74);
  }
  shadeRuinGround(color,x,z);
- const k=.95+.05*Math.sin(z*.22+x*.095+.8*Math.sin(x*.07));
+ for(const route of t.weirRoutes)color.lerp(cutInk,.82*blendAt(fordWashoutCut(fordWashout(route),x,z),.05,.66));
+ const grain=.05-.028*chalk;
+ const k=1-grain+grain*Math.sin(z*.22+x*.095+.8*Math.sin(x*.07));
  t.tint[v*3]=Math.round(color.r*k*255);t.tint[v*3+1]=Math.round(color.g*k*255);t.tint[v*3+2]=Math.round(color.b*k*255);
  const shore=lakeDistance(x,z);
- t.protectedGround[v]=stream||districtReserve(t.weirRoutes,x,z)?2:Number((shore>.70&&shore<1.30)||evaluationPathClearance(x,z)||freightGroundWeight(x,z)>.18||!!quarryBed(x,z)||settlementReserve(x,z)||sites.some(s=>Math.abs(x-s.x)<15&&Math.abs(z-s.z)<15));
+ const pool=frontierPoolAt(x,z);
+ const bank=pool&&Math.max(Math.abs(x-pool.x),Math.abs(z-pool.z))<15;
+ t.protectedGround[v]=stream||bank||districtReserve(t.weirRoutes,x,z)?2:Number((shore>.70&&shore<1.30)||evaluationPathClearance(x,z)||freightGroundWeight(x,z)>.18||!!quarryBed(x,z)||settlementReserve(x,z)||sites.some(s=>Math.abs(x-s.x)<15&&Math.abs(z-s.z)<15));
  }
  t.ground=new THREE.Mesh(new THREE.BufferGeometry(),fieldTerrainMaterials());
  t.ground.position.set(t.i*tileSize,0,t.j*tileSize);t.ground.userData.terrainGeometry=true;t.root.add(t.ground);
@@ -264,17 +293,26 @@ function streamMaterial(frost){
 function buildWeirWater(t){
  const side=groundGrid+1,originX=(t.i-.5)*tileSize,originZ=(t.j-.5)*tileSize;
  t.streamWater=[];
- for(const route of t.weirRoutes){
-  const positions=[],currents=[],samples=[],beds=[];
+ for(const route of terrainChannelRoutes(t.weirRoutes)){
+  const positions=[],currents=[],samples=[],beds=[],washout=fordWashout(route);
   const [runoff,head]=watershedProfile(route);
-  const highWater=.02+runoff+head*.55;
+  const flood=streamFloodHead(1);
+  const highWater=(route.parent ? .35+runoff : .02+runoff+head*.55+(route.catchment?.storage??0)*.108)+flood;
   const coverage=new Float32Array(side*side);
   for(let j=0;j<side;j++)for(let i=0;i<side;i++){
    const x=originX+i*groundPitch,z=originZ+j*groundPitch,d=(z-route.site.z)*route.direction;
    const p=weirPoint(route,d),u=(x-p.x)*Math.abs(Math.cos(p.yaw)),depth=p.y+highWater-t.heights[j*side+i];
    // Clip against the bed and the banks on the actual walking triangles.
    const reach=Math.min(d-route.start,route.end-d);
-   const limit=Math.min(p.halfWidth+.1-Math.abs(u),reach*.48);
+   const cut=fordWashoutCut(washout,x,z);
+   const channel=p.halfWidth+.78-Math.abs(u);
+   const bank=cut>.18?Math.max(channel,3*blendAt(cut,.18,.64)-.48):channel;
+   let limit=Math.min(bank,reach*.48);
+   if(route.parent&&d>-22){
+    const main=weirPoint(route.parent,route.join+d);
+    const fromMain=Math.abs(x-main.x)*Math.abs(Math.cos(main.yaw));
+    limit=Math.min(limit,fromMain-main.halfWidth+.54);
+   }
    const edge=coverage[j*side+i]=Math.min(depth-.008,limit*.21);
    samples.push([x,z,p.y,d,u,edge,t.heights[j*side+i]]);
   }
@@ -585,9 +623,11 @@ function mechanismPose(t){
   parts.boreShift=shift;
   parts.grate.position.x=parts.flow.position.x=aqueductBay(s)+shift*3.2;
   parts.gateBody.x=bore.g.position.x;parts.gateBody.z=bore.g.position.z;
-  setAqueductMouth(parts.bores[1],record.aqueductLink===s.id&&shift===1);
-  parts.grate.position.y=2.7*value;parts.flow.visible=value>.05;parts.flow.scale.z=4.6*Math.max(.001,value);
-  poseLandmarkGate(parts,value>.77);
+  const connected=record.aqueductLink===s.id&&shift===1;
+  const grate=connected&&e.passageProved?1:value;
+  setAqueductMouth(parts.bores[1],connected);
+  parts.grate.position.y=2.7*grate;parts.flow.visible=value>.05;parts.flow.scale.z=4.6*Math.max(.001,value);
+  poseLandmarkGate(parts,grate>.77);
   break;
  }
  case 1:
@@ -683,7 +723,10 @@ function useLandmark(t,part){
   if(audio)playFoley('chain',audio.currentTime,175,.21);
  }else if(s.kind!==2&&s.kind<14)tone(s.kind===1?127+Math.floor(part/2)*29:[88,183,0,427,210,72,246,310,75,117,64,105][mechanismKind(s)],s.kind===1?1.1:.48,s.kind===5||s.kind>=8?'triangle':'sine');
  if(s.kind===7&&entry.mechanism){
-  entry.sighting=bearingDirection(entry.waterSight?t.parts.waterBearing:t.parts.bearing);
+  const angle=entry.waterSight?t.parts.waterBearing:t.parts.bearing;
+  const subject=entry.waterSight?'Weir':'Station';
+  entry.sighting=bearingDirection(angle);
+  noteFieldBearing(s.id+'/'+subject,s.name,angle,subject+' through the lens.');
   tell((entry.waterSight?'Weir bearing · ':'Station bearing · ')+entry.sighting);
  }
  entry.marked=true;entry.mechanism??=1;saveBasin();mechanismPose(t);
@@ -697,21 +740,28 @@ function streamTiles(p){
   for(const t of loadedTiles.values())terrainDetail(t,focusX,focusZ);
   return;
  }
- prepareTerrainFrontier(i,j);pruneWeirRoutes(i,j);tileX=i;tileZ=j;
+ prepareTerrainFrontier(i,j);pruneWeirRoutes(i,j);pruneAqueductLines(i,j);tileX=i;tileZ=j;
  for(const [key,t] of loadedTiles)if(Math.abs(t.i-i)>2||Math.abs(t.j-j)>2){
+ if(t.landmarkFade)unregisterFarLandmark(t.landmarkFade);
  grassPatches.delete(t.root);world.remove(t.root);t.root.traverse(o=>{if(o.userData.grass)o.geometry.dispose();if(o.isInstancedMesh)o.dispose();if(o.userData.waterSurface||o.userData.terrainGeometry)o.geometry.dispose();if(o.userData.cutAperture){o.material.map.dispose();o.material.dispose()}if(o.userData.temporary){o.geometry.dispose();o.material.dispose()}});
  if(t.bodies.length)obstacles=obstacles.filter(o=>!t.bodies.includes(o));
  if(t.controls)targets=targets.filter(o=>!t.controls.includes(o));loadedTiles.delete(key);
  }
+ resolveFordWashouts(i,j);
  for(let a=i-2;a<=i+2;a++)for(let b=j-2;b<=j+2;b++){
  const key=a+','+b,existing=loadedTiles.get(key);if(existing){terrainDetail(existing,focusX,focusZ);continue}
  const root=group(),s=remoteSite(a,b),t={i:a,j:b,root,site:s,bodies:[],weirRoutes:tileWeirRoutes(a,b)};
  if(s?.kind===8||s?.kind===13)s.angle=weirPoint(weirRoute(s),0).yaw;
- sampleTerrain(t);terrainDetail(t,focusX,focusZ);loadedTiles.set(key,t);buildFrontierSites(t);
- buildWeirWater(t);dressRegion(a,b,root,t.bodies);buildWatershedProps(t);buildFrontierEcology(t);
- buildFrontierTide(t);buildCurrentFlecks(t);buildFieldWildlife(t);
- if(!s){buildFieldHabitats(t);syncThroughRoadTile(t,key);continue}
- t.parts=buildLandmark(s,root,t.bodies);t.started=-10;t.previous=record.survey[s.id]?.mechanism||0;mechanismPose(t);
+ sampleTerrain(t);loadedTiles.set(key,t);buildFrontierTide(t);buildFrontierPools(t);buildAqueductReaches(t);buildFrontierSites(t);
+ buildWeirWater(t);dressRegion(t);buildWatershedProps(t);buildFrontierEcology(t);
+ terrainDetail(t,focusX,focusZ);tickPearSeason(t);
+ buildWetlandHabitat(t);buildCurrentFlecks(t);buildStreamTimber(t);buildFieldWildlife(t);planFieldShoal(t);
+ if(!s){buildFieldHabitats(t);syncThroughRoadTile(t,key);buildGeneratedFrontierObjects(t);continue}
+ t.parts=buildLandmark(s,root,t.bodies);
+ // The fade ends before the two-tile streaming ring can evict the site.
+ const landmarkRadius=(s.kind===0?Math.max(9,s.count*1.65):10)*s.scale;
+ t.landmarkFade=registerFarLandmark(t.parts.g,{radius:landmarkRadius,fadeStart:99,fadeEnd:132});
+ t.started=-10;t.previous=record.survey[s.id]?.mechanism||0;mechanismPose(t);
  t.trail=group(0,0,0,root);
  for(let k=0;k<4;k++)rock(0,0,0,.56,.24+k*.06,.44,0xc4b299,t.trail);
  layTrail(t);
@@ -751,6 +801,8 @@ function streamTiles(p){
   target(mark.x,mark.z,()=>aqueductView?'E · Step back':'E · Take bearing',()=>{
    if(aqueductView){aqueductView.actor.visible=true;aqueductView=null;fieldCamera.actor=null;return}
    const entry=recordAqueductVisit(s);entry.bearingTaken=true;record.aqueductLink??=s.id;mechanismPose(t);chartSelection=s.id;saveBasin();
+   noteFieldBearing(s.id+'/'+(entry.bearingShift||0),s.name,Math.atan2(peak.x-mark.x,peak.z-mark.z),
+    entry.bearingShift?'From the nail. Grate one bay over.':'From the nail. Grate under the near arch.');
    aqueductView={actor:hero,world,mark,x:hero.position.x,z:hero.position.z};resetOrbit();
   },1.3);
   t.controls.push(targets.at(-1));
@@ -759,7 +811,13 @@ function streamTiles(p){
  buildFieldHabitats(t);
  buildRegionalInteriorEntrances(t);
  syncThroughRoadTile(t,key);
+ buildGeneratedFrontierObjects(t);
  }
+}
+function buildGeneratedFrontierObjects(t){
+ buildConfluenceLandmarks(t);
+ buildFrontierWorks(t);
+ buildFrontierDiscoveries(t);
 }
 function layTrail(t){
  const entry=record.survey[t.site.id],trail=t.trail;
@@ -810,6 +868,7 @@ function surveyWatershed(p){
  const moved=!lastWatershedReading||lastWatershedReading.x!==p.x||lastWatershedReading.z!==p.z;
  if(!moved)return;
  lastWatershedReading={x:p.x,z:p.z};
+ watchFordWashouts(p);
  let changed=false,reading=null,range=2.7;
  for(const t of loadedTiles.values()){
   const site=t.site;
@@ -874,19 +933,28 @@ function drawWatershedChart(ctx,X,Z,w,h,p){
 function surveyDesert(p,dt){
  streamTiles(p);
  surveyWatershed(p);
+ surveyChartWater(p);
  tickSeasonLeaves(p,dt);
  const waterTick=Math.floor(elapsed*9);
  const weather=groundWeatherState();
+ tickFieldShoals(p);
+ tickFieldMigration(p,dt);
  for(const t of loadedTiles.values()){
   refreshGroundWeather(t,weather);
   tickWindEcology(t,p);
   tickPearSeason(t);
   tickFieldWildlife(t,p,dt);
   tickFrontierTide(t);
+  tickFrontierPoolLevels(t);
+  tickWetlandHabitat(t,p,dt);
+  tickFieldLogCrossing(t,p);
   tickFrontierSites(t,p,dt);
+  tickFrontierWorks(t,p,dt);
+  tickFrontierDiscoveries(t,p,dt);
   if(t.weirRoutes.length){
    tickDistricts(t,p,dt);
    if(t.currentFlecks)runCurrentFlecks(t,waterTick);
+   tickStreamTimber(t,p,dt);
    if(t.springFalls&&t.fallTick!==waterTick){
     t.fallTick=waterTick;
     for(const fall of t.springFalls)if(Math.hypot(p.x-fall.frame.position.x,p.z-fall.frame.position.z)<125)
@@ -926,15 +994,86 @@ function surveyDesert(p,dt){
 }
 function openChart(){
  resetOrbit();
+ selectFieldNotebook(false);
  overlay='chart';keys.clear();const dialog=$('chart');dialog.showModal();
  if(!record.survey[chartSelection])chartSelection='shore';
  drawChart();
 }
 function cycleChart(offset){
+ if(fieldNotebookOpen){
+  const count=visibleFieldNotes().length;
+  if(count)fieldNotebookPage=(fieldNotebookPage+offset+count)%count;
+  drawChart();return;
+ }
  const ids=Object.keys(record.survey);
  chartSelection=ids[(ids.indexOf(chartSelection)+offset+ids.length)%ids.length];drawChart();
 }
-function closeChart(){rememberMapStop();overlay='';$('chart').close();keys.clear();$('closechart').blur()}
+function closeChart(){if(!fieldNotebookOpen)rememberMapStop();overlay='';$('chart').close();keys.clear();$('closechart').blur()}
+const chartWaterPitch=3,chartWaterRadius=12;
+let lastChartWaterReading=null;
+function surveyChartWater(p){
+ if(phase!=='desert')return;
+ const east=Math.round(p.x/(2*chartWaterPitch)),north=Math.round(p.z/(2*chartWaterPitch));
+ const reading=east+','+north;
+ if(lastChartWaterReading===reading)return;
+ lastChartWaterReading=reading;
+ let changed=false;
+ let cells=record.chartWater;
+ const sample={};
+ // Only record water from the immediate survey area. The streaming ring
+ // and the chart's destination can both extend well beyond it.
+ for(let j=2*north-4;j<=2*north+4;j++)for(let i=2*east-4;i<=2*east+4;i++){
+  const x=i*chartWaterPitch,z=j*chartWaterPitch;
+  if((x-p.x)**2+(z-p.z)**2>chartWaterRadius**2)continue;
+  const key=i+','+j;
+  if(cells?.[key])continue;
+  const tile=loadedTiles.get(Math.floor(x/tileSize+.5)+','+Math.floor(z/tileSize+.5));
+  if(!tile)continue;
+  const wellWithinOasis=Math.abs(x+6)<7&&Math.abs(z-8.4)<4;
+  if(!wellWithinOasis&&!tile.frontierTide&&!tile.frontierPools?.length&&!tile.streamWater?.length&&
+   !tile.parts?.poolWater&&!tile.root.userData.water)continue;
+  if(fieldWaterBody(x,z,sample)<=.025)continue;
+  const kind=sample.kind;
+  if(kind!=='pool'&&kind!=='oasis'&&kind!=='tarn'&&kind!=='tide'&&kind!=='stream')continue;
+  cells??=record.chartWater={};
+  cells[key]=kind==='stream'?1:2;
+  changed=true;
+ }
+ if(changed)saveBasin();
+}
+
+function drawChartWater(ctx,X,Z,w,h,scale){
+ const cells=record.chartWater;
+ if(!cells)return '';
+ const basins=new Path2D(),streams=new Path2D();
+ const half=Math.max(.8,chartWaterPitch*scale/2);
+ let basinShown=false,streamShown=false;
+ for(const key in cells){
+  const [i,j]=key.split(',').map(Number);
+  const x=X(i*chartWaterPitch),z=Z(j*chartWaterPitch);
+  if(x< -half||x>w+half||z< -half||z>h+half)continue;
+  if(cells[key]===2){
+   basins.rect(x-half,z-half,2*half,2*half);
+   basinShown=true;
+  }else{
+   streamShown=true;
+   streams.moveTo(x,z);
+   streams.lineTo(x+.01,z);
+   for(const [di,dj] of [[1,0],[0,1],[1,1],[-1,1]]){
+    if(!cells[(i+di)+','+(j+dj)])continue;
+    streams.moveTo(x,z);
+    streams.lineTo(X((i+di)*chartWaterPitch),Z((j+dj)*chartWaterPitch));
+   }
+  }
+ }
+ ctx.save();
+ ctx.beginPath();ctx.rect(0,0,w,h);ctx.clip();
+ ctx.fillStyle='#436d70';ctx.fill(basins);
+ ctx.strokeStyle='#80abb4';ctx.lineWidth=Math.max(1.3,1.2*scale);ctx.lineCap='round';ctx.stroke(streams);
+ ctx.restore();
+ return basinShown&&streamShown?' · Surveyed waters and streams':basinShown?' · Surveyed waters':streamShown?' · Surveyed streams':'';
+}
+
 // Sample once per grid vertex, only on a chart redraw. Both faces use the terrain's diagonal.
 function drawChartRelief(ctx,w,h,mx,mz,scale){
  const cols=Math.ceil(w/12),rows=Math.ceil(h/12),sx=w/cols,sz=h/rows;
@@ -981,10 +1120,11 @@ function drawChartRelief(ctx,w,h,mx,mz,scale){
  }
  ctx.save();ctx.lineWidth=1;ctx.strokeStyle='#5d5944';ctx.stroke(minor);
  ctx.strokeStyle='#807657';ctx.stroke(major);
- ctx.fillStyle='#304a49';ctx.fill(water);ctx.strokeStyle='#74918a';ctx.stroke(coast);ctx.restore();
+ ctx.fillStyle='#436d70';ctx.fill(water);ctx.strokeStyle='#74918a';ctx.stroke(coast);ctx.restore();
  return interval;
 }
 function drawChart(){
+ if(fieldNotebookOpen){drawFieldNotebook();return}
  const c=$('mapcanvas'),ctx=c.getContext('2d'),p=hero.position,d=record.survey[chartSelection],w=c.width,h=c.height;
  $('chartname').textContent=d.name+'  ·  '+fieldAlmanac();
  // Survey distances are paces east and north from the permanent shore benchmark.
@@ -994,6 +1134,7 @@ function drawChart(){
  const X=x=>w/2+(x-midX)*scale,Z=z=>plotH/2+(z-midZ)*scale;
  ctx.fillStyle='#20231f';ctx.fillRect(0,0,w,h);
  const contourInterval=drawChartRelief(ctx,w,plotH,midX,midZ,scale);ctx.strokeStyle='#424537';
+ const waterLegend=drawChartWater(ctx,X,Z,w,plotH,scale);
  const spacing=Math.pow(2,Math.ceil(Math.log2(48/scale)));
  const gridStart=(min,base)=>base+Math.floor((min-base)/spacing)*spacing;
  for(let x=gridStart(midX-w/2/scale,origin.x);X(x)<w;x+=spacing){ctx.beginPath();ctx.moveTo(X(x),0);ctx.lineTo(X(x),plotH);ctx.stroke()}
@@ -1028,7 +1169,7 @@ function drawChart(){
  ctx.fillStyle='#ffdf9c';ctx.fillText('Mark   '+there,w*.5,plotH+31,w*.48);
  c.setAttribute('aria-label','Survey coordinates in paces from the far shore. You: '+here+'. '+d.name+': '+there);
  const dx=d.x-p.x,dz=d.z-p.z,dir=bearingDirection(Math.atan2(dx,dz));
- $('maplegend').textContent='You ◆   ·   '+Math.round(Math.hypot(dx,dz))+' paces '+dir+' to '+d.name+(d.sighting?(d.waterSight?' · Weir sighted ':' · Station sighted ')+d.sighting+' from lens':'')+(d.copiedBearing?' · Tower bearing '+d.copiedBearing:'')+routeLegend+throughLegend;
+ $('maplegend').textContent='You ◆   ·   '+Math.round(Math.hypot(dx,dz))+' paces '+dir+' to '+d.name+(d.sighting?(d.waterSight?' · Weir sighted ':' · Station sighted ')+d.sighting+' from lens':'')+(d.copiedBearing?' · Tower bearing '+d.copiedBearing:'')+waterLegend+routeLegend+throughLegend;
 }
 document.getElementById('closechart').onclick=closeChart;
 document.getElementById('chart').oncancel=e=>{e.preventDefault();closeChart()};

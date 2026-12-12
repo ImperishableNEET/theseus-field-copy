@@ -19,7 +19,7 @@ function planFieldShelter(t){
  const s=t.site;
  if(!s||Math.hypot(s.x,s.z)<82||tileNoise(t.i,t.j,2710)>.28)return null;
  const roll=tileNoise(t.i,t.j,2711)*Math.PI*2;
- const margin=7;
+ const margin=7,legacy=legacyFoundation(s.x,s.z);
  for(const radius of [23,19,29])for(let i=0;i<8;i++){
   const yaw=roll+i*Math.PI/4;
   const x=s.x+radius*Math.sin(yaw),z=s.z+radius*Math.cos(yaw),y=sandHeight(x,z);
@@ -29,7 +29,10 @@ function planFieldShelter(t){
   const basis={position:{x,z},rotation:{y:yaw}};
   const clear=[-2.45,-1.2,0,1.2,2.45].every(dx=>[-3.8,-2.2,-.4,1,2.2].every(dz=>{
    const q=passagePoint(basis,dx,dz),stream=groundWeir(q.x,q.z,t.weirRoutes);
-   return Math.abs(sandHeight(q.x,q.z)-y)<.59&&canWalk(q.x,q.z)&&
+   const ground=sandHeight(q.x,q.z);
+   if(!legacy&&!foundationDryAt(q.x,q.z,ground,t.weirRoutes))return false;
+   if(t.frontierPools?.some(p=>frontierPoolRadius(p,q.x,q.z)<=13&&ground<=(p.spill??p.level)))return false;
+   return Math.abs(ground-y)<.59&&canWalk(q.x,q.z)&&
     (!stream||stream.r>stream.halfWidth+3)&&!districtReserve(t.weirRoutes,q.x,q.z);
   }));
   if(clear)return {x,y,z,yaw};
@@ -40,7 +43,8 @@ function planFieldShelter(t){
 function buildFieldShelter(t){
  const place=planFieldShelter(t);
  if(!place)return;
- const {x,y,z,yaw}=place,style=shelterDesigns[groundBiome(x,z)]??shelterDesigns.sand;
+ const {x,y,z,yaw}=place,biome=groundBiome(x,z);
+ const style=shelterDesigns[biome]??shelterDesigns[watershedFoundations[biome]]??shelterDesigns.sand;
  const frame=group(x,y,z,t.root);
  frame.rotation.y=yaw;
  const w=4.8,front=-2.12,back=1.64,high=2.73,slope=style.pitch;
@@ -111,11 +115,11 @@ function buildFieldShelter(t){
 
 function fieldShelterCover(x,z){
  const i=Math.floor(x/tileSize+.5),j=Math.floor(z/tileSize+.5);
- const shelter=loadedTiles.get(i+','+j)?.fieldShelter;
- if(!shelter)return null;
+ const tile=loadedTiles.get(i+','+j),shelter=tile?.fieldShelter;
+ if(!shelter)return tile?frontierCampCover(tile,x,z):null;
  const {frame,w,front,back,high,slope}=shelter;
  const p=localPoint(frame,x,z);
- return Math.abs(p.x)<w*.5&&p.z>front&&p.z<back?frame.position.y+high-p.z*slope-.08:null;
+ return Math.abs(p.x)<w*.5&&p.z>front&&p.z<back?frame.position.y+high-p.z*slope-.08:frontierCampCover(tile,x,z);
 }
 
 const travelerProjection=new THREE.Vector3();

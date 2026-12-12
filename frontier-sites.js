@@ -48,7 +48,9 @@ function frontierSitePlan(t){
    }
   }
   if(Math.abs(x-i*tileSize)>33||Math.abs(z-j*tileSize)>33||groundBiome(x,z)!==biome)continue;
-  if(t.site&&Math.hypot(x-t.site.x,z-t.site.z)<25)continue;
+  const pool=frontierPoolAt(x,z);
+  if(pool&&Math.hypot(x-pool.x,z-pool.z)<25)continue;
+  if(t.site&&Math.hypot(x-t.site.x,z-t.site.z)<25||aqueductReserve(t,x,z,9.5))continue;
   if(lakeDistance(x,z)<2||freightGroundWeight(x,z)>.15||quarryBed(x,z)||districtReserve(t.weirRoutes,x,z))continue;
   const wind=biome==='needle'||frontierWeight(field,'needle')>.32&&frontierTerrainHeight(x,z,field.primary)>.55;
   const wetSeam=frontierWeight(field,'tidal')>.31;
@@ -110,9 +112,39 @@ function buildFrontierSites(t){
  if(s.bridge)buildFrontierPlank(t,s,!!saved?.plank);
  if(s.sluice)buildFrontierDrain(t,s,!!saved?.drain);
 }
-function frontierSiteBody(t,s,u,v,w,d){
+function frontierSiteBody(t,s,u,v,w,d,horseJumpTop,passage=false){
  const p=frontierSitePoint(s,u,v);
- t.bodies.push(solid(p.x,p.z,w,d,s.angle));
+ const body=solid(p.x,p.z,w,d,s.angle,horseJumpTop);
+ t.bodies.push(passage?registerPassageBody(t,body):body);
+}
+const frontierMasonryOutline=[.12,1.08,2.2,3.22,4.25,5.4];
+const frontierMasonry={
+ needle:[0x9b826e,0xb29a81,0x79635e,0x8b7366,0xa18a75,0xc2a88c],
+ tidal:[0x766e62,0x938c77,0x696355,0x807866,0x928570,0xa59a82],
+ canopy:[0x989379,0xafaa8e,0x737865,0x8a8d75,0xaaa187,0xc2b89b]
+};
+function frontierStoneBatch(parent,draw){
+ const positions=[],colors=[],inks=new Map();
+ draw((a,b,c,tint)=>{
+  let ink=inks.get(tint);
+  if(!ink){ink=new THREE.Color(tint);inks.set(tint,ink)}
+  positions.push(...a,...b,...c);
+  for(let i=0;i<3;i++)colors.push(ink.r,ink.g,ink.b);
+ });
+ const geometry=new THREE.BufferGeometry();
+ geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+ geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+ const key='frontier masonry';
+ if(!materials.has(key))materials.set(key,new THREE.MeshBasicMaterial({vertexColors:true}));
+ const stone=new THREE.Mesh(geometry,materials.get(key));
+ stone.userData.terrainGeometry=true;
+ parent.add(stone);
+}
+function frontierMasonryBlock(emit,palette,x,y,z,width,depth,height,wear){
+ const chip=.84+wear*.12;
+ FieldPrims.profile(emit,{x,y,z,width,depth,height,yaw:(wear-.5)*.24,
+  angles:frontierMasonryOutline,tiers:[[-.16,chip],[.09,1],[.79,.95],[1,chip]],
+  lean:(wear-.5)*.14,tilt:(wear-.5)*.16,palette,top:palette[5]});
 }
 function buildFrontierWind(t,s){
  s.windRags=[];
@@ -127,15 +159,18 @@ function buildFrontierWind(t,s){
  }
  // Two stacked windbreaks leave a continuous lee behind their open ends.
  const u=-s.windSide*3.8;
- for(const v of [-2.7,2.7]){
-  const wall=group(u,frontierSiteGround(s,u,v),v,s.root);
-  for(let j=0;j<4;j++){
-   const z=(j-1.5)*1.17,y=frontierSiteGround(s,u,v+z)-wall.position.y;
-   cutStone((j%2)*.10,y+.34,z,.72,.78,1.18,0xa08871,wall,'monolith');
-   cutStone(-.06,y+.9-(j%3)*.16,z+.16,.49,.53,.91,0xbc9c82,wall,'monolith').rotation.y=(j%2-.5)*.17;
+ const palette=frontierMasonry[s.biome]??frontierMasonry.needle;
+ frontierStoneBatch(s.root,emit=>{
+  for(const [side,v] of [-2.7,2.7].entries()){
+   for(let j=0;j<4;j++){
+    const z=v+(j-1.5)*1.17,y=frontierSiteGround(s,u,z);
+    const wear=tileNoise(t.i,t.j,2500+side*8+j);
+    frontierMasonryBlock(emit,palette,u,y-.05,z,.34,.64,.73+wear*.08,wear);
+    frontierMasonryBlock(emit,palette,u-.04,y+.58,z+.09,.29,.47,.22+wear*.36,1-wear);
+    frontierSiteBody(t,s,u,z+.045,.77,1.16,y+.80+wear*.36,true);
+   }
   }
-  frontierSiteBody(t,s,u,v,.77,4.5);
- }
+ });
  s.dust=[];
  for(let n=0;n<6;n++)s.dust.push(box(0,-50,0,.57+n*.045,.017,.076,n%2?0xe0c58c:0xd2b17e,s.root));
 }
@@ -147,8 +182,8 @@ function buildFrontierPlank(t,s,open){
  for(const u of [-.38,0,.38])box(u,-.06,half,.35,.14,half*2,timber,deck);
  for(const v of [.44,half,half*2-.44])box(0,-.15,v,1.24,.14,.24,0x564738,deck);
  for(const u of [-.73,.73]){
-  box(u,nearY+.28,-half-.27,.18,.6,.24,0x6a5d50,s.root);
-  box(u,farY+.25,half,.18,.53,.28,0x6a5d50,s.root);
+  addFieldRimePost(box(u,nearY+.28,-half-.27,.18,.6,.24,0x6a5d50,s.root));
+  addFieldRimePost(box(u,farY+.25,half,.18,.53,.28,0x6a5d50,s.root));
  }
  const wrench=group(-b.parkSide*.77,nearY+.53,-half-.23,s.root);
  box(0,0,0,.1,.78,.1,0x4c463a,wrench);
@@ -205,12 +240,20 @@ function buildFrontierDrain(t,s,open){
  const end=-5.4*s.sluiceDirection,u=frontierDrainCenter(s,end);
  const y=frontierSiteGround(s,u,end),entry=group(u,y,end,s.root);
  const gate=group(0,0,0,entry);
+ const palette=frontierMasonry[s.biome]??frontierMasonry.tidal;
+ frontierStoneBatch(entry,emit=>{
+  for(const side of [-1,1]){
+   const wear=tileNoise(t.i,t.j,2520+side);
+   frontierMasonryBlock(emit,palette,side*1.24,-.04,0,.19,.57,.66,wear);
+  }
+ });
  for(const side of [-1,1]){
-  cutStone(side*1.24,.30,0,.37,.68,1.05,0x867e6f,entry,'monolith');
   box(side*.89,.51,0,.12,1.15,.15,0x574f42,entry);
-  frontierSiteBody(t,s,u+side*1.24,end,.40,.95);
+  frontierSiteBody(t,s,u+side*1.24,end,.42,.60,y+.62);
  }
- box(0,1.12,0,2.05,.14,.21,0x6a5640,entry);
+ const rail=box(0,1.12,0,2.05,.14,.21,0x6a5640,entry);
+ // The stop board lifts inside the frame. The fixed rail is the clearance height.
+ frontierSiteBody(t,s,u,end,rail.scale.x,rail.scale.z,y+rail.position.y+rail.scale.y/2);
  for(let n=-3;n<=3;n++)box(n*.24,.25,0,.21,.55,.10,0x7b6a51,gate);
  box(0,.52,0,1.68,.12,.16,0xa48760,gate);
  const rim=group(s.sluiceSide*.96,.97,.18,entry);

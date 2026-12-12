@@ -199,16 +199,123 @@ cartridgeBuffer.texture.colorSpace=THREE.SRGBColorSpace;
 sparePicture.texture.colorSpace=THREE.SRGBColorSpace;
 // The target stores sRGB. Sampling decodes it back to linear before the DAC pass.
 displayScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2,2),displayMaterial));
+
+const fieldScrollRows=new Int16Array(240);
+const fieldScrollDirection=new THREE.Vector3(),fieldScrollPoint=new THREE.Vector3();
+const fieldScrollReduced=window.matchMedia('(prefers-reduced-motion: reduce)');
+let fieldScrollActive=false,aqueductFlashAt=-Infinity;
+
+function fieldScrollBand(first,last,strength,time,wavelength){
+ const start=Math.max(2,Math.ceil(first)),end=Math.min(238,Math.floor(last));
+ if(end-start<9||strength<.5)return;
+ for(let y=start;y<end;y++){
+  const edge=Math.min(1,(y-start)/8,(end-y)/8);
+  const wave=.77*Math.sin(y*wavelength-time)+.23*Math.sin(y*wavelength*.53+time*.68);
+  fieldScrollRows[y]=Math.round(strength*edge*wave);
+ }
+}
+function fieldScrollRow(x,y,z){
+ return (1-fieldScrollPoint.set(x,y,z).project(camera).y)*120;
+}
+function uploadFieldScroll(){
+ if(!window.fieldLineScroll)return;
+ fieldScrollRows.fill(0);
+ if(phase==='desert'&&!overlay&&!yardTalk&&!surveyLook&&!fieldScrollReduced.matches){
+  const age=elapsed-aqueductFlashAt;
+  if(age>=0&&age<.32){
+   const retreat=age/.32,center=95+retreat*49;
+   fieldScrollBand(center-32,center+32,3*(1-retreat)**1.5,elapsed*16,.25);
+  }else{
+   camera.getWorldDirection(fieldScrollDirection);
+   const {x,z}=camera.position,d=fieldScrollDirection;
+   const flat=Math.hypot(d.x,d.z);
+   if(flat>.45&&ferry?.passenger&&ferry.moving){
+    const rows=[];
+    for(const range of [7,11,17,24,36,48]){
+     const px=x+d.x*range/flat,pz=z+d.z*range/flat;
+     if(lakeDistance(px,pz)<.95)rows.push(fieldScrollRow(px,.47,pz));
+    }
+    if(rows.length>=2)fieldScrollBand(Math.min(...rows)+2,Math.max(...rows)-1,1.65,elapsed*4.6,.22);
+   }else if(flat>.68&&!ferry?.passenger){
+    const p=hero.position,biome=groundBiome(p.x,p.z);
+    if((biome==='sand'||biome==='dune'||biome==='badland')&&lakeDistance(p.x,p.z)>1.38){
+     const minute=Math.floor(record.fieldMinutes),solar=Math.sin((minute%1440-360)*Math.PI/720);
+     const weather=fieldWeatherAt(p.x,p.z,minute);
+     const dry=1-blendAt(districtRain(p.x,p.z),.06,.31);
+     const strength=1.8*blendAt(solar,.45,.96)*blendAt(weather.temperature+9*solar,15,32)*dry;
+     if(strength>=.5){
+      const groundRow=range=>{
+       const px=x+d.x*range/flat,pz=z+d.z*range/flat;
+       return fieldScrollRow(px,sandHeight(px,pz)+.18,pz);
+      };
+      const a=groundRow(26),b=groundRow(76);
+      fieldScrollBand(Math.min(a,b)-3,Math.max(a,b)+9,strength,elapsed*3.9,.34);
+     }
+    }
+   }
+  }
+ }
+ const active=fieldScrollRows.some(offset=>offset!==0);
+ if(active||fieldScrollActive)window.fieldLineScroll(active?fieldScrollRows:null);
+ fieldScrollActive=active;
+}
+
+function fieldGroundMist(p,atmosphere){
+ if(phase!=='desert'||!atmosphere?.visibility)return null;
+ const {mist,steam}=atmosphere.visibility;
+ const amount=Math.min(1,mist+.42*steam);
+ if(amount<.12)return null;
+ const wind=atmosphere.mistWind;
+ const drift=fieldScrollReduced.matches?0:Math.sin(elapsed*.11)*Math.min(3,wind?.speed??0);
+ const dx=(wind?.x??0)*drift,dz=(wind?.z??0)*drift;
+ const height=.75+1.03*amount;
+ const volume=(x,y,z,across,along,yaw,density)=>({
+  x:x+dx,y:y+height*.60,z:z+dz,across,along,height,yaw,density
+ });
+ const density=amount*.103;
+ if(lakeside){
+  const center=lakeside.center,range=Math.hypot(p.x-center.x,p.z-center.z);
+  const mass=1-blendAt(range,42,80);
+  if(mass>.02)return {redistribute:.021*mist*mass,volumes:[
+   volume(center.x,.48,center.z,24,30,lakeside.frame.rotation.y,density*mass)
+  ]};
+ }
+ const tile=loadedTiles.get(Math.floor(p.x/tileSize+.5)+','+Math.floor(p.z/tileSize+.5));
+ let nearest=null;
+ for(const route of tile?.weirRoutes??[]){
+  const d=Math.max(route.start+2,Math.min(route.end-2,(p.z-route.site.z)*route.direction));
+  const point=weirPoint(route,d),range=Math.hypot(p.x-point.x,p.z-point.z);
+  if(range<43&&(!nearest||range<nearest.range))nearest={route,d,range};
+ }
+ if(!nearest)return null;
+ const {route,d,range}=nearest,mass=1-blendAt(range,17,43),volumes=[];
+ const center=Math.round(d/20)*20;
+ for(const at of [center-20,center,center+20]){
+  if(at<=route.start||at>=route.end)continue;
+  const point=weirPoint(route,at),level=streamSurface(route,at);
+  if(level-sandHeight(point.x,point.z)>.02)
+   volumes.push(volume(point.x,level,point.z,point.halfWidth+7,18,point.yaw,density*.76*mass));
+ }
+ return volumes.length?{redistribute:.012*mist*mass,volumes}:null;
+}
+
 function drawCartridge(){
  updatePictureMode();
+ const farLandmarks=updateFarLandmarks();
  updateScreenInk();
  const frozen=overlay==='pause'||overlay==='chart';
  if(window.fieldSurface){
+  const relief=fieldReliefFrame();
+  const far=relief?212:180;
+  if(camera.far!==far){camera.far=far;camera.updateProjectionMatrix()}
+  uploadFieldScroll();
   const flash=document.getElementById('wash').getAnimations()[0];
   const wash=flash?Number(flash.effect.getKeyframes()[0].opacity)*(1-(flash.effect.getComputedTiming().progress??1)):0;
+  const atmosphere=world?.userData.atmosphere;
   window.fieldSurface.picture(scene,camera,THREE,screenInk,{
-   phase,overlay,widePicture,lakeHorizon,revision:lastInkKey,wash,elapsed,actor:hero,relief:fieldReliefFrame(),
-   fieldSky:world?.userData.atmosphere?.uniforms,
+   surfacePass:quarryWaterSpans,phase,overlay,widePicture,lakeHorizon,revision:lastInkKey,wash,elapsed,actor:hero,relief,
+   farLandmarks,surveyLoupe:!overlay&&Boolean(surveyLook?.loupe),
+   fieldSky:atmosphere?.uniforms,groundMist:fieldGroundMist(hero?.position,atmosphere),
    frameWidth:frameBounds.width,frameHeight:frameBounds.height
   });
   document.documentElement.classList.add('signal-ready');return;
@@ -284,7 +391,7 @@ function paintWickSmoke(sources){
   const t=(elapsed*.65+i/3+source.x*.023+Math.abs(source.z)*.013)%1,age=t<0?t+1:t;
   const spread=.13+.36*age,drift=age*age*.25*(source.wind.speed+.6*source.wind.gust);
   const x=source.x+drift*source.wind.x,y=source.y+.8+age*(1.9+.4*source.wind.shelter),z=source.z+drift*source.wind.z;
-  const alpha=.24*Math.sin(age*Math.PI)*(1-.43*age);
+  const alpha=.24*Math.sin(age*Math.PI)*(1-.43*age)*(source.smoke??1);
   for(const [left,up] of [[-1,-.5],[1,-.5],[.16,1]]){
    position.setXYZ(n,x+spread*(m[0]*left+m[4]*up),y+spread*(m[1]*left+m[5]*up),z+spread*(m[2]*left+m[6]*up));
    color.setXYZW(n++,.39,.38,.34,alpha);
@@ -317,6 +424,8 @@ function facePoolFlames(){
    lamp.material=poolFlameFrames[(Math.floor(elapsed*(7+i%3+.48*Math.min(air,16)))+i)%4];
   }
  }
+ const camp=frontierCampFireSource();
+ if(camp)sources.push(camp);
  sources.sort((a,b)=>a.range-b.range);
  world.userData.wickSmokeSources=sources;
  paintWickSmoke(sources);

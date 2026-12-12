@@ -44,7 +44,18 @@ function fieldHudWeather(minute){
  const air=formatFieldTemperature(temperature);
  return hudWeatherText=Math.abs(feels-temperature)>=2?air+'   Feels '+formatFieldTemperature(feels):air;
 }
-function paintFieldClock(ctx,w,h,minute,weather){
+let hudBiomeProbe=null;
+function fieldHudBiome(){
+ if(!showFieldBiome||phase!=='desert'||!hero)return '';
+ const {x,z}=hero.position,cellX=Math.floor(x/2),cellZ=Math.floor(z/2);
+ if(hudBiomeProbe?.world===world&&hudBiomeProbe.x===cellX&&hudBiomeProbe.z===cellZ)return hudBiomeProbe.label;
+ const kind=groundBiome(x,z);
+ const name=frontierCatalog[kind]?.name??districtNames[kind]??'Salt basin';
+ const label='Biome · '+name.replace(/^The /i,'');
+ hudBiomeProbe={world,x:cellX,z:cellZ,label};
+ return label;
+}
+function paintFieldClock(ctx,w,h,minute,weather,biome){
  if(minute===null)return;
  const date=fieldDateAt(minute),active=Math.min(w,h*4/3),line=Math.min(h/240,active/240);
  const x=Math.round((w+active)*.5-active*.055),left=x-94*line;
@@ -57,6 +68,10 @@ function paintFieldClock(ctx,w,h,minute,weather){
   ctx.font=(7.75*line)+'px Register, sans-serif';
   hudInk(ctx,weather,x,29*line,'#f3e3bc');
  }
+ if(biome){
+  ctx.font=(7.75*line)+'px Register, sans-serif';
+  hudInk(ctx,biome,x,39*line,'#dbcaa3',112*line);
+ }
  ctx.restore();
 }
 function hudPlaneKey(){
@@ -68,7 +83,7 @@ function hudPlaneKey(){
  }
  if(hudNode('hud').hidden)return 'hidden';
  const sense=hudNode('compass'),hint=hudNode('hint'),minute=fieldClockMinute();
- return [innerWidth,innerHeight,horseGaugeState(),document.fonts.status,fieldConditionKey(),minute,fieldHudWeather(minute),yardTalk?.id,yardTalk?.index,yardTalk?.visible,
+ return [innerWidth,innerHeight,horseGaugeState(),document.fonts.status,fieldConditionKey(),minute,fieldHudWeather(minute),fieldHudBiome(),yardTalk?.id,yardTalk?.index,yardTalk?.visible,
   borderCaption.ink,borderCaption.ink?borderCaption.name:'',hudNode('slots').textContent,sense.hidden?'':hudBearing(),
   hint.hidden?'':hint.textContent,hudNode('notice').textContent,
   typeof screenIcons!=='undefined'&&screenIcons.complete].join('|');
@@ -222,7 +237,7 @@ function paintHudPlane(ctx,w,h){
   const hint=hudNode('hint');
   if(!yardTalk&&!hint.hidden&&hint.textContent)paintActionLine(ctx,hint,w);
   const minute=fieldClockMinute();
-  paintFieldClock(ctx,w,h,minute,fieldHudWeather(minute));
+  paintFieldClock(ctx,w,h,minute,fieldHudWeather(minute),fieldHudBiome());
   paintFieldCondition(ctx,w,h);
   if(riding&&!yardTalk)paintHorseGauge(ctx,w,h);
   if(yardTalk)paintYardTalk(ctx,w,h);else hudCaption(ctx,hudNode('notice'),true,Math.min(w,h*4/3)*.88);

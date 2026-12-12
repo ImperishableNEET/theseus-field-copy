@@ -11,6 +11,14 @@ const regionalEntranceLabels={
 };
 const regionalEntranceChances={observatory:.38,kiln:.61,water:.69};
 
+function initCrossingGalleries(){
+ const terrain=record.terrain;
+ if(terrain.crossingGalleryVersion)return;
+ const surveyed=Object.keys(terrain.provinces);
+ if(surveyed.length)terrain.legacyCrossingGalleries=Object.fromEntries(surveyed.map(key=>[key,1]));
+ terrain.crossingGalleryVersion=1;
+}
+
 function regionalEntranceRank(i,j,site){
  const style=regionalEntranceStyles[site?.kind];
  if(!style||Math.hypot(site.x,site.z)<110)return null;
@@ -25,7 +33,7 @@ function regionalEntrancePosition(tile,x,z,yaw){
  if(fieldHabitat&&Math.hypot(x-fieldHabitat.x,z-fieldHabitat.z)<11)return null;
  const frame={position:{x,z},rotation:{y:yaw}};
  const doorstep=passagePoint(frame,0,1.7);
- const floor=sandHeight(doorstep.x,doorstep.z);
+ const floor=sandHeight(doorstep.x,doorstep.z),legacy=legacyFoundation(tile.site.x,tile.site.z);
  for(const dx of [-2.45,0,2.45])for(const dz of [-3.4,-1.5,.2,1.7,3.4,5]){
   // The apron narrows to a single tread at its far end.
   if(dz>3.4&&dx!==0)continue;
@@ -40,7 +48,8 @@ function regionalEntrancePosition(tile,x,z,yaw){
    return Math.abs(u*body.cos-v*body.sin)<body.w/2+.72&&
     Math.abs(u*body.sin+v*body.cos)<body.d/2+.72;
   }))return null;
-  const grade=sandHeight(p.x,p.z)-floor;
+  const ground=sandHeight(p.x,p.z),grade=ground-floor;
+  if(!legacy&&!foundationDryAt(p.x,p.z,ground,weirRoutes))return null;
   if(grade<-.72||grade>(dz>0?.33:1.15))return null;
  }
  return {x,z,yaw,floor,doorstep:{...doorstep,yaw}};
@@ -69,6 +78,30 @@ function planRegionalEntrance(tile,style,other){
   if(other&&Math.hypot(x-other.x,z-other.z)<17)continue;
   const placed=regionalEntrancePosition(tile,x,z,angle+Math.PI);
   if(placed)return placed;
+ }
+ return null;
+}
+
+function planSluiceCrossing(tile,entry){
+ const {site}=tile;
+ if(legacyFrontierFade(site.x,site.z,record.terrain.legacyCrossingGalleries)<1)return null;
+ const route=weirRoute(site);
+ const along=(entry.z-site.z)*route.direction;
+ const center=weirPoint(route,along);
+ const bank=Math.sign(entry.x-center.x)*route.direction;
+ if(!bank)return null;
+ for(const distance of [18,25,11,30])for(const offset of [14,18,22]){
+  const point=weirPoint(route,distance,-bank*offset);
+  const toward=weirPoint(route,route.crossing);
+  const yaw=Math.atan2(toward.x-point.x,toward.z-point.z);
+  const outlet=regionalEntrancePosition(tile,point.x,point.z,yaw);
+  if(!outlet||legacyFrontierFade(point.x,point.z,record.terrain.legacyCrossingGalleries)<1)continue;
+  if(Math.hypot(point.x-entry.x,point.z-entry.z)<18)continue;
+  // The new door must lead onto its own bank, even with the ford submerged.
+  const step=outlet.doorstep;
+  const crossSection=weirPoint(route,(step.z-site.z)*route.direction);
+  if((step.x-crossSection.x)*route.direction*bank>=0)continue;
+  return outlet;
  }
  return null;
 }
@@ -138,19 +171,39 @@ function buildRegionalInteriorEntrances(tile){
  const style=regionalEntranceStyles[site.kind];
  const entry=planRegionalEntrance(tile,style,null);
  if(!entry)return;
- const exit=tileNoise(i,j,7242)<(style==='water'?.92:.67)?planRegionalEntrance(tile,style,entry):null;
- const spec={id:'regional/'+site.id,site,style,entry:entry.doorstep,exit:exit?.doorstep??null};
+ const hasOutlet=tileNoise(i,j,7242)<(style==='water'?.92:.67);
+ const crossing=hasOutlet&&style==='water'?planSluiceCrossing(tile,entry):null;
+ const exit=hasOutlet?(crossing??planRegionalEntrance(tile,style,entry)):null;
+ const spec={id:'regional/'+site.id,site,style,crossing:Boolean(crossing),entry:entry.doorstep,exit:exit?.doorstep??null};
  tile.controls??=[];
  for(const [side,place] of [['entry',entry],['exit',exit]]){
   if(!place)continue;
   makeRegionalEntrance(tile,place,style,side==='exit');
+  if(crossing)markSluiceBankDoor(tile,place,side);
   const {x,z}=place.doorstep;
   const ready=()=>side==='entry'||regionalInteriorExitReady(spec);
   const label=style==='kiln'&&site.kind!==5?'E · Enter counterweight vault':regionalEntranceLabels[style];
-  target(x,z,()=>ready()?label:'',()=>{
+  target(x,z,()=>ready()?label:crossing?'E · Check the sluice door':'',()=>{
    if(ready())enterRegionalInterior(spec,side);
+   else if(crossing)tell('Barred from inside. Two brass marks on the post.',3.5);
   },1.6);
   tile.controls.push(targets.at(-1));
  }
  tile.regionalInterior=spec;
+}
+
+function markSluiceBankDoor(tile,place,side){
+ const frame={position:place,rotation:{y:place.yaw}};
+ // Matching plates face the ford. The far bank has a copper cap.
+ for(const x of [-1.42,1.42]){
+  const p=passagePoint(frame,x,.67);
+  const y=sandHeight(p.x,p.z);
+  const post=group(p.x,y,p.z,tile.root);
+  post.rotation.y=place.yaw;
+  box(0,.46,0,.19,.94,.20,0x554c38,post);
+  box(0,.71,.112,.17,.25,.037,0xab9862,post);
+  box(0,.73,.138,.12,.038,.031,0xd8c494,post);
+  box(0,.64,.138,.12,.038,.031,0xd8c494,post);
+  if(side==='exit')box(0,.88,.115,.15,.06,.033,0x718e82,post);
+ }
 }

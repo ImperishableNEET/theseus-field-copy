@@ -10,8 +10,27 @@ const fieldWildlifeKinds={
  basalt:{kind:'corvid',chance:.43,color:0x383341,shade:0x675769},
  chalk:{kind:'corvid',chance:.43,color:0x3c3e46,shade:0x626974},
  copper:{kind:'corvid',chance:.4,color:0x453742,shade:0x80656b},
+ steppe:{kind:'fox',chance:.49,color:0xa65b32,shade:0xe1bb94},
+ meadow:{kind:'deer',chance:.53,color:0x8f5942,shade:0xd6bd98},
+ birch:{kind:'deer',chance:.50,color:0x765746,shade:0xc5ad90},
+ rainwood:{kind:'boar',chance:.44,color:0x5e4940,shade:0x927564},
+ bog:{kind:'boar',chance:.42,color:0x51453e,shade:0x857669},
+ bamboo:{kind:'boar',chance:.36,color:0x665149,shade:0x9c826d},
+ dune:{kind:'hare',chance:.22,color:0xa18a66,shade:0xceb692},
+ badland:{kind:'fox',chance:.34,color:0x966344,shade:0xc7a37d},
+ caldera:{kind:'corvid',chance:.30,color:0x403b48,shade:0x716978},
+ tundra:{kind:'fox',chance:.32,color:0xb0a799,shade:0xe2dbca,arctic:true},
+ karst:{kind:'corvid',chance:.44,color:0x454749,shade:0x777e78},
  tidal:{kind:'wader',chance:.51,color:0x9b8d70,shade:0xddd1a5,tidal:true},
  shore:{kind:'wader',chance:.87,color:0x736c59,shade:0xd0c09a}
+};
+const fieldWildlifeSpecies={
+ hare:{name:'Field hares',ground:true,count:2,palette:[0,0,1,1,1,0,0,0,0],walk:1.65,escape:7.1,near:3.8,loud:15},
+ corvid:{name:'Ridge crows',count:3,palette:[0,1,0,2,0,0,2,2],walk:1.1,escape:5.5,near:5.1,loud:19},
+ wader:{name:'Bank waders',count:3,palette:[0,1,0,2,0,0,2,2],walk:1.1,escape:5.5,near:5.1,loud:19},
+ deer:{name:'Roe deer',ground:true,count:2,palette:[0,0,1,0,0,0,0,1,2,2,2,2,3],walk:1.8,escape:8.8,near:6.7,loud:22},
+ boar:{name:'Wild boar',ground:true,count:2,palette:[0,2,0,2,1,1,2,2,2,2,2,0],walk:1.05,escape:5.4,near:2.8,loud:13},
+ fox:{name:'Fox',ground:true,count:1,palette:[0,0,1,0,2,2,0,1,2,2,2,2],walk:2.25,escape:7.8,near:5.2,loud:18}
 };
 const fieldWildlifeFaces=[
  [0,2,4],[0,4,3],[0,3,5],[0,5,2],
@@ -25,7 +44,11 @@ function wildlifeFooting(t,x,z,kind){
  const shore=lakeDistance(x,z),channel=groundWeir(x,z,t.weirRoutes),y=sandHeight(x,z);
  const streamBank=channel&&channel.influence>.4&&channel.r>channel.halfWidth+.9&&channel.r<channel.halfWidth+6;
  const tidal=kind==='wader'&&groundBiome(x,z)==='tidal'&&y>-.58&&y<.66;
- if(kind==='wader'&&!(shore>1.01&&shore<1.46)&&!streamBank&&!tidal)return;
+ const pool=t.frontierPools?.find(p=>frontierPoolRadius(p,x,z)<=13);
+ const level=pool?frontierPoolLevel(pool):-Infinity;
+ if(level-y>(kind==='wader'?.05:0))return;
+ const poolEdge=pool&&y<level+.55;
+ if(kind==='wader'&&!(shore>1.01&&shore<1.46)&&!streamBank&&!tidal&&!poolEdge)return;
  if(shore<.98||channel&&channel.influence>.4&&channel.r<channel.halfWidth+.9)return;
  if(Math.abs(sandHeight(x+1,z)-y)>.65||Math.abs(sandHeight(x,z+1)-y)>.65)return;
  if(t.bodies.some(o=>{
@@ -52,91 +75,186 @@ function buildFieldWildlife(t){
  const banks=candidates.filter(c=>c.profile.kind==='wader'),available=banks.length?banks:candidates;
  if(!available.length)return;
  const {home,profile}=available[Math.floor(seeded(52)*available.length)];
- const count=profile.kind==='hare'?2:3,animals=[];
+ const species=fieldWildlifeSpecies[profile.kind],animals=[];
  const places=[home];
  for(let n=0;n<28;n++){
   const angle=seeded(53+n*2)*Math.PI*2,r=3+seeded(54+n*2)*14;
   const point=wildlifeFooting(t,home.x+Math.sin(angle)*r,home.z+Math.cos(angle)*r,profile.kind);
   if(point&&places.every(q=>Math.hypot(q.x-point.x,q.z-point.z)>1.25))places.push(point);
  }
- if(places.length<3)return;
+ if(places.length<(species.count===1?2:3))return;
  places.sort((a,b)=>Math.hypot(a.x-home.x,a.z-home.z)-Math.hypot(b.x-home.x,b.z-home.z));
- for(let n=0;n<Math.min(count,places.length-1);n++){
+ for(let n=0;n<Math.min(species.count,places.length-1);n++){
   const at=places[n],offset=seeded(111+n)*30;
-  animals.push({at,from:at,to:at,time:0,duration:1,moving:false,spooked:false,offset,
-   next:offset%5,yaw:offset,scale:.83+seeded(114+n)*.28});
+  const age=1+Math.floor(seeded(122+n)*8),sex=seeded(125+n)<.5?'female':'male';
+  const wary=.82+seeded(128+n)*.40,pace=.88+seeded(131+n)*.24;
+  const scale=(.86+seeded(114+n)*.26)*(age===1?.75:1)*(sex==='male'&&profile.kind==='boar'?1.13:1);
+  const coat=.87+seeded(134+n)*.23;
+  animals.push({id:`wildlife:${t.i},${t.j}:${n}`,at,from:at,to:at,time:0,duration:1,moving:false,spooked:false,offset,
+   next:offset%5,yaw:offset,scale,age,sex,wary,pace,coat,alertAt:-Infinity});
  }
- const parts=profile.kind==='hare'?9:8,vertexCount=animals.length*parts*24;
+ const {palette}=species,parts=palette.length,vertexCount=animals.length*parts*24;
  const geometry=new THREE.BufferGeometry();
  geometry.setAttribute('position',new THREE.BufferAttribute(new Float32Array(vertexCount*3),3).setUsage(THREE.DynamicDrawUsage));
- const palette=profile.kind==='hare'?[0,0,1,1,1,0,0,0,0]:[0,1,0,2,0,0,2,2];
- const colors=new Float32Array(vertexCount*3),inks=[profile.color,profile.shade,0x987453].map(c=>new THREE.Color(c));
- for(let i=0;i<vertexCount;i++)inks[palette[Math.floor(i/24)%parts]].toArray(colors,i*3);
+ const colors=new Float32Array(vertexCount*3);
+ const dark=profile.kind==='fox'?(profile.arctic?0x8a8177:0x423330):species.ground?0x4b3b35:0x987453;
+ for(let n=0;n<animals.length;n++){
+  const inks=[profile.color,profile.shade,dark,0xbda685].map(c=>new THREE.Color(c).multiplyScalar(animals[n].coat));
+  for(let i=0;i<parts*24;i++)inks[palette[Math.floor(i/24)]].toArray(colors,(n*parts*24+i)*3);
+ }
  geometry.setAttribute('color',new THREE.BufferAttribute(colors,3));
  const mesh=new THREE.Mesh(geometry,new THREE.MeshLambertMaterial({vertexColors:true}));
- mesh.name=profile.kind==='wader'?'Bank waders':profile.kind==='corvid'?'Ridge crows':'Field hares';
+ mesh.name=species.name;
  mesh.frustumCulled=false;mesh.visible=false;mesh.userData.temporary=true;
- t.root.add(mesh);t.wildlife={home,profile,animals,places,mesh,clock:0,conditionAt:0,active:true};
+ t.root.add(mesh);t.wildlife={home,profile,species,animals,places,mesh,clock:0,conditionAt:0,active:true};
 }
 
-function wildlifeDestination(t,flock,animal,p,scared){
- const {at}=animal;
+function wildlifeDestination(t,flock,animal,p,scared,prey){
+ const {at}=animal,{profile,species}=flock,{kind}=profile;
+ const {wind,cold,activity,shelter}=flock.conditions;
  let bestScore=-Infinity,destination;
  for(const q of flock.places){
   const travel=Math.hypot(q.x-at.x,q.z-at.z);
-  if(travel<1.8||!scared&&travel>6.5||flock.animals.some(a=>a!==animal&&a.to===q))continue;
-  if(flock.profile.kind==='hare'){
-   // Hares stay on passable ground for each leg of a run.
+  if(travel<1.8||travel>(scared?18:prey?10:6.5)||flock.animals.some(a=>a!==animal&&a.to===q))continue;
+  const distance=Math.hypot(q.x-p.x,q.z-p.z);
+  if(scared&&distance<Math.hypot(at.x-p.x,at.z-p.z)+.35)continue;
+  const depth=profile.tidal?frontierTidalDepth(q.x,q.z):0;
+  if(profile.tidal&&depth>.36)continue;
+  let forage=profile.tidal?1.4*blendAt(depth,.005,.095)*(1-blendAt(depth,.15,.33)):0;
+  const shoal=t.shoal;
+  if(!scared&&kind==='wader'&&shoal?.water&&elapsed>=shoal.panicUntil){
+   forage+=.88*(1-blendAt(Math.hypot(shoal.x-q.x,shoal.z-q.z),1,7));
+  }
+  if(!scared&&kind==='boar'){
+   const pool=t.frontierPools?.find(p=>Math.hypot(p.x-q.x,p.z-q.z)<10);
+   if(pool&&q.y<frontierPoolLevel(pool)+.8)forage+=1.15;
+  }
+  if(!scared){
+   const cover=1-windShelterAt(q.x,q.z,wind.x,wind.z);
+   forage+=2.8*shelter*cover;
+   if(species.ground)forage+=cold*(1.4*cover-.24*(q.y-flock.home.y));
+   if(kind==='deer'&&groundBiome(q.x,q.z)==='meadow')forage+=.9*activity*(1-cold);
+   if(kind==='corvid')forage+=(.14*activity-.18*shelter)*(q.y-flock.home.y);
+  }
+  if(prey&&!scared)forage+=.28*(Math.hypot(at.x-prey.x,at.z-prey.z)-Math.hypot(q.x-prey.x,q.z-prey.z));
+  const score=scared?distance-travel*.19:
+   Math.sin(q.x*15.4+q.z*20.6+animal.offset+flock.clock)*.8-travel*.12+forage;
+  if(score<=bestScore)continue;
+  if(fieldWaterDepthAt(q.x,q.z)>(kind==='wader'?.36:kind==='boar'?.14:.08))continue;
+  if(species.ground){
    let clear=true,last=at.y;
-   for(let sample=1;sample<=Math.ceil(travel);sample++){
-    const u=sample/Math.ceil(travel),step=wildlifeFooting(t,at.x+(q.x-at.x)*u,at.z+(q.z-at.z)*u,'hare');
+   const samples=Math.ceil(travel);
+   for(let sample=1;sample<=samples;sample++){
+    const u=sample/samples,step=wildlifeFooting(t,at.x+(q.x-at.x)*u,at.z+(q.z-at.z)*u,kind);
     if(!step||Math.abs(step.y-last)>.55){clear=false;break}
     last=step.y;
    }
    if(!clear)continue;
   }
-  const distance=Math.hypot(q.x-p.x,q.z-p.z);
-  const depth=flock.profile.tidal?frontierTidalDepth(q.x,q.z):0;
-  if(flock.profile.tidal&&depth>.36)continue;
-  const feeding=flock.profile.tidal?1.4*blendAt(depth,.005,.095)*(1-blendAt(depth,.15,.33)):0;
-  const score=scared?distance-travel*.19:
-   Math.sin(q.x*15.4+q.z*20.6+animal.offset+flock.clock)*.8-travel*.12+feeding;
-  if(score>bestScore){bestScore=score;destination=q}
+  bestScore=score;destination=q;
  }
  return destination;
+}
+
+function wildlifeFoxPrey(t,fox){
+ const {x,z}=fox.at;
+ const edge=tileSize*.5-17;
+ const sx=x-t.i*tileSize,sz=z-t.j*tileSize;
+ let prey=null,nearest=17;
+ for(let i=t.i-Number(sx< -edge);i<=t.i+Number(sx>edge);i++){
+  for(let j=t.j-Number(sz< -edge);j<=t.j+Number(sz>edge);j++){
+   const flock=loadedTiles.get(i+','+j)?.wildlife;
+   if(flock?.profile.kind!=='hare'||!flock.mesh.visible||!flock.active)continue;
+   for(const animal of flock.animals){
+    const distance=Math.hypot(animal.at.x-x,animal.at.z-z);
+    if(distance<nearest&&Math.abs(animal.at.y-fox.at.y)<1.2){nearest=distance;prey=animal.at}
+   }
+  }
+ }
+ return prey;
+}
+
+function wildlifeConditions(profile,x,z){
+ const conditions=fieldAnimalConditions(x,z);
+ const {daylight,twilight,moonlight,date,temperature,rain,wind}=conditions;
+ const cold=1-blendAt(temperature,-6,7);
+ const shelter=Math.max(blendAt(rain,.30,.83),blendAt(wind.speed+wind.gust*.48,5,14),
+  .60*blendAt(temperature,23,32));
+ const wet=districtWetness(x,z);
+ const routines={
+  wader:.09+.82*daylight+.13*twilight,
+  corvid:.06+.82*daylight+.20*twilight,
+  deer:.17+.63*twilight+.33*cold*daylight,
+  boar:.18+.50*(1-daylight)+.25*twilight+.28*wet,
+  fox:.12+.53*twilight+.35*(1-daylight)+.17*moonlight+.20*Number(profile.arctic)*daylight,
+  hare:.16+.72*twilight+.26*(1-daylight)+.23*cold*daylight-.13*moonlight
+ };
+ const autumnFeeding=profile.kind==='boar'&&date.season==='autumn'?.13:0;
+ const activity=Math.min(1,(routines[profile.kind]+autumnFeeding)*(1-.69*shelter));
+ return {...conditions,cold,shelter,activity};
 }
 
 function tickFieldWildlife(t,p,dt){
  const flock=t.wildlife;
  if(!flock)return;
- const {home,profile,animals,mesh}=flock,range=Math.hypot(home.x-p.x,home.z-p.z);
+ const {home,profile,species,animals,mesh}=flock,range=Math.hypot(home.x-p.x,home.z-p.z);
  flock.clock+=dt;
  if(range>80){mesh.visible=false;return}
  if(flock.clock>=flock.conditionAt){
-  const minute=(record.fieldMinutes??510)%1440;
-  const daylight=minute>=365&&minute<1120,wetness=districtWetness(home.x,home.z),rain=districtRain(home.x,home.z);
-  // Wet banks stay productive after rain. Hares shelter through heavy rain and
-  // the hottest hours, while cold-country hares also feed at midday.
-  flock.active=profile.kind==='wader'?daylight&&(wetness>.24||rain<.65):
-   profile.kind==='corvid'?daylight&&rain<.76:
-   rain<.82&&(minute<605||minute>925||profile===fieldWildlifeKinds.frost);
+  flock.conditions=wildlifeConditions(profile,home.x,home.z);
+  flock.active=flock.conditions.activity>.31;
+  for(const animal of animals){
+   const {x,z}=animal.at,depth=fieldWaterDepthAt(x,z);
+   animal.flooded=depth>(profile.kind==='wader'?.35:profile.kind==='boar'?.22:.12)&&!fieldIceAt(x,z).covered;
+  }
+  if(profile.kind==='fox'){
+   flock.prey=flock.active?wildlifeFoxPrey(t,animals[0]):null;
+   if(flock.prey){
+    const fox=animals[0].at;
+    reportFieldAnimalAlarm('fox',animals[0].id,fox.x,fox.z,.85,1.55);
+   }
+  }
   flock.conditionAt=flock.clock+1.4;
  }
- // Let an observer finish watching an animal already in view as weather turns.
- if(!flock.active&&(!mesh.visible||range>34)){mesh.visible=false;return}
+ // Rest and shelter are behaviors of the same animals as the feeding flock.
+ const {activity,daylight,moonlight}=flock.conditions;
+ const pose=!mesh.visible||range<23||flock.clock>=(flock.nextPose??0);
  mesh.visible=true;
- const hare=profile.kind==='hare',running=locomotion.speed>5.5,clock=flock.clock;
+ if(pose)flock.nextPose=flock.clock+.075;
+ const {kind}=profile,hare=kind==='hare',running=locomotion.speed>5.5,clock=flock.clock;
+ const watch=species.near+4;
+ const predator=fieldAnimalAlarmAt(home.x,home.z,27,'predator')??
+  (hare?fieldAnimalAlarmAt(home.x,home.z,24,'fox'):null);
+ let witness;
+ for(const animal of animals){
+  const sight=.65+.35*Math.min(1,daylight+moonlight*.7);
+  const reach=(running?species.loud:species.near*sight)*animal.wary+(riding?2.7:0);
+  const human=Math.hypot(animal.at.x-p.x,animal.at.z-p.z)<reach;
+  const danger=predator&&Math.hypot(animal.at.x-predator.x,animal.at.z-predator.z)<
+   (predator.source==='fox'?7:13)*animal.wary;
+  if(human||danger||animal.flooded){
+   if(clock-animal.alertAt>.74&&!witness)witness=animal;
+   animal.alertAt=clock;animal.threat=danger?predator:human?p:animal.at;
+  }
+ }
+ if(witness){
+  const {x,z}=witness.at;
+  reportFieldAnimalAlarm('wildlife',`wildlife:${t.i},${t.j}`,x,z,running||predator?1:.7);
+ }
  const position=mesh.geometry.getAttribute('position');
  let vertex=0;
  for(const animal of animals){
   const distance=Math.hypot(animal.at.x-p.x,animal.at.z-p.z);
-  const alarm=distance<(running?(hare?15:19):hare?3.8:5.1);
+  const neighbor=animals.find(other=>other!==animal&&clock-other.alertAt<.34&&
+   Math.hypot(other.at.x-animal.at.x,other.at.z-animal.at.z)<7);
+  const threat=clock-animal.alertAt<.74?animal.threat:neighbor?.threat;
+  const alarm=Boolean(threat);
   if((!animal.moving&&clock>=animal.next)||(alarm&&!animal.spooked)){
-   const target=wildlifeDestination(t,flock,animal,p,alarm);
+   const target=wildlifeDestination(t,flock,animal,threat??p,alarm,flock.prey);
    if(target){
     animal.from=animal.at;animal.to=target;animal.moving=true;animal.spooked=alarm;animal.time=0;
     const length=Math.hypot(target.x-animal.at.x,target.z-animal.at.z);
-    animal.duration=Math.max(.58,length/(alarm?(hare?7.1:5.5):hare?1.65:1.1));
+    animal.duration=Math.max(.58,length/(animal.pace*(alarm?species.escape:species.walk*(.74+.38*activity))));
    }else{
     animal.next=clock+.8;
     animal.spooked=alarm;
@@ -144,7 +262,7 @@ function tickFieldWildlife(t,p,dt){
   }
   if(!alarm&&!animal.moving)animal.spooked=false;
   // An interrupted walk becomes a bolt from the current position.
-  let flight=0,hop=0,wing=0;
+  let flight=0,hop=0,wing=0,gait=0;
   const rhythm=clock+animal.offset;
   if(animal.moving){
    animal.time+=dt;
@@ -153,26 +271,30 @@ function tickFieldWildlife(t,p,dt){
    animal.at={x,y:sandHeight(x,z),z};
    const angle=Math.atan2(b.x-a.x,b.z-a.z),diff=angle-animal.yaw;
    animal.yaw+=Math.atan2(Math.sin(diff),Math.cos(diff))*Math.min(1,dt*8);
-   if(!hare&&(animal.spooked||profile.kind==='corvid')){
+   if(!species.ground&&(animal.spooked||kind==='corvid')){
     flight=Math.sin(Math.PI*u)*(animal.spooked?3.6:1.2);
     wing=Math.sin(rhythm*22)*.65;
    }else if(hare)hop=Math.abs(Math.sin(animal.time*(animal.spooked?12:7)))*(animal.spooked?.28:.13)*Math.sin(Math.PI*u);
-   else hop=Math.abs(Math.sin(animal.time*10))*.032;
+   else if(species.ground){
+    gait=Math.sin(animal.time*(animal.spooked?17:8)*animal.pace)*Math.sin(Math.PI*u);
+    hop=Math.abs(gait)*(animal.spooked&&kind==='deer'?.20:.047);
+   }else hop=Math.abs(Math.sin(animal.time*10))*.032;
    if(u===1){
     animal.at=b;animal.moving=false;
-    animal.next=clock+(animal.spooked?5.7:2.8)+1.6*(1+Math.sin(rhythm));
+    animal.next=clock+(animal.spooked?5.7:kind==='fox'?1.65:2.8)+
+     (1.6+5*(1-activity)**2)*(1+Math.sin(rhythm));
    }
-  }else if(distance<(hare?8:10.5)){
+  }else if(distance<watch){
    const diff=Math.atan2(p.x-animal.at.x,p.z-animal.at.z)-animal.yaw;
    animal.yaw+=Math.atan2(Math.sin(diff),Math.cos(diff))*Math.min(1,dt*3);
   }
-  const feed=animal.moving||distance<(hare?8:10.5)?0:Math.max(0,Math.sin(rhythm*2.2))**4;
-  vertex=poseFieldWildlife(position,vertex,animal,profile.kind,flight+hop,wing,feed);
+  const feed=animal.moving||distance<watch?0:activity*Math.max(0,Math.sin(rhythm*(kind==='boar'?3.2:2.2)))**4;
+  if(pose)vertex=poseFieldWildlife(position,vertex,animal,kind,flight+hop,wing,feed,gait);
  }
- position.needsUpdate=true;mesh.geometry.computeVertexNormals();
+ if(pose){position.needsUpdate=true;mesh.geometry.computeVertexNormals()}
 }
 
-function poseFieldWildlife(position,vertex,animal,kind,lift,wing,feed){
+function poseFieldWildlife(position,vertex,animal,kind,lift,wing,feed,gait){
  const {at,scale,yaw}=animal,cs=Math.cos(yaw),sn=Math.sin(yaw);
  const y=at.y+lift;
  // Each solid is an eight-face spindle. A tile's animals share one mesh.
@@ -193,6 +315,50 @@ function poseFieldWildlife(position,vertex,animal,kind,lift,wing,feed){
   part(-.145,.11,-.19,.112,.104,.23);
   part(.145,.11,-.19,.112,.104,.23);
   part(0,.082,.29,.15,.076,.18);
+ }else if(kind==='deer'){
+  const head=1.23-feed*.75,antler=animal.sex==='male'&&animal.age>1;
+  part(0,.82,-.12,.222,.27,.53);
+  part(0,head,.51,.125,.125,.21);
+  part(0,head-.052,.65,.089,.082,.13);
+  part(0,(head+.85)*.5,.32,.127,.15+Math.abs(head-.85)*.45,.217);
+  part(-.109,head+.12,.43,.091,.044,.13,.073);
+  part(.109,head+.12,.43,.091,.044,.13,-.073);
+  part(0,.88,-.62,.132,.092,.131);
+  part(0,.77,-.54,.15,.142,.14);
+  for(const end of [-1,1])for(const side of [-1,1]){
+   const step=gait*side*end,foot=.042+.16*Math.max(0,step);
+   part(.142*side,.375+foot,end*.37+step*.15,.054,.365,.062);
+  }
+  if(antler)part(0,head+.235,.48,.205,.133,.052);
+  else part(0,head+.066,.48,.067,.018,.085);
+ }else if(kind==='boar'){
+  const head=.51-feed*.21,tusk=animal.age>1?(animal.sex==='male'?.18:.13):.095;
+  part(0,.55,-.10,.31,.345,.59);
+  part(0,.79,-.025,.145,.177,.53);
+  part(0,head,.42,.242,.247,.315);
+  part(0,head-.13,.71,.146,.087,.196);
+  part(-.109,head-.102,.68,.065,.084,tusk);
+  part(.109,head-.102,.68,.065,.084,tusk);
+  part(-.126,head+.20,.41,.08,.137,.099,-.046);
+  part(.126,head+.20,.41,.08,.137,.099,.046);
+  for(const end of [-1,1])for(const side of [-1,1]){
+   const step=gait*side*end;
+   part(.194*side,.22+.078*Math.max(0,step),end*.33+step*.12,.088,.215,.10);
+  }
+ }else if(kind==='fox'){
+  const head=.52-feed*.30,flick=Math.sin(animal.offset+animal.time*7)*.065;
+  part(0,.39,-.14,.168,.17,.435);
+  part(0,head,.36,.127,.128,.18);
+  part(0,head-.075,.51,.079,.063,.162);
+  part(0,(head+.39)*.5,.24,.125,.13,.18);
+  part(-.081,head+.126,.325,.066,.145,.069,-.056);
+  part(.081,head+.126,.325,.066,.145,.069,.056);
+  part(flick,.35,-.64,.146,.142,.34);
+  part(flick*1.7,.31,-.89,.126,.112,.19);
+  for(const end of [-1,1])for(const side of [-1,1]){
+   const step=gait*side*end;
+   part(.101*side,.18+.061*Math.max(0,step),end*.263+step*.105,.055,.177,.062);
+  }
  }else{
   const wader=kind==='wader',body=wader?.43:.31,long=wader?.28:.19,head=body+long-feed*long*1.35;
   const flying=lift>.08,spread=flying?(wader?.53:.65):.18;
@@ -216,12 +382,34 @@ function clearFieldHorses(){
  riding=null;grazingDelay=0;horseSocialAt=0;fieldHorses.clear();borrowedHorses.clear();
 }
 // Save the origin, not rolled stats. Tack and permission are separate from breeding.
+const horseCoats=[0x59372d,0xb57642,0x594e47,0xc6b99f,0x904328];
+const horseMarkings=[0xedd6ac,0xd6cbb6,0xc8996c];
 const horseBreeds=[
  {name:'Basin cob',stride:1,turn:1,recover:1,width:1},
  {name:'Hill pony',stride:.93,turn:1.11,recover:1.09,width:.94},
  {name:'Reed runner',stride:1.07,turn:.94,recover:.96,width:.91},
  {name:'Quarry draught',stride:1.04,turn:.89,recover:1.04,width:1.12}
 ];
+// Two coat loci remain independent. Each bit holds one parental copy of
+// the dominant allele; the ordinary face and leg markings vary separately.
+function horseCoatGenotype(roll){
+ return {extension:Number(roll(91)<.55)|Number(roll(92)<.55)<<1,
+  agouti:Number(roll(93)<.66)|Number(roll(94)<.66)<<1};
+}
+function inheritHorseCoat(dam,sire,roll){
+ const pick=(pair,draw)=>pair>>(draw<.5?0:1)&1;
+ return {extension:pick(dam.extension,roll(0))|pick(sire.extension,roll(1))<<1,
+  agouti:pick(dam.agouti,roll(2))|pick(sire.agouti,roll(3))<<1};
+}
+function expressedHorseCoat(traits){
+ if(!traits.coatGenes.extension){
+  traits.coat=0x955034;traits.mane=0x713d28;
+ }else if(traits.coatGenes.agouti){
+  traits.coat=0x6e432f;traits.mane=0x302723;
+ }else{
+  traits.coat=0x433932;traits.mane=0x292321;
+ }
+}
 function horseIdentity(id){
  let hash=0;
  for(const c of id)hash=(Math.imul(hash,31)+c.charCodeAt(0))|0;
@@ -232,16 +420,58 @@ function horseIdentity(id){
  const gelded=sex==='male'&&!wild&&roll(5)<.82;
  const nature=player?'Steady':['Steady','Keen','Wary'][Math.floor(roll(6)*3)];
  return {id,breed,age,sex,gelded,nature,wild,training:(player||owned)?.92:wild?.10:.37,owner:owned?'Mara':player?'player':null,
-  coat:player?0xa45432:[0x59372d,0xb57642,0x594e47,0xc6b99f,0x904328][Math.floor(roll(7)*5)],
+  coat:player?0xa45432:horseCoats[Math.floor(roll(7)*horseCoats.length)],
+  marking:player?horseMarkings[0]:horseMarkings[Math.floor(roll(8)*horseMarkings.length)],
+  coatGenes:horseCoatGenotype(roll),blazeScale:.72+.53*roll(9),
   response:nature==='Keen'?1.12:nature==='Wary'?.94:1,
   recovery:breed.recover*(age>14?.94:1)};
 }
-function makeFieldHorse(x,z,yaw,key,id=key??'survey'){
+function makeFieldHorse(x,z,yaw,key,id=key??'survey',npcOwner=null,role=null,parents=null,options=null){
  const traits=horseIdentity(id);
+ const donkey=options?.species==='donkey',mule=options?.species==='mule';
+ const longEars=donkey||mule,pack=Boolean(options?.pack);
+ if(options?.species==='pony')traits.breed=horseBreeds[1];
+ if(npcOwner){traits.wild=false;traits.owner=npcOwner;traits.training=.72;}
+ if(role==='abandoned'){traits.wild=false;traits.gelded=traits.sex==='male';traits.training=.57;}
+ const young=role==='foal';
+ if(role&&role!=='abandoned'){
+  traits.wild=true;traits.gelded=false;traits.training=.10;
+  if(!young)traits.sex=role==='stallion'?'male':'female';
+ }
+ if(young){
+  const {dam,sire,roll}=parents;
+  traits.age=0;
+  traits.dam=dam.id;traits.sire=sire.id;
+  traits.coatGenes=inheritHorseCoat(dam.coatGenes,sire.coatGenes,roll);
+  const resemblance=roll(5)<.5?dam:sire;
+  traits.marking=roll(6)<.07?horseMarkings[Math.floor(roll(7)*horseMarkings.length)]:resemblance.marking;
+  traits.blazeScale=THREE.MathUtils.clamp(resemblance.blazeScale+(roll(8)-.5)*.22,.61,1.35);
+  traits.breed=dam.breed;
+ }
+ if(role&&role!=='abandoned')expressedHorseCoat(traits);
+ if(donkey){
+  traits.breed={name:'Donkey',stride:.82,turn:1.06,recover:1,width:.9};
+  traits.coat=0x77736c;traits.mane=0x46433e;traits.marking=0xc9b49c;
+ }else if(mule){
+  traits.breed={name:'Mule',stride:.92,turn:1.04,recover:1.07,width:.95};
+  const colors=[0x574737,0x987353,0x655e53,0x776d61,0x815137];
+  traits.coat=colors[horseCoats.indexOf(traits.coat)]??colors[0];
+  traits.mane=0x3e342d;traits.marking=0xa39783;
+ }
+ if(longEars){
+  traits.coatGenes=null;
+ }
+ const pony=!longEars&&traits.breed===horseBreeds[1];
+ const species=mule?'mule':donkey?'donkey':pony?'pony':'horse';
+ traits.recovery=traits.breed.recover*(traits.age>14?.94:1);
  const root=group(x,fieldStandingHeight(x,z),z),body=group(0,1.14,0,root);
- root.name='Basin horse';root.rotation.y=yaw;
+ root.name=young?'Basin foal':'Basin '+species;root.rotation.y=yaw;
+ if(young)root.scale.set(.59,.65,.62);
+ if(donkey)root.scale.set(.83,.83,.82);
+ if(mule)root.scale.set(.93,.94,.96);
+ if(pony)root.scale.multiply(new THREE.Vector3(.91,.87,.90));
  body.scale.x=traits.breed.width;
- const bay=traits.coat,shade=0x703a2a,mane=0x39262a,flax=0xedd6ac,brass=0xe3b358;
+ const bay=traits.coat,shade=traits.mane??0x703a2a,mane=traits.mane??0x39262a,flax=traits.marking,brass=0xe3b358;
  const shadow=rock(0,.02,0,.54,.023,1.13,0x675343,root);
  rock(0,0,0,.49,.49,1.09,bay,body);
  rock(0,.025,.56,.48,.49,.52,bay,body);
@@ -252,29 +482,41 @@ function makeFieldHorse(x,z,yaw,key,id=key??'survey'){
  const head=group(0,.79,-.48,neck);
  rock(0,0,0,.245,.32,.36,bay,head).rotation.x=-.35;
  rock(0,-.135,-.244,.194,.23,.39,bay,head).rotation.x=-.53;
- rock(0,-.28,-.51,.2,.155,.193,shade,head);
- rock(0,-.02,-.37,.069,.06,.29,flax,head).rotation.x=-.6;
+ rock(0,-.28,-.51,.2,.155,.193,longEars?flax:shade,head);
+ rock(0,-.02,-.37,.069*traits.blazeScale,.06,.29,flax,head).rotation.x=-.6;
  rock(0,.215,-.18,.18,.12,.2,mane,head);
  const tail=group(0,.23,.94,body);
  rock(0,-.41,.18,.139,.55,.19,mane,tail).rotation.x=-.41;
  rock(0,-.78,.29,.16,.35,.15,mane,tail).rotation.x=-.17;
  if(!traits.wild){
- rock(0,.415,.06,.505,.127,.53,0x366269,body);
- rock(0,.5,.065,.42,.105,.36,0x50342b,body);
+ rock(0,.415,.06,.505,.127,.53,pack?0x95805b:0x366269,body);
+ if(pack){
+  for(const z of [-.22,.38])box(0,.50,z,.86,.12,.095,0x503b2c,body);
+ }else rock(0,.5,.065,.42,.105,.36,0x50342b,body);
+ if(role==='abandoned'){
+  box(.22,.32,.51,.45,.24,.29,0x5b503c,body).rotation.y=.18;
+  box(.23,.45,.51,.49,.027,.055,0x2f2927,body).rotation.y=.18;
+ }
  }
  const legs=[],ears=[];
  for(const s of [-1,1]){
   const ear=group(s*.145,.23,.034,head);
-  cone(0,.11,0,.091,.298,bay,5,ear).rotation.z=-s*.3;
+  const earLength=donkey?.61:mule?.49:.298;
+  cone(0,earLength*.4,0,longEars?.105:.091,earLength,bay,5,ear).rotation.z=-s*(longEars?.22:.3);
   ears.push(ear);
   rock(s*.204,.055,-.155,.045,.053,.057,0x211b20,head);
   rock(s*.148,-.266,-.61,.035,.039,.048,mane,head);
   if(!traits.wild){
   box(s*.216,-.116,-.205,.028,.043,.575,mane,head).rotation.x=-.48;
   rock(s*.208,-.215,-.416,.046,.049,.049,brass,head);
-  box(s*.435,.181,.065,.061,.43,.76,0x366269,body);
-  box(s*.471,.018,.065,.018,.054,.755,brass,body);
-  box(s*.47,.206,-.204,.042,.52,.08,shade,body);
+  if(pack){
+   box(s*.473,.158,.06,.042,.52,.105,0x694b33,body);
+   box(s*.45,.32,-.32,.09,.11,.79,0x503b2c,body).rotation.y=s*.14;
+  }else{
+   box(s*.435,.181,.065,.061,.43,.76,0x366269,body);
+   box(s*.471,.018,.065,.018,.054,.755,brass,body);
+   box(s*.47,.206,-.204,.042,.52,.08,shade,body);
+  }
   }
   for(const end of [-1,1]){
    const upper=group(s*.259,-.013,end*.59,body),lower=group(0,-.573,0,upper);
@@ -286,27 +528,57 @@ function makeFieldHorse(x,z,yaw,key,id=key??'survey'){
    legs.push({upper,lower,s,end});
   }
  }
- packHeroJoints([body,neck,head,tail,...ears,...legs.flatMap(l=>[l.upper,l.lower])],'basin horse/'+bay+'/'+(traits.wild?'bare/':'tack/'));
- const h={traits,bond:readHorseBond(traits),stormFear:0,weatherFatigue:0,wetness:0,pasture:{x,z,goal:null,tryAt:elapsed+5,attempt:0},calm:0,graze:0,grazeAt:0,grazeFor:0,root,body,neck,tail,legs,ears,shadow,key,home:key,cycle:0,offset:x+z,
+ const tack=traits.wild?'bare':role==='abandoned'?'abandoned':pack?'pack':'saddle';
+ packHeroJoints([body,neck,head,tail,...ears,...legs.flatMap(l=>[l.upper,l.lower])],
+  ['basin equid',species,bay,flax,tack].join('/'));
+ const h={traits,bond:readHorseBond(traits),stormFear:0,predatorFear:0,weatherFatigue:0,wetness:0,pasture:{x,z,goal:null,tryAt:elapsed+5,attempt:0},calm:0,graze:0,grazeAt:0,grazeFor:0,root,body,neck,tail,legs,ears,shadow,key,home:key,role,abandonedSaddle:role==='abandoned',cycle:0,offset:x+z,
   stamina:5,burst:0,cooldown:0,rest:0,flash:0,reverse:false,brakeTime:0,lean:0,
   refusal:0,landed:0,lift:0,checkCart:0,roadAt:0,roadTurn:0,pacing:null,jump:null};
+ h.species=species;
  fieldHorses.add(h);return h;
+}
+// Sample the head, barrel and hindquarters along the current steering axis.
+function horsePassageFit(x,z,yaw,width=1,hoofHeight=-Infinity){
+ if(phase!=='desert')return 2;
+ const a=Math.floor(x/tileSize+.5),b=Math.floor(z/tileSize+.5);
+ const ox=x-a*tileSize,oz=z-b*tileSize,edge=tileSize/2-3.0;
+ const dx=Math.sin(yaw),dz=Math.cos(yaw);
+ const bodySpace=.43*width,paceSpace=.65*width;
+ let flanks=0;
+ for(let i=a-Number(ox< -edge);i<=a+Number(ox>edge);i++)for(let j=b-Number(oz< -edge);j<=b+Number(oz>edge);j++){
+  const bodies=loadedTiles.get(i+','+j)?.passageBodies;
+  if(!bodies)continue;
+  for(const body of bodies){
+   if(hoofHeight>body.horseJumpTop+.055)continue;
+   const reach=body.passageReach;
+   if(Math.abs(body.x-x)>reach||Math.abs(body.z-z)>reach)continue;
+   for(const length of [-.74,0,.74]){
+    const px=x+dx*length,pz=z+dz*length;
+    if(bodyContains(body,px,pz,bodySpace))return 0;
+    if(bodyContains(body,px,pz,paceSpace))
+     flanks|=(body.x-x)*dz-(body.z-z)*dx<0?1:2;
+   }
+  }
+ }
+ return flanks===3?1:2;
 }
 function horseFooting(x,z,y){
  const ground=fieldStandingHeight(x,z);
  return canWalk(x,z)&&Math.abs(ground-y)<.45&&horseDepth(x,z,ground)<.34;
 }
-function horseStand(x,z,yaw){
+function horseStand(x,z,yaw,width=1){
  const y=fieldStandingHeight(x,z),dx=Math.sin(yaw)*.85,dz=Math.cos(yaw)*.85;
- return horseFooting(x,z,y)&&horseFooting(x+dx,z+dz,y)&&horseFooting(x-dx,z-dz,y);
+ return horsePassageFit(x,z,yaw,width)>0&&horseFooting(x,z,y)&&horseFooting(x+dx,z+dz,y)&&horseFooting(x-dx,z-dz,y);
 }
 function saddleAtStart(){
  const p=hero.position,saved=record.saddle;
+ for(const horse of Object.values(record.hitchedHorses??{}))if(horse.home)borrowedHorses.add(horse.id??horse.home);
  if(!riding&&saved&&[saved.x,saved.z,saved.yaw].every(Number.isFinite)){
   if(saved.home)borrowedHorses.add(saved.id??saved.home);
   const distance=Math.hypot(saved.x-p.x,saved.z-p.z);
   if(distance<60&&horseStand(saved.x,saved.z,saved.yaw)){
-   const horse=makeFieldHorse(saved.x,saved.z,saved.yaw,null,saved.id??saved.home??'survey');
+   const horse=makeFieldHorse(saved.x,saved.z,saved.yaw,null,saved.id??saved.home??'survey',null,saved.role);
+   restoreHorseHitch(horse,saved);
    horse.home=saved.home;horse.wetness=Number.isFinite(saved.wetness)?THREE.MathUtils.clamp(saved.wetness,0,1):0;
    if(distance<14)return;
   }
@@ -332,37 +604,101 @@ function hitchQuarryHorse(){
   post.rotation.y=quarryYaw;
   box(.4,.56,-1.49,.12,1.12,.12,0x59412b,post);
   box(.4,1.04,-1.49,.38,.09,.13,0x907054,post);
+  const anchor=passagePoint(post,.4,-1.49);
+  horse.hitchPoint=registerHitchAnchor('quarry/mara',anchor.x,anchor.z,post.position.y+1.04).id;
   break;
  }
 }
+function fieldHorseKeeperSpot(t,x,z,yaw){
+ for(const side of [-1,1]){
+  const px=x+side*2.2*Math.cos(yaw)-1.1*Math.sin(yaw);
+  const pz=z-side*2.2*Math.sin(yaw)-1.1*Math.cos(yaw);
+  const spot=wildlifeFooting(t,px,pz,'horse');
+  if(spot&&canWalk(px,pz)&&Math.abs(spot.y-fieldStandingHeight(x,z))<.65)return spot;
+ }
+ return null;
+}
+function makeFieldHorseKeeper(h,t,spot,variant){
+ const {x,z}=h.root.position,yaw=h.root.rotation.y,dx=spot.x-x,dz=spot.z-z;
+ const cos=Math.cos(yaw),sin=Math.sin(yaw);
+ const figure=group(dx*cos-dz*sin,fieldStandingHeight(spot.x,spot.z)-h.root.position.y,dx*sin+dz*cos,h.root);
+ figure.rotation.y=Math.atan2(-dx,-dz)-yaw;
+ const rig=buildFreightWorker(figure,...watershedCoats[variant],'horse keeper/'+variant,{register:false});
+ rig.arms[0].rotation.x=-.44;rig.elbows[0].rotation.x=-.77;
+ rig.arms[1].rotation.z=.09;
+ h.keeper=rig;
+ h.hitched=true;
+ const name=h.traits.owner,anchor={x:spot.x,y:spot.y,z:spot.z};
+ target(spot.x,spot.z,'E · Speak to '+name,()=>{
+  talkAt(name,anchor,'Easy there. That one is mine. I stopped to let it graze.');
+ },1.55);
+ (t.controls??=[]).push(targets.at(-1));
+}
+function grazeWildBand(t,key,x,z,yaw){
+ const layouts=[
+  {role:'lead',id:key,side:0,back:0},
+  {role:'mare',id:key+'/mare',side:1.35,back:3.05},
+  {role:'foal',id:key+'/foal',side:-.8,back:3.65},
+  {role:'stallion',id:key+'/stallion',side:.45,back:6.2}
+ ];
+ const angle=[0,.58,-.58,1.16,-1.16,Math.PI].map(turn=>yaw+turn).find(angle=>
+  layouts.every(slot=>{
+   const px=x+Math.cos(angle)*slot.side+Math.sin(angle)*slot.back;
+   const pz=z-Math.sin(angle)*slot.side+Math.cos(angle)*slot.back;
+   return wildlifeFooting(t,px,pz,'horse')&&horseStand(px,pz,angle)&&
+    Math.abs(fieldStandingHeight(px,pz)-fieldStandingHeight(x,z))<1.15;
+  }));
+ if(angle===undefined)return false;
+ const adults=layouts.filter(slot=>slot.role!=='foal'&&!borrowedHorses.has(slot.id));
+ if(!adults.length)return true;
+ const mare=layouts[1],stallion=layouts[3];
+ const offspring={dam:horseIdentity(mare.id),sire:horseIdentity(stallion.id),roll:n=>tileNoise(t.i,t.j,4190+n)};
+ const band=new Set();
+ for(const slot of layouts){
+  if(borrowedHorses.has(slot.id))continue;
+  const px=x+Math.cos(angle)*slot.side+Math.sin(angle)*slot.back;
+  const pz=z-Math.sin(angle)*slot.side+Math.cos(angle)*slot.back;
+  const h=makeFieldHorse(px,pz,angle,key,slot.id,null,slot.role,offspring);
+  h.band=band;h.bandSlot=slot;
+  h.pasture.x=x;h.pasture.z=z;
+  band.add(h);
+ }
+ return true;
+}
 function grazeFieldHorses(){
- const saved=record.saddle;
- if(!riding&&saved&&[saved.x,saved.z,saved.yaw].every(Number.isFinite)&&
-    Math.hypot(saved.x-hero.position.x,saved.z-hero.position.z)<60&&
-    ![...fieldHorses].some(h=>h.traits.id===(saved.id??saved.home??'survey')||Math.hypot(h.root.position.x-saved.x,h.root.position.z-saved.z)<.5)&&
-    horseStand(saved.x,saved.z,saved.yaw)){
-  const horse=makeFieldHorse(saved.x,saved.z,saved.yaw,null,saved.id??saved.home??'survey');
-  horse.home=saved.home;horse.wetness=Number.isFinite(saved.wetness)?THREE.MathUtils.clamp(saved.wetness,0,1):0;
+ const savedHorses=[...Object.values(record.hitchedHorses??{}),riding?null:record.saddle];
+ for(const saved of savedHorses){
+  if(saved&&[saved.x,saved.z,saved.yaw].every(Number.isFinite)&&
+     Math.hypot(saved.x-hero.position.x,saved.z-hero.position.z)<60&&
+     ![...fieldHorses].some(h=>h.traits.id===(saved.id??saved.home??'survey')||Math.hypot(h.root.position.x-saved.x,h.root.position.z-saved.z)<.5)&&
+     horseStand(saved.x,saved.z,saved.yaw)){
+   const horse=makeFieldHorse(saved.x,saved.z,saved.yaw,null,saved.id??saved.home??'survey',null,saved.role);
+   restoreHorseHitch(horse,saved);
+   horse.home=saved.home;horse.wetness=Number.isFinite(saved.wetness)?THREE.MathUtils.clamp(saved.wetness,0,1):0;
+  }
  }
  for(const [key,t] of loadedTiles){
   if(t.horseChecked)continue;
   t.horseChecked=true;
-  if(borrowedHorses.has(key)||tileNoise(t.i,t.j,4120)>.16)continue;
+  if(tileNoise(t.i,t.j,4120)>.16)continue;
+  const kind=tileNoise(t.i,t.j,4171);
+  if(kind>=.42&&borrowedHorses.has(key))continue;
   for(let i=0;i<9;i++){
    const x=(t.i+.75*(tileNoise(t.i,t.j,4121+i*2)-.5))*tileSize;
    const z=(t.j+.75*(tileNoise(t.i,t.j,4122+i*2)-.5))*tileSize;
    const yaw=tileNoise(t.i,t.j,4160)*Math.PI*2;
    if(!['sand','chalk','orchard','wood','frostwood'].includes(groundBiome(x,z))||!wildlifeFooting(t,x,z,'horse')||!horseStand(x,z,yaw))continue;
    if([...fieldHorses].some(h=>Math.hypot(x-h.root.position.x,z-h.root.position.z)<28))continue;
-   const horse=makeFieldHorse(x,z,yaw,key);
-   // Small bands share the same pasture. Keep the draw budget at two per tile.
-   const dx=Math.cos(yaw)*3.25,dz=-Math.sin(yaw)*3.25;
-   const mateId=key+'/mate';
-   if(horse.traits.wild&&tileNoise(t.i,t.j,4171)<.63&&!borrowedHorses.has(mateId)&&
-      wildlifeFooting(t,x+dx,z+dz,'horse')&&horseStand(x+dx,z+dz,yaw)){
-    const mate=makeFieldHorse(x+dx,z+dz,yaw,key,mateId);
-    mate.partner=horse.traits.id;
-    horse.partner=mate.traits.id;
+   if(kind<.42){
+    if(!grazeWildBand(t,key,x,z,yaw))continue;
+   }else if(kind>.973){
+    makeFieldHorse(x,z,yaw,key,key,null,'abandoned');
+   }else{
+    const spot=fieldHorseKeeperSpot(t,x,z,yaw);
+    if(!spot)continue;
+    const names=['Tern','Nessa','Iven','Della'];
+    const variant=Math.floor(tileNoise(t.i,t.j,4187)*names.length);
+    makeFieldHorseKeeper(makeFieldHorse(x,z,yaw,key,key,names[variant]),t,spot,variant);
    }
    break;
   }
@@ -442,7 +778,7 @@ function tickHorsePersonal(h,p,dt){
   const {dx,dz,r}=horseRelativeToPlayer(h,p);
   const q=h.root.position,step=1.25*dt;
   const x=q.x-dx/Math.max(.1,r)*step,z=q.z-dz/Math.max(.1,r)*step;
-  if(!pastureFooting(h,x,z))return 0;
+  if(!pastureFooting(h,x,z)||!horseActorStepClear(h,q,x,z,h.root.rotation.y))return 0;
   q.set(x,fieldStandingHeight(x,z),z);
   return step;
  }
@@ -502,7 +838,7 @@ function petHorse(h){
  }
  const yaw=Math.atan2(-dx,-dz);
  horsePetting={h,start:elapsed,until:elapsed+.93,yaw};
- h.stormFear*=.42;h.refusal=0;
+ h.stormFear*=.42;h.predatorFear*=.42;h.refusal=0;
  if(elapsed>=(h.petBondAt??0)){
   h.petBondAt=elapsed+6;
   growHorseBond(h,.042);
@@ -532,6 +868,8 @@ function expiredHorsePet(pet){
  return Math.hypot(x,z)>.22||hero.position.distanceToSquared(pet.h.root.position)>3.25**2;
 }
 function horsePermission(h){
+ if(h.role==='foal')return 'young';
+ if(h.hitchPoint&&(!h.traits.owner||h.traits.owner==='player'))return 'tethered';
  if(h.hitched||h.traits.owner&&h.traits.owner!=='player')return 'owned';
  if(h.traits.wild&&h.calm<(h.traits.nature==='Wary'?1.25:.7))return 'settle';
  return 'ride';
@@ -542,9 +880,14 @@ function mountHorse(h){
  const p=hero.position,q=h.root.position;
  if(Math.hypot(p.x-q.x,p.z-q.z)>2.65||!canWalk(q.x,q.z))return;
  const permission=horsePermission(h);
- if(permission==='owned'){tell(h.traits.owner+'’s '+h.traits.breed.name.toLowerCase()+'. The reins are tied.');return}
+ if(permission==='owned'){
+  tell(h.traits.owner+'’s '+h.traits.breed.name.toLowerCase()+(h.keeper?'.':'. The reins are tied.'));
+  return;
+ }
+ if(permission==='tethered'){tell('Untie the reins first.');return}
+ if(permission==='young'){tell('The foal is too young to carry a rider.');return}
  if(permission==='settle'){tell('Stand still beside the horse.');return}
- if(h.key){borrowedHorses.add(h.traits.id);h.key=null}
+ if(h.key){borrowedHorses.add(h.traits.id);h.key=null;h.band?.delete(h);h.band=null}
  for(const other of fieldHorses){
   if(other===h||other.hitched||other.key||Math.hypot(other.root.position.x-p.x,other.root.position.z-p.z)<84)continue;
   other.root.removeFromParent();fieldHorses.delete(other);
@@ -620,21 +963,21 @@ function finishDismount(){
 }
 function rememberSaddle(h){
  const {x,z}=h.root.position;
- record.saddle={x,z,yaw:h.root.rotation.y,home:h.home,id:h.traits.id,wetness:h.wetness};
+ const saved={x,z,yaw:h.root.rotation.y,home:h.home,id:h.traits.id,role:h.role,wetness:h.wetness,hitchPoint:h.hitchPoint??undefined};
+ record.saddle=saved;
+ if(h.hitchPoint)(record.hitchedHorses??={})[h.traits.id]=saved;
  saveBasin();
 }
-const horseWadeLimit=.78;
+const horseSwimDepth=1.02;
 function horseDepth(x,z,ground){
- const ice=fieldIceAt(x,z);
+ const ice=fieldIceAt(x,z,ground);
  return ice.covered?0:ice.depth;
 }
-function horseWaterBlocks(depth,nextDepth){
- // Rising water can overtake a horse already in a ford. Let it move across
- // a flat bed or toward shallower water, but stop it from going deeper.
- return nextDepth>horseWadeLimit&&nextDepth>depth+1e-6;
+function horseBuoyancy(depth){
+ return Math.max(0,depth-horseSwimDepth);
 }
 function horseWadeSpeed(depth){
- return 23-11*blendAt(depth,.025,.20)-9*blendAt(depth,.20,horseWadeLimit);
+ return 23-11*blendAt(depth,.025,.20)-9.4*blendAt(depth,.20,horseSwimDepth);
 }
 function mountedCut(){
  const h=riding;
@@ -679,12 +1022,24 @@ function horseSpurBeat(h){
 function tickHorseWeather(h,p,dt,active){
  if(elapsed>=(h.weatherAt??0)){
   h.weatherAt=elapsed+.55;
+  const predator=fieldAnimalAlarmAt(p.x,p.z,13,'predator');
+  if(predator){
+   const fear=predator.strength*(1-.81*h.traits.training)*(1-.43*h.bond);
+   h.predatorFear=Math.max(h.predatorFear,fear);
+   if(fear>.42){h.burst=0;h.refusal=Math.max(h.refusal,.28)}
+  }
   const weather=fieldWeatherAt(p.x,p.z,Math.floor(record.fieldMinutes)),wind=fieldWindAt(p.x,p.z);
   h.exposure=fieldExposure(p,weather,wind);
   h.exposure.shelter=wind.shelter;
   const yaw=active?hero.rotation.y:h.root.rotation.y;
   h.exposure.chill=fieldWindChill(weather.temperature,fieldWindExposure(wind,yaw))??weather.temperature;
   h.exposure.storm=h.exposure.rain*blendAt(wind.speed+wind.gust,8,18);
+  if(wind.outflow>.58&&(h.lastOutflow??-100)<elapsed-8){
+   h.lastOutflow=elapsed;
+   const fear=wind.outflow*(1-h.traits.training)*.8;
+   h.stormFear=Math.max(h.stormFear,fear);
+   if(fear>.37){h.burst=0;h.refusal=Math.max(h.refusal,.24)}
+  }
  }
  const exposure=h.exposure;
  if(exposure){
@@ -710,10 +1065,11 @@ function tickHorseWeather(h,p,dt,active){
   }
  }
  h.stormFear=Math.max(0,h.stormFear-dt*(active&&locomotion.speed>6?.23:.52));
+ h.predatorFear=Math.max(0,h.predatorFear-.34*dt);
 }
 function spurHorse(){
  const h=riding;
- if(!h||h.transfer||h.iceExit||h.stormFear>.55||shieldHeld()||gameKeyboard.movement(keys).z>.11||h.jump||h.cooldown>0||h.stamina<1||h.refusal>0||isPinned())return;
+ if(!h||h.transfer||h.iceExit||h.swimming||h.stormFear>.55||shieldHeld()||gameKeyboard.movement(keys).z>.11||h.jump||h.cooldown>0||h.stamina<1||h.refusal>0||isPinned())return;
  const inTime=horseSpurBeat(h);
  h.stamina-=1;h.reverse=false;
  h.burst=(inTime?1.36:1.02)*(1-.37*h.weatherFatigue);
@@ -721,6 +1077,80 @@ function spurHorse(){
  h.rest=(h.stamina<1?2.45:1.35)*(1+.45*h.weatherFatigue);
  h.flash=inTime?.26:.12;
  playTraversalCue('strapTight',inTime?1:.7);
+}
+const horseHurdleComfort=1.16,horseHurdleLimit=1.45,horseTallObstacle=1.79;
+// For generated props whose shapes can vary freely, leave a gap between
+// reliable jumps and shapes whose silhouette should read as a barrier.
+function horseReadableObstacleHeight(height,challengeRoll=1){
+ // A few narrow obstacles with sound approaches ask for a committed jump.
+ if(challengeRoll<.18&&height>.76&&height<1.10)return 1.32+challengeRoll*.28;
+ if(height<=horseHurdleComfort||height>=horseTallObstacle)return height;
+ return height<1.42?horseHurdleComfort:horseTallObstacle;
+}
+function horseJumpObstacle(p,dx,dz,range){
+ const hurdles=[];
+ for(const body of obstacles){
+  if(!Number.isFinite(body.horseJumpTop)||Math.abs(p.x-body.x)>range+5||Math.abs(p.z-body.z)>range+5)continue;
+  const x=p.x-body.x,z=p.z-body.z;
+  const axes=[[x*body.cos-z*body.sin,dx*body.cos-dz*body.sin,body.w/2+.29],
+   [x*body.sin+z*body.cos,dx*body.sin+dz*body.cos,body.d/2+.29]];
+  let near=0,far=Infinity;
+  for(const [origin,direction,half] of axes){
+   if(Math.abs(direction)<.0001){if(Math.abs(origin)>half)far=-1;continue}
+   const a=(-half-origin)/direction,b=(half-origin)/direction;
+   near=Math.max(near,Math.min(a,b));far=Math.min(far,Math.max(a,b));
+  }
+  if(far>=near&&near<=range+2.2)hurdles.push({near,far,top:body.horseJumpTop});
+ }
+ hurdles.sort((a,b)=>a.near-b.near);
+ const first=hurdles[0];
+ if(!first||first.near>range)return null;
+ for(const next of hurdles.slice(1)){
+  if(next.near>first.far+1.30||next.far>first.near+4.8)break;
+  first.far=Math.max(first.far,next.far);
+  first.top=Math.max(first.top,next.top);
+ }
+ return first;
+}
+function horseJumpLift(height,fraction,apex=.5){
+ const half=fraction<apex?apex:1-apex;
+ return height*(1-((fraction-apex)/half)**2);
+}
+function planHorseJump(p,yaw,speed,width=1){
+ const dx=-Math.sin(yaw),dz=-Math.cos(yaw);
+ const run=blendAt(speed,2,17),velocity=Math.max(5,speed),ground=fieldStandingHeight(p.x,p.z);
+ const hurdle=horseJumpObstacle(p,dx,dz,Math.min(5.8,.85+.36*velocity));
+ function tryArc(reach,height,duration,apex){
+  const ex=p.x+dx*reach,ez=p.z+dz*reach,end=fieldStandingHeight(ex,ez);
+  if(Math.abs(end-ground)>.78||!horseStand(ex,ez,yaw,width))return null;
+  const steps=Math.ceil(reach/.16);
+  for(let i=1;i<=steps;i++){
+   const t=i/steps,x=p.x+dx*reach*t,z=p.z+dz*reach*t;
+   const hoof=ground+(end-ground)*t+horseJumpLift(height,t,apex);
+   if(!canWalk(x,z,null,false,hoof)||fieldStandingHeight(x,z)>hoof+.22||
+      horsePassageFit(x,z,yaw,width,hoof+.31)===0)return null;
+  }
+  return {x:p.x,z:p.z,y:ground,end,dx,dz,reach,height,time:0,duration,apex};
+ }
+ // A deliberate jump over a nearby rail can take off more steeply, or
+ // carry farther at a canter. A free hop preserves its original timing.
+ if(hurdle&&hurdle.top-ground<=horseHurdleLimit){
+  const minReach=hurdle.far+1.28;
+  const goal=Math.max(minReach,velocity*(.51+.07*run));
+  for(const reach of [goal,Math.max(minReach,goal-.8),goal+.74]){
+   if(reach>Math.max(5.2,velocity*.72))continue;
+   const duration=THREE.MathUtils.clamp(reach/Math.max(7.2,speed),.42,.70);
+   const apex=THREE.MathUtils.clamp((hurdle.near+hurdle.far)/(2*reach)+.04,.25,.59);
+   const jump=tryArc(reach,Math.max(.87+.55*run,hurdle.top-ground+.48),duration,apex);
+   if(jump)return jump;
+  }
+ }
+ for(const scale of [1,.88,.76]){
+  const duration=(.41+.065*run)*scale,reach=velocity*duration;
+  const jump=tryArc(reach,(.58+.62*run)*scale,duration,.5);
+  if(jump)return jump;
+ }
+ return null;
 }
 function horseJump(){
  const h=riding,p=hero.position;
@@ -730,27 +1160,10 @@ function horseJump(){
   return;
  }
  if(horseDepth(p.x,p.z)>.1)return;
- const dx=-Math.sin(hero.rotation.y),dz=-Math.cos(hero.rotation.y);
- const speed=locomotion.speed,run=blendAt(speed,2,17);
- // Keep horizontal velocity. Shorten airtime for a nearby safe landing.
- const velocity=Math.max(5,speed),ground=fieldStandingHeight(p.x,p.z);
- const beam=quarryWorks?.catchBeam;
- for(const scale of [1,.88,.76]){
-  const duration=(.41+.065*run)*scale,reach=velocity*duration;
-  const ex=p.x+dx*reach,ez=p.z+dz*reach,end=fieldStandingHeight(ex,ez);
-  if(Math.abs(end-ground)>.78||!horseStand(ex,ez,hero.rotation.y))continue;
-  const height=(.58+.62*run)*scale,steps=Math.ceil(reach/.18);
-  let clear=true;
-  for(let i=1;i<=steps;i++){
-   const t=i/steps,x=p.x+dx*reach*t,z=p.z+dz*reach*t,lift=4*height*t*(1-t);
-   if(!canWalk(x,z,lift>.55?beam:null)||fieldStandingHeight(x,z)>ground+(end-ground)*t+lift+.22){clear=false;break}
-  }
-  if(!clear)continue;
-  h.jump={x:p.x,z:p.z,y:ground,end,dx,dz,reach,height,time:0,duration};
-  h.pacing=null;h.jumpBuffer=0;
-  playTraversalCue('coatTurn',.8);return;
- }
- h.refusal=.46;
+ const jump=planHorseJump(p,hero.rotation.y,locomotion.speed,h.traits.breed.width);
+ if(!jump){h.refusal=.46;return}
+ h.jump=jump;h.pacing=null;h.jumpBuffer=0;
+ playTraversalCue('coatTurn',.8);
 }
 function nearestHorseCart(p){
  let closest=null,range=7;
@@ -817,14 +1230,23 @@ function horseWind(p,yaw){
  return {speed,head:speed*(wind.x*sine+wind.z*cosine),
   cross:speed*(wind.x*cosine-wind.z*sine)};
 }
+function horseActorStepClear(h,from,x,z,yaw){
+ const u=Math.sin(yaw)*.74,v=Math.cos(yaw)*.74;
+ for(const side of [-1,1]){
+  const nx=x+side*u,nz=z+side*v;
+  const start={x:from.x+side*u,z:from.z+side*v};
+  if(!fieldActorStepClear(start,nx,nz,.44,h)||
+     h!==riding&&!fieldPlayerStepClear(start,nx,nz,.44))return false;
+ }
+ return true;
+}
 function steerHorse(dt,x,z){
  const h=riding,m=locomotion,p=hero.position;
  if(h.transfer)return;
  if(h.iceExit){tickHorseIceExit(h,p,dt);return}
  const broken=fieldIceAt(p.x,p.z);
- if(broken.broken&&broken.depth>.23&&Math.hypot(x,z)>.14){
+ if(broken.broken&&broken.depth<horseSwimDepth&&broken.depth>.23&&Math.hypot(x,z)>.14){
   if(startHorseIceExit(h,p)){tickHorseIceExit(h,p,dt);return}
-  if(broken.depth>.60){recoverThroughIce(p);return}
  }
  tickHorseWeather(h,p,dt,true);
  for(const timer of ['burst','cooldown','flash','rest','landed','refusal'])h[timer]=Math.max(0,h[timer]-dt);
@@ -838,15 +1260,20 @@ function steerHorse(dt,x,z){
   h.rest=Math.max(0,h.rest-dt*2);
   h.refusal=Math.max(0,h.refusal-dt*.6);
  }
- if(!h.rest)h.stamina=Math.min(5,h.stamina+dt*h.traits.recovery*(m.speed<6?1.8:1.15)*(1-h.weatherFatigue*(m.speed<3?.36:.66)));
+ if(h.swimming){
+  h.burst=0;h.stamina=Math.max(0,h.stamina-dt*(.19+.24*h.weatherFatigue));
+ }else if(!h.rest)h.stamina=Math.min(5,h.stamina+dt*h.traits.recovery*(m.speed<6?1.8:1.15)*(1-h.weatherFatigue*(m.speed<3?.36:.66)));
  if(h.jump){
   const j=h.jump;
   j.time+=dt;
   const t=Math.min(1,j.time/j.duration);
   p.x=j.x+j.dx*j.reach*t;p.z=j.z+j.dz*j.reach*t;
-  h.lift=j.y+(j.end-j.y)*t+4*j.height*t*(1-t)-fieldStandingHeight(p.x,p.z);
+  h.lift=j.y+(j.end-j.y)*t+horseJumpLift(j.height,t,j.apex)-fieldStandingHeight(p.x,p.z);
   if(t===1){
-   if(!canWalk(p.x,p.z)){p.x=j.x;p.z=j.z;m.speed=0}
+   if(!canWalk(p.x,p.z)||horsePassageFit(p.x,p.z,hero.rotation.y,h.traits.breed.width)===0||
+      !horseActorStepClear(h,j,p.x,p.z,hero.rotation.y)){
+    p.x=j.x;p.z=j.z;m.speed=0;
+   }
    h.jump=null;h.lift=0;h.landed=.15;
    h.touchdown=true;
   }
@@ -858,8 +1285,8 @@ function steerHorse(dt,x,z){
  if(forward<=0||slow)h.burst=0;
  const pace=horsePace(h,p,slow,forward,rein);
  const footing=winterFooting(p.x,p.z);
- const mud=footing.mud??0,grip=1-Math.max(.69*footing.ice,.32*mud);
- const fullTurn=grip*(2.55-1.47*blendAt(m.speed,2,22))*h.traits.breed.turn;
+ const mud=footing.mud??0,grip=1-Math.max(.69*footing.ice,.61*(footing.rockSlip??0),.32*mud);
+ const fullTurn=grip*(h.swimming?.95:2.55-1.47*blendAt(m.speed,2,22))*h.traits.breed.turn;
  const steer=.33*rein+.67*rein**3;
  let yaw=-steer*fullTurn*(h.reverse?-1:1);
  if(pace)yaw=THREE.MathUtils.clamp(arcDelta(pace.cart.rotation.y+Math.PI,hero.rotation.y)*4,-2,2);
@@ -885,7 +1312,8 @@ function steerHorse(dt,x,z){
  let goal=h.reverse?3.1*throttle:slow?4.6*throttle:16*throttle;
  if(h.burst>0)goal=23;
  if(pace)goal=pace.owner.pace;
- if(h.stormFear>.36)goal*=1-.30*h.stormFear;
+ const fear=Math.max(h.stormFear,h.predatorFear);
+ if(fear>.36)goal*=1-.30*fear;
  if(switchDirection||!forward)goal=0;
  const braking=blendAt(m.speed-goal,2,11);
  const yawSlip=blendAt(Math.abs(arcDelta(travel,heading)),.04,.58);
@@ -901,19 +1329,24 @@ function steerHorse(dt,x,z){
  }
  // Look ahead by braking distance. Keep the final collision steps short.
  let ground=fieldStandingHeight(p.x,p.z),depth=horseDepth(p.x,p.z,ground);
- const look=.85+m.speed*m.speed/(68*grip);
- let previous=ground,previousDepth=depth,limit=24,blocked=false;
+ const look=.85+m.speed*m.speed/(68*grip),wet=depth>.025;
+ let previous=ground+horseBuoyancy(depth),previousDepth=depth,limit=24,blocked=false;
  for(let i=1;i<=6;i++){
   const ahead=look*i/6,nx=p.x+m.dx*ahead,nz=p.z+m.dz*ahead;
   const y=fieldStandingHeight(nx,nz),water=horseDepth(nx,nz,y);
-  const steep=Math.abs(y-previous)>.18+.55*look/6;
-  if(steep||!canWalk(nx,nz)||horseWaterBlocks(previousDepth,water)){
-   limit=Math.min(limit,Math.sqrt(64*Math.max(0,ahead-.84)));blocked=true;break;
+  const support=y+horseBuoyancy(water);
+  const submerged=previousDepth>.23&&water>.23;
+  const steep=Math.abs(support-previous)>(submerged?.45:.18+.55*look/6);
+  const fit=horsePassageFit(nx,nz,hero.rotation.y,h.traits.breed.width);
+  if(steep||fit===0||!canWalk(nx,nz,null,true)||!horseActorStepClear(h,p,nx,nz,hero.rotation.y)){
+   limit=Math.min(limit,Math.sqrt(64*Math.max(0,ahead-(wet?.36:.84))));blocked=true;break;
   }
+  if(fit===1)limit=Math.min(limit,Math.sqrt(3.4**2+54*Math.max(0,ahead-.8)));
   if(water>.025)limit=Math.min(limit,Math.sqrt(horseWadeSpeed(water)**2+54*Math.max(0,ahead-.8)));
-  previous=y;previousDepth=water;
+  previous=support;previousDepth=water;
  }
  goal=Math.min(goal,limit,horseWadeSpeed(depth));
+ if(depth>=horseSwimDepth)goal=Math.min(goal,1.25+1.35*blendAt(h.stamina,0,1.8));
  if(blocked&&limit<1&&forward&&m.speed>.4){h.refusal=.46;h.burst=0}
  const brake=(switchDirection||blocked||goal===0&&slow?36:22)*(blocked?1:footing.sheet?.34:mud>.1?1+.21*mud:grip);
  m.speed+=THREE.MathUtils.clamp(goal-m.speed,-brake*dt,(h.burst?36:17)*dt*h.traits.response*(.45+.55*grip)*(1-.32*mud));
@@ -921,24 +1354,32 @@ function steerHorse(dt,x,z){
  while(remaining>0){
   const step=Math.min(remaining,.2),nx=p.x+m.dx*step,nz=p.z+m.dz*step;
   const y=fieldStandingHeight(nx,nz),water=horseDepth(nx,nz,y);
-  if(!canWalk(nx,nz)||Math.abs(y-ground)>.42||horseWaterBlocks(depth,water)){
+  const heightChange=y+horseBuoyancy(water)-ground-horseBuoyancy(depth);
+  if(!canWalk(nx,nz,null,true)||horsePassageFit(nx,nz,hero.rotation.y,h.traits.breed.width)===0||!horseActorStepClear(h,p,nx,nz,hero.rotation.y)||
+     Math.abs(heightChange)>(depth>.025||water>.025?.47:.42)){
    m.speed=0;h.refusal=.46;h.burst=0;break;
   }
+  const oldX=p.x,oldZ=p.z;
   p.x=nx;p.z=nz;ground=y;depth=water;remaining-=step;
+  if(footing.rock&&testRockEdgeFall(footing,oldX,oldZ,p,m.speed,slow))return;
  }
  // A planted horse gives a little to the flow. Keep this separate from
  // gait speed and apply the same footing checks used for steering.
  if(depth>.12){
   const water=fieldLiquidAt(p.x,p.z);
   if(water?.speed>0){
-   const currentTime=dt*blendAt(depth,.12,horseWadeLimit)*Math.min(.10,.45/water.speed);
+   const drift=.10+.46*blendAt(depth,.48,horseSwimDepth);
+   const currentTime=dt*blendAt(depth,.12,horseSwimDepth)*Math.min(drift,1.25/water.speed);
    const nx=p.x+water.flowX*currentTime,nz=p.z+water.flowZ*currentTime;
    const y=fieldStandingHeight(nx,nz);
-   if(canWalk(nx,nz)&&Math.abs(y-ground)<=.42&&!horseWaterBlocks(depth,horseDepth(nx,nz,y))){
-    p.x=nx;p.z=nz;
+   const nextDepth=horseDepth(nx,nz,y);
+   if(canWalk(nx,nz,null,true)&&horsePassageFit(nx,nz,hero.rotation.y,h.traits.breed.width)>0&&
+      horseActorStepClear(h,p,nx,nz,hero.rotation.y)&&Math.abs(y+horseBuoyancy(nextDepth)-ground-horseBuoyancy(depth))<=.42){
+    p.x=nx;p.z=nz;depth=nextDepth;
    }
   }
  }
+ h.swimming=depth>=horseSwimDepth;
 }
 const horseGaits=[
  {stride:3.1,beats:[.25,0,.75,.5],swing:.36},
@@ -967,7 +1408,7 @@ const horseForage=new Set(['wood','orchard','canopy','frostwood','chalk']);
 function scheduleHorseMeetings(p){
  if(elapsed<horseSocialAt)return;
  horseSocialAt=elapsed+.8;
- const local=[...fieldHorses].filter(h=>h.root.position.distanceToSquared(p)<28**2);
+ const local=[...fieldHorses].filter(h=>!h.lookout&&h.root.position.distanceToSquared(p)<28**2);
  for(let i=0;i<local.length;i++)for(let j=i+1;j<local.length;j++){
   const a=local[i],b=local[j],d=a.root.position.distanceToSquared(b.root.position);
   if(d>5.5**2||d<1||elapsed<(a.socialReady??0)||elapsed<(b.socialReady??0))continue;
@@ -1024,7 +1465,7 @@ function poseHorseMeeting(h,dt){
  if(behavior==='yield'&&!lead&&t>.6&&d<4.7){step=dt*1.37;dir=-1;}
  if(step&&h!==riding&&!h.hitched){
   const x=p.x+dx/d*step*dir,z=p.z+dz/d*step*dir,y=sandHeight(x,z);
-  if(pastureFooting(h,x,z)&&Math.hypot(hero.position.x-x,hero.position.z-z)>.94){
+  if(pastureFooting(h,x,z)&&horseActorStepClear(h,p,x,z,h.root.rotation.y)){
    p.set(x,y,z);
    for(let i=0;i<h.legs.length;i++)h.legs[i].upper.rotation.x+=.26*Math.sin(t*12+i*Math.PI/2);
   }
@@ -1032,7 +1473,7 @@ function poseHorseMeeting(h,dt){
  for(const ear of h.ears)ear.rotation.x=behavior==='yield'&&lead?-1.03*weight:.17*weight;
 }
 function pastureFooting(h,x,z){
- const home=h.pasture,radius=h.traits.wild?8:5;
+ const home=h.pasture,radius=h.band?12:h.traits.wild?8:5;
  return (x-home.x)**2+(z-home.z)**2<=radius**2&&horseFooting(x,z,h.root.position.y);
 }
 function horseCompanyGoal(h,player){
@@ -1055,6 +1496,19 @@ function horseCompanyGoal(h,player){
  }
  return best;
 }
+function horseBandGuide(h){
+ if(!h.band)return null;
+ const herd=[...h.band];
+ const lead=herd.find(member=>member.role==='lead')??herd.find(member=>member.role==='mare')??herd.find(member=>member.role==='stallion');
+ if(!lead||lead===h)return null;
+ const guide=h.role==='foal'?herd.find(member=>member.traits.id===h.traits.dam)??lead:lead;
+ const q=guide.root.position,a=guide.root.rotation.y;
+ const sway=Math.sin(elapsed*.27+h.offset*.21);
+ const grazing=Math.min(1,1.4*(guide.graze??0));
+ const side=(h.role==='foal'?-2.15:h.bandSlot.side)+sway*(.24+.68*grazing);
+ const back=(h.role==='foal'?1.1:h.bandSlot.back)+sway*(.16+.42*grazing);
+ return {x:q.x+Math.cos(a)*side+Math.sin(a)*back,z:q.z-Math.sin(a)*side+Math.cos(a)*back};
+}
 function wanderHorse(h,player,dt){
  const home=h.pasture,p=h.root.position;
  const away=p.distanceToSquared(player);
@@ -1068,8 +1522,20 @@ function wanderHorse(h,player,dt){
   home.tryAt=elapsed+4;
   const depart=home.depart;
   home.depart=null;
-  if(!depart)home.goal=horseCompanyGoal(h,player);
-  for(let i=0;!home.goal&&i<4;i++){
+  const formation=horseBandGuide(h);
+  if(formation&&!depart){
+   const dx=formation.x-p.x,dz=formation.z-p.z,distance=Math.hypot(dx,dz);
+   const yaw=Math.atan2(-dx,-dz);
+   if(distance>1.15){
+    for(const scale of [1,.68,.38]){
+     const x=p.x+dx*scale,z=p.z+dz*scale;
+     if(pastureFooting(h,x,z)&&horseStand(x,z,yaw)){home.goal={x,z};break;}
+    }
+   }
+   home.tryAt=elapsed+1.3;
+  }
+  if(!formation&&!depart&&!h.band)home.goal=horseCompanyGoal(h,player);
+  for(let i=0;!home.goal&&(!formation||depart)&&i<4;i++){
    const attempt=home.attempt++;
    const turn=tileNoise(Math.round(home.x*4),Math.round(home.z*4),7741+attempt);
    const yaw=depart&&i<3?Math.atan2(p.z-depart.z,p.x-depart.x)+(turn-.5)*2.1:turn*Math.PI*2;
@@ -1089,17 +1555,14 @@ function wanderHorse(h,player,dt){
  h.root.rotation.y+=THREE.MathUtils.clamp(turn,-2*dt,2*dt);
  if(Math.abs(turn)>.28)return 0;
  const cover=winterFooting(p.x,p.z);
- const step=Math.min(remaining,dt*1.24*(1-.24*cover.snow-.27*cover.ice));
+ const pace=h.band&&h.role!=='lead'&&remaining>2.5?1.56:1.24;
+ const step=Math.min(remaining,dt*pace*(1-.24*cover.snow-.27*cover.ice));
  const x=p.x+dx/Math.max(.001,remaining)*step,z=p.z+dz/Math.max(.001,remaining)*step;
- let clear=pastureFooting(h,x,z)&&horseFooting(x-Math.sin(bearing)*.74,z-Math.cos(bearing)*.74,p.y);
- if(clear)for(const other of fieldHorses){
-  if(other===h)continue;
-  const q=other.root.position;
-  if((x-q.x)**2+(z-q.z)**2<1.6**2){clear=false;break}
- }
+ const clear=pastureFooting(h,x,z)&&horseFooting(x-Math.sin(bearing)*.74,z-Math.cos(bearing)*.74,p.y)&&
+  horseActorStepClear(h,p,x,z,bearing);
  if(!clear||step>=remaining){
   home.goal=null;
-  home.tryAt=elapsed+5+3*tileNoise(Math.round(home.x),Math.round(home.z),7811+home.attempt);
+  home.tryAt=h.band&&h.role!=='lead'?elapsed+1.3:elapsed+5+3*tileNoise(Math.round(home.x),Math.round(home.z),7811+home.attempt);
  }
  if(!clear)return 0;
  p.set(x,sandHeight(x,z),z);
@@ -1136,24 +1599,31 @@ function tickFieldHorses(dt,distance){
   }
   root.visible=range2<84*84;
   if(!root.visible)continue;
-  if(!active&&range2>32*32){
+  if(!active&&!h.lookout&&range2>32*32){
    if((h.nextGrazePose??0)>elapsed)continue;
    h.nextGrazePose=elapsed+.125;
   }
-  const react=active?0:tickHorsePersonal(h,p,dt);
-  const moved=active?distance:react||wanderHorse(h,p,dt);
+  if(h.keeper){
+   h.keeper.head.rotation.y=.19*Math.sin(elapsed*.77+h.offset);
+   h.keeper.body.rotation.z=.018*Math.sin(elapsed*1.18+h.offset);
+  }
+  const react=active||h.lookout||h.role==='foal'?0:tickHorsePersonal(h,p,dt);
+  const moved=active?distance:h.lookout?h.lookout.moved:react||wanderHorse(h,p,dt);
+  if(h.lookout)h.lookout.moved=0;
   const speed=active?locomotion.speed:moved/Math.max(.001,dt);
   const weight=Math.min(1,speed/3),time=elapsed+h.offset;
   const gait=horseGaits[speed<5.6?0:speed<11?1:speed<18?2:3];
   const old=h.cycle;
-  if(!h.jump&&!h.touchdown)h.cycle+=moved*2*Math.PI/(gait.stride*h.traits.breed.stride);
+  const swimming=active&&h.swimming;
+  if(swimming)h.cycle+=dt*(2.7+speed);
+  else if(!h.jump&&!h.touchdown)h.cycle+=moved*2*Math.PI/(gait.stride*h.traits.breed.stride);
   const phase=h.cycle;
   // Drive the pose from the same stride and landing clocks as the hoof sounds.
   // The forelegs fold first over a jump and reach out before the hinds unfold.
   const air=h.jump?h.jump.time/h.jump.duration:0;
   const float=Math.sin(Math.PI*air);
   const land=active?Math.sin(Math.PI*h.landed/.15):0;
-  const toss=Math.sin(Math.PI*h.refusal/.46)+h.stormFear*.55;
+  const toss=Math.sin(Math.PI*h.refusal/.46)+Math.max(h.stormFear,h.predatorFear)*.55;
   const urge=active&&h.burst>0?Math.sin(Math.PI*blendAt(.52-h.cooldown,0,.38)):0;
   const slowing=active&&!h.jump&&!h.reverse?blendAt(((h.poseSpeed??speed)-speed)/Math.max(.001,dt),6,34)*weight:0;
   h.poseSpeed=speed;
@@ -1177,7 +1647,8 @@ function tickFieldHorses(dt,distance){
   // A relaxed horse noses at forage after a few quiet seconds.
   const reins=active?gameKeyboard.movement(keys):null;
   const resting=!reins||!swing&&!shieldHeld()&&Math.hypot(reins.x,reins.z)<.09;
-  const quiet=resting&&!h.personal&&h.stormFear<.20&&speed<.16&&!h.transfer&&!h.jump&&!h.social&&!h.refusal;
+  const alertStallion=h.role==='stallion'&&h.band&&[...h.band].some(member=>member!==h&&member.pasture.goal);
+  const quiet=resting&&!swimming&&!alertStallion&&!h.personal&&Math.max(h.stormFear,h.predatorFear)<.20&&speed<.16&&!h.transfer&&!h.jump&&!h.social&&!h.refusal;
   h.grazeFor=quiet?h.grazeFor+dt:0;
   if(quiet&&h.grazeFor>2.7&&elapsed>=h.grazeAt){
    h.grazeAt=elapsed+1.1;
@@ -1203,7 +1674,10 @@ function tickFieldHorses(dt,distance){
     +(front?.28:-.13)*brace+(front?.46:-.37)*float*(1-fold);
    leg.lower.rotation.x=THREE.MathUtils.lerp(flex,front?-1.67:1.29,fold);
    const struck=Math.floor((old-beat)/(2*Math.PI))<Math.floor(a/(2*Math.PI));
-   if(!h.jump&&(struck||active&&h.touchdown&&leg.end<0)){
+   if(swimming){
+    leg.upper.rotation.x=.64*Math.sin(a);leg.lower.rotation.x=.68*Math.max(0,Math.cos(a));
+    if(i===0&&struck)emitWaterRipple(q.x,q.z,.85);
+   }else if(!h.jump&&(struck||active&&h.touchdown&&leg.end<0)){
     const audible=h.touchdown?i===0:gait===horseGaits[1]?i<2:gait!==horseGaits[2]||i!==3;
     hoofStrike(h,leg,h.touchdown?1.35:.65+.48*weight,audible&&active);
    }
@@ -1238,13 +1712,15 @@ function tickFieldHorses(dt,distance){
   }
  }
 }
-function nearbyHorse(p,nearest){
- if(Number.isFinite(nearest)||!hero.visible||benchRest||ferry?.passenger||isPinned()||targetLocked||heroToolBusy()||swing||guardStep.phase||swordCharge.input)return;
- let horse=null,best=2.6**2;
+function nearbyHorse(p,score,best){
+ if(!hero.visible||benchRest||ferry?.passenger||isPinned()||targetLocked||heroToolBusy()||swing||guardStep.phase||swordCharge.input)return;
+ let horse=null;
  for(const h of fieldHorses){
-  const q=h.root.position,d=(p.x-q.x)**2+(p.z-q.z)**2;
-  if(elapsed<h.remountAt||h.personal?.kind==='kick')continue;
-  if(d<best&&Math.abs(p.y-q.y)<.88&&[.25,.5,.75].every(t=>canWalk(p.x+t*(q.x-p.x),p.z+t*(q.z-p.z)))){horse=h;best=d}
+  if(h.lookout||horsePermission(h)==='tethered')continue;
+  const q=h.root.position,dx=q.x-p.x,dz=q.z-p.z,d=Math.hypot(dx,dz);
+  if(d>=2.6||elapsed<h.remountAt||h.personal?.kind==='kick'||horsePetting?.h===h||Math.abs(p.y-q.y)>=.88)continue;
+  const rank=score(h,dx,dz,d);
+  if(rank<best&&[.25,.5,.75,1].every(t=>canWalk(p.x+t*dx,p.z+t*dz))){horse=h;best=rank}
  }
  return horse;
 }

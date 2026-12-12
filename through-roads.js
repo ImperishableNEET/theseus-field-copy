@@ -99,7 +99,7 @@ function tickThroughRoads(d,p,dt,step,combat){
  else if(trip)trip.walked+=step;
  d.throughRoadCheck=(d.throughRoadCheck??0)-dt;
  tickThroughRoadSeep(p);
- tickThroughRoadArrivals(d,p,dt);
+ tickThroughRoadArrivals(d,p,dt,combat);
  if(d.throughRoadCheck>0)return;
  d.throughRoadCheck=.65;
  const bank=record.throughRoads;
@@ -410,6 +410,8 @@ function leaveThroughRoad(room,side){
  conductor.throughRoadJourney=null;
  if(side!==room.side){
   room.road.uses++;
+  const ends=room.ends.map(end=>end.name??otherRoadName(end));
+  noteFieldRoute(room.ends.map(end=>end.id).join('|'),ends[0]+' / '+ends[1],room.side===0,'Took the cut both ways.');
   throughRoadTrace(conductor,'Walked the cut · '+room.road.distance+' survey paces between the two exits');
   saveBasin();
  }

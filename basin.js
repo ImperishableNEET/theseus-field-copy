@@ -24,6 +24,9 @@ function loadBasin(){
  }
  if(!Array.isArray(record.items))record.items=[];
  initFrontierSave();
+ initFieldConfluences();
+ initCrossingGalleries();
+ initWorkedFords();
  const debug=window.fieldTaleDebug??(new URLSearchParams(location.search).get('tales')==='1');
  let battery=null;
  try{battery=window.localStorage}catch{}
@@ -117,15 +120,22 @@ function lampBankHeight(site,gate){
 }
 const weirRoutes=new Map(),weirRouteTiles=new Map();
 function weirCourse(route,d){
+ if(route.parent)return tributaryCourse(route,d);
  return route.bend*(1-Math.cos(d*.063))+route.sway*Math.sin(d*.105);
 }
+function weirLevelAt(route,d){
+ const fall=route.parent?THREE.MathUtils.lerp(route.parent.fall,route.fall,blendAt(-d,0,16)):route.fall;
+ return route.level-fall*d;
+}
 function weirPoint(route,d,side=0){
- const dx=route.bend*.063*Math.sin(d*.063)+route.sway*.105*Math.cos(d*.105);
+ const dx=route.parent?(weirCourse(route,d+.35)-weirCourse(route,d-.35))/.7:
+  route.bend*.063*Math.sin(d*.063)+route.sway*.105*Math.cos(d*.105);
  const yaw=Math.atan2(dx,route.direction);
- const halfWidth=4.8+2.8*Math.exp(-((d-route.spring)**2)/42)-1.15*Math.exp(-((d-route.crossing)**2)/48)
-  +1.05*Math.exp(-((d+3)**2)/64)+.5*Math.sin(d*.16+route.phase);
+ const halfWidth=route.parent?tributaryWidth(route,d):4.8+2.8*Math.exp(-((d-route.spring)**2)/42)-1.15*Math.exp(-((d-route.crossing)**2)/48)
+  +1.05*Math.exp(-((d+3)**2)/64)+.5*Math.sin(d*.16+route.phase)+
+  (route.tributary?.join!==undefined ? .74*blendAt(d,route.tributary.join-2,route.tributary.join+11) : 0);
  return {x:route.site.x+weirCourse(route,d)+side*Math.cos(yaw),z:route.site.z+route.direction*d-side*Math.sin(yaw),
-  y:route.level-route.fall*d,halfWidth,yaw};
+  y:weirLevelAt(route,d),halfWidth,yaw};
 }
 function weirRoute(site){
  if(site?.kind!==8&&site?.kind!==13)return null;
@@ -135,17 +145,22 @@ function weirRoute(site){
  const gate=reedGate(),direction=site.z<gate.z-45?-1:1;
  const route={site,direction,start:-59,spring:-51,crossing:-26,end:61,fall:.022,
   bend:(tileNoise(i,j,431)-.5)*17,sway:(tileNoise(i,j,432)-.5)*8,phase:tileNoise(i,j,433)*turn};
+ shapeFrontierWeir(route,gate);
  const grade=(d)=>{
   const p=weirPoint(route,d);
   return lampBankHeight(p,gate);
  };
- route.level=Math.min(grade(0)-.12,grade(-51)-.54,grade(43)+.58);
+ route.level=route.catchment?Math.min(grade(0)-.12,grade(route.spring)-.40+route.fall*route.spring,
+  grade(43)+.43+route.fall*43):Math.min(grade(0)-.12,grade(-51)-.54,grade(43)+.58);
  const points=[route.start,route.end];
  for(let d=route.start;d<=route.end;d+=3)points.push(d);
  const xs=points.map(d=>site.x+weirCourse(route,d));
- route.bounds=[Math.min(...xs)-30,Math.max(...xs)+30,
-  site.z+Math.min(route.start*direction,route.end*direction)-6,
-  site.z+Math.max(route.start*direction,route.end*direction)+6];
+ const start=site.z+route.start*route.direction,end=site.z+route.end*route.direction;
+ route.bounds=[Math.min(...xs)-30,Math.max(...xs)+30,Math.min(start,end)-6,Math.max(start,end)+6];
+ route.tributary=planFieldTributary(route,i,j,gate);
+ const fork=route.tributary?.bounds;
+ if(fork)route.bounds=[Math.min(route.bounds[0],fork[0]),Math.max(route.bounds[1],fork[1]),
+  Math.min(route.bounds[2],fork[2]),Math.max(route.bounds[3],fork[3])];
  weirRoutes.set(key,route);
  return route;
 }
@@ -174,15 +189,15 @@ function weirSection(route,x,z){
  const d=(z-route.site.z)*route.direction;
  if(d<route.start||d>route.end)return null;
  const p=weirPoint(route,d),side=(x-p.x)*Math.abs(Math.cos(p.yaw));
- const r=Math.abs(side),bank=p.halfWidth+11+4*Math.exp(-((d-route.crossing)**2)/42);
- const reach=blendAt(d,route.start,route.start+6)*(1-blendAt(d,route.end-15,route.end));
+ const r=Math.abs(side),bank=p.halfWidth+(route.parent?5.5:11)+4*Math.exp(-((d-route.crossing)**2)/42);
+ const reach=blendAt(d,route.start,route.start+6)*(route.parent?1-blendAt(d,-3,route.end):1-blendAt(d,route.end-15,route.end));
  if(r>=bank||reach===0)return null;
  const influence=reach*(1-blendAt(r,p.halfWidth+1,bank));
  return {d,side,r,bank,reach,influence,y:p.y,halfWidth:p.halfWidth};
 }
 function groundWeir(x,z,routes){
  let best=null;
- for(const route of routes){
+ for(const route of terrainChannelRoutes(routes)){
   const s=weirSection(route,x,z);
   if(s&&(!best||s.influence>best.influence))best=s;
  }
@@ -212,12 +227,16 @@ function terrainVertex(x,z,site,routes,stream){
  }
  const grade=quarryGrade(x,z,freightEarthwork(x,z,evaluationRise(x,z,lakeBank(x,z,h))));
  if(stream){
-  let bed=channelGrade(stream,grade);
-  for(const route of routes)if(routes.length>1){
+  let bed=channelGrade(stream,grade),tributaryBed=Infinity;
+  const channels=terrainChannelRoutes(routes);
+  for(const route of channels)if(channels.length>1){
    const other=weirSection(route,x,z);
-   if(other)bed=Math.min(bed,channelGrade(other,grade));
+   if(!other)continue;
+   const candidate=channelGrade(other,grade);
+   bed=Math.min(bed,candidate);
+   if(route.parent&&other.r<other.halfWidth+1)tributaryBed=Math.min(tributaryBed,candidate);
   }
-  return fordGround(routes,x,z,bed);
+  return Math.min(tributaryBed,fordGround(routes,x,z,bed));
  }
  if(site?.kind!==3||Math.abs(x-site.x)>19||Math.abs(z-site.z)>19)return fordGround(routes,x,z,grade);
  const dx=(x-site.x)/site.scale,dz=(z-site.z)/site.scale;
@@ -391,7 +410,9 @@ function finishVisit(){
  saveBasin();shapeRuin(r);bakeRuinLight(r);visit=null;
 }
 function updateBasin(dt){
- const p=hero.position;p.y+=fieldStandingHeight(p.x,p.z);groundFieldShadow();
+ const p=hero.position,ground=fieldStandingHeight(p.x,p.z);
+ p.y+=ground+(riding&&!riding.jump&&!riding.iceExit?horseBuoyancy(horseDepth(p.x,p.z,ground)):0);
+ groundFieldShadow();
  updateLandingBell(dt);
  for(const r of ruins){
  if(r.bell)touchBrushBell(r,dt);
@@ -413,8 +434,67 @@ function updateBasin(dt){
  updateFerry(dt);surveyDesert(p,dt);updateHorizon(p);viewLakeside(p);
 }
 let towerBody;
+const farLandmarkPosition=new THREE.Vector3();
+function registerFarLandmark(node,{radius,fadeStart=117,fadeEnd=161}){
+ const materials=new Map();
+ node.traverse(part=>{
+  if(!part.isMesh||Array.isArray(part.material))return;
+  const original=part.material;
+  part.material=original.clone();
+  part.userData.landmarkMaterial=true;
+  materials.set(part.material,{opacity:original.opacity,transparent:original.transparent});
+ });
+ const entry={node,radius,fadeStart,fadeEnd,materials,opacity:1,visibleSince:null};
+ (world.userData.farLandmarks??=[]).push(entry);
+ return entry;
+}
+function unregisterFarLandmark(entry){
+ const landmarks=world.userData.farLandmarks;
+ const index=landmarks?.indexOf(entry)??-1;
+ if(index>=0)landmarks.splice(index,1);
+ for(const material of entry.materials.keys())material.dispose();
+}
+function landmarkLandLoaded(x,z,landX,landZ){
+ const key=(x,z)=>Math.floor(x/tileSize+.5)+','+Math.floor(z/tileSize+.5);
+ const steps=Math.ceil(Math.hypot(landX-x,landZ-z)/(tileSize*.4));
+ if(!loadedTiles.has(key(landX,landZ)))return false;
+ for(let i=0;i<steps;i++){
+  const t=i/steps;
+  if(!loadedTiles.has(key(x+(landX-x)*t,z+(landZ-z)*t)))return false;
+ }
+ return true;
+}
+function updateFarLandmarks(){
+ const visible=[];
+ const {x,z}=camera.position;
+ for(const entry of world?.userData.farLandmarks??[]){
+  const {node,fadeStart,fadeEnd,materials}=entry;
+  const place=node.getWorldPosition(farLandmarkPosition);
+  const distance=Math.hypot(x-place.x,z-place.z);
+  const clear=distance<fadeEnd&&landmarkLandLoaded(x,z,place.x,place.z);
+  if(clear)entry.visibleSince??=elapsed;
+  else entry.visibleSince=null;
+  // Keep distance fading independent of the fade that starts when the land loads.
+  const distanceAlpha=1-blendAt(distance,fadeStart,fadeEnd);
+  const arrivalAlpha=clear?blendAt(elapsed-entry.visibleSince,0,.42):0;
+  const opacity=Math.round(64*distanceAlpha*arrivalAlpha)/64;
+  node.visible=opacity>0;
+  if(!node.visible)continue;
+  visible.push(entry);
+  if(entry.opacity===opacity)continue;
+  entry.opacity=opacity;
+  for(const [material,original] of materials){
+   const translucent=original.transparent||opacity<1;
+   if(material.transparent!==translucent){material.transparent=translucent;material.needsUpdate=true}
+   material.opacity=original.opacity*opacity;
+  }
+ }
+ return visible;
+}
 function invertedTower(){
- const g=towerBody=group(peak.x,0,peak.z);
+ const baseHeight=sandHeight(peak.x,peak.z);
+ const g=towerBody=group(peak.x,baseHeight,peak.z);
+ g.name='Inverted pyramid';
  for(let tier=0;tier<3;tier++){
  const base=tier*14+2;
  for(let i=0;i<8;i++){
@@ -423,7 +503,14 @@ function invertedTower(){
  }
  }
  solid(peak.x,peak.z,2.35,2.35);
- for(const side of [-1,1])box(side*2.2,1.4,3,.75,2.8,.9,0x776960,g,true);
+ for(const side of [-1,1]){
+  const pier=sandHeight(peak.x+side*2.2,peak.z+3)-baseHeight;
+  box(side*2.2,pier+1.23,3,.75,2.7,.9,0x776960,g,true);
+  box(side*2.2,pier+.09,3,1.06,.28,1.12,0x64594f,g,true);
+ }
+ const threshold=sandHeight(peak.x,peak.z+3.4)-baseHeight;
+ box(0,threshold-.025,3.4,2.6,.21,.76,0x827762,g,true);
+ registerFarLandmark(g,{radius:12});
  target(peak.x,peak.z+3.4,'E · Enter the inverted pyramid',()=>{finishVisit();pyramid()},3);
 }
 function desert(night=false,spawn=null){
@@ -433,7 +520,7 @@ function desert(night=false,spawn=null){
  const sky=night?0x434c66:0xceb699;scene.background=new THREE.Color(sky);scene.fog=new THREE.FogExp2(sky,.0085);
  resetExpanse();conductor=null;
  prepareTerrainFrontier(Math.floor((spawn?.x??0)/tileSize+.5),Math.floor((spawn?.z??23)/tileSize+.5));
- invertedTower();makeLakeside();buildFerry();
+ makeLakeside();buildFerry();invertedTower();
  evaluationWest=ferry.docks[0].stop.x<ferry.docks[1].stop.x?0:1;
  buildEvaluationLandscape(evaluationWest);
  intakeShore=buildIntakeShore(enterIntake);buildLakeNavigation();
@@ -467,7 +554,8 @@ function desert(night=false,spawn=null){
  buildInlandRoad();buildQuarry();buildSettlements();buildAqueductOutfall();buildBrakeBench();buildFreightKitchen();buildFreightSurvey();buildFreightMemory();
  if(spawn?.randomField)spawn=randomFieldApproach();
  makeHero(spawn?.x??0,spawn?.z??23);streamTiles(hero.position);
- if(spawn?.landmark)settleFieldApproach(spawn.landmark);installFieldShadow();hopper=createHopper(-5,12.7);startDirector();saddleAtStart();hitchQuarryHorse();
+ if(spawn?.landmark)settleFieldApproach(spawn.landmark);installFieldShadow();hopper=createHopper(-5,12.7);startDirector();addSettlementHitchPosts();saddleAtStart();hitchQuarryHorse();
+ buildFieldEnemies();
  if(night){const moon=rock(-52,33,-105,4,4,2,0xe9dbba);moon.material.emissive.setHex(0xb6b6a0)}
  $('area').textContent='The salt basin';
  if(!wasBasin||!spawn){$('wash').animate([{opacity:.55},{opacity:0}],{duration:700});noise(.12,.035)}

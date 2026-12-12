@@ -40,6 +40,8 @@ function fieldWaterBody(x,z,sample,ground){
 }
 function sampleFieldWaterBody(x,z,sample,ground){
  if(phase!=='desert'||frontierSiteDry(x,z)||onBankPlanks(x,z))return 0;
+ const deck=fieldWalkableDeck(x,z),rock=fieldRockSurface(x,z,ground);
+ if(deck!==null||rock)ground=Math.max(deck??-Infinity,rock?.y??-Infinity,ground??sandHeight(x,z));
  const tile=loadedTiles.get(Math.floor(x/tileSize+.5)+','+Math.floor(z/tileSize+.5));
  let depth=streamDepth(x,z,sample,ground),kind=depth>0?'stream':'dry';
  const lake=lakeDistance(x,z);
@@ -51,6 +53,16 @@ function sampleFieldWaterBody(x,z,sample,ground){
  if(tile?.frontierTide){
   const tidal=frontierTidalDepth(x,z);
   if(tidal>depth){depth=tidal;kind='tide'}
+ }
+ for(const pool of tile?.frontierPools??[]){
+  if(Math.abs(x-pool.x)>13||Math.abs(z-pool.z)>13)continue;
+  if(pool.kind&&frontierPoolRadius(pool,x,z)>13)continue;
+  ground??=sandHeight(x,z);
+  const level=frontierPoolLevel(pool);
+  if(level-ground>depth){
+   depth=level-ground;kind='tarn';
+   if(sample){sample.margin=depth;sample.pool=pool;sample.level=level;}
+  }
  }
  if(inQuarryWater(x,z)&&depth<.09){depth=.09;kind='race'}
  if(frontierSiteWet(x,z)&&depth<.085){depth=.085;kind='drain'}
@@ -97,7 +109,8 @@ const waterSurveys={
  race:{salt:.64,ph:7.9,mean:10.4,response:.29},
  drain:{salt:1.2,ph:7.0,mean:9.7,response:.49},
  oasis:{salt:7.8,ph:8.25,mean:14.2,response:.41},
- pool:{salt:1.8,ph:7.55,mean:10.7,response:.45}
+ pool:{salt:1.8,ph:7.55,mean:10.7,response:.45},
+ tarn:{salt:.16,ph:6.85,mean:9.3,response:.38}
 };
 const waterClimateCells=new Map();
 const waterClimateSpan=4;
@@ -119,12 +132,13 @@ function fieldWaterClimate(x,z,minute){
 function fieldWaterAt(x,z){
  const body={},depth=fieldWaterBody(x,z,body);
  if(depth<=.006)return dryFieldWater;
- const {kind,route,distance}=body,minute=record.fieldMinutes;
+ const {kind,route,distance,pool}=body,minute=record.fieldMinutes;
  const profile=waterSurveys[kind],{climate,wet,biome}=fieldWaterClimate(x,z,minute);
  const air=climate.temperature,weather=climate.rainfall;
- const carbonate=biome==='chalk'||kind==='race';
- const peat=biome==='wood'||biome==='canopy'||biome==='frostwood';
- let salinity=profile.salt*(1-.23*weather-.33*wet);
+ const carbonate=biome==='chalk'||biome==='karst'||kind==='race';
+ const peat=biome==='wood'||biome==='canopy'||biome==='frostwood'||biome==='bog';
+ const basin=basinWaterTypes[pool?.kind];
+ let salinity=(basin?.salt??profile.salt)*(1-.23*weather-.33*wet);
  let flowX=0,flowZ=0;
  if(kind==='stream'){
   const course=weirPoint(route,distance),edge=Math.abs(x-course.x)*Math.abs(Math.cos(course.yaw));
@@ -132,7 +146,8 @@ function fieldWaterAt(x,z){
    (.31+.69*blendAt(depth,.015,.49));
   // Gate pulses already travel down the channel. Read the moving head here.
   const release=Math.max(0,stageAt(route,distance)-route.stage)*blendAt(distance,-9,4);
-  const speed=conduit*(.54+1.14*blendAt(route.fall,.008,.085)+.68*wet+release*9);
+  const joined=route.tributary?blendAt(distance,route.tributary.join-1,route.tributary.join+8):0;
+  const speed=conduit*(.54+1.14*blendAt(route.fall,.008,.085)+.68*wet+release*9+joined*.15);
   flowX=Math.sin(course.yaw)*speed;flowZ=Math.cos(course.yaw)*speed;
  }else if(kind==='tide'){
   const creek=frontierTidalCreek(x,z);
@@ -144,14 +159,15 @@ function fieldWaterAt(x,z){
  }else if(kind==='race'){
   const speed=.42+1.14*blendAt(quarryWorks?.draw??0,0,1);
   flowX=46/quarryRun*speed;flowZ=14/quarryRun*speed;
- }else if(kind==='lake'||kind==='pool'){
+ }else if(kind==='lake'||kind==='pool'||kind==='tarn'){
   const wind=fieldWindAt(x,z),speed=Math.min(.38,wind.openSpeed*.022);
   flowX=wind.x*speed;flowZ=wind.z*speed;
  }
  if(kind==='oasis')salinity+=3.5*(1-wet)*blendAt(air,12,30);
  const freezingPoint=-.054*salinity;
  const temperature=Math.max(freezingPoint,profile.mean+(air-11)*profile.response+3.9*fieldDateAt(minute).warmth);
- const ph=THREE.MathUtils.clamp(profile.ph+(carbonate?.47:0)-(peat?.67:0)-.19*weather,5.5,8.9);
+ const minerals=route?.catchment?.carbonate??((carbonate?.47:0)-(peat?.67:0));
+ const ph=THREE.MathUtils.clamp((basin?.ph??profile.ph+minerals)-.19*weather,5.5,8.9);
  // Gauge pressure at the bed, treating one world pace as one metre for survey readings.
  const pressure=(1000+.75*salinity)*9.81*depth/1000;
  return {kind,depth,flowX,flowZ,speed:Math.hypot(flowX,flowZ),temperature,salinity,ph,pressure,
@@ -185,11 +201,12 @@ function sampledIceWeather(x,z,minute){
  let samples=iceWeather.get(key);
  if(samples)return samples;
  const px=ix*12,pz=iz*12,place=fieldClimatePlace(px,pz),phase=districtFrontPhase(px,pz);
+ const rule=fieldWeatherRule(px,pz);
  const interval=180;
  samples=[];
  for(let since=minute-8*1440;since<minute;since+=interval){
   const at=since+interval*.5,date=fieldDateAt(at);
-  samples.push(fieldTemperature(place,at,date,districtPrecipitation(phase,at)));
+  samples.push(fieldTemperature(place,at,date,districtPrecipitation(phase,at,rule)));
  }
  if(iceWeather.size>=384)iceWeather.delete(iceWeather.keys().next().value);
  iceWeather.set(key,samples);
@@ -231,7 +248,52 @@ function fieldIceAt(x,z,ground){
  const broken=(brokenIce.get(key)??-Infinity)>record.fieldMinutes;
  return {key,thickness,depth,level:(ground??sandHeight(x,z))+depth+.018,covered:!broken&&thickness>=iceMinCover,broken};
 }
+// Only broad ramps and thin shelves opt in. Keep the rendered triangles as
+// the standing surface, rather than rounding an irregular slab to a box.
+function rockShelfBuilder(tile,draw,x,z,yaw,width,depth){
+ const body=solid(x,z,width*2,depth*2,yaw);
+ body.rockSurface=true;
+ body.horseJumpTop=-Infinity;
+ tile.bodies.push(body);
+ const shelf={x,z,range:Math.hypot(width,depth)+.68,faces:[]};
+ (tile.rockShelves??=[]).push(shelf);
+ return (a,b,c,tint)=>{
+  draw(a,b,c,tint);
+  const bx=b[0]-a[0],bz=b[2]-a[2],cx=c[0]-a[0],cz=c[2]-a[2];
+  const determinant=bx*cz-bz*cx;
+  if(Math.abs(determinant)<.0001)return;
+  const by=b[1]-a[1],cy=c[1]-a[1];
+  shelf.faces.push({a,bx,bz,cx,cz,by,cy,inv:1/determinant,
+   riseX:(by*cz-cy*bz)/determinant,riseZ:(cy*bx-by*cx)/determinant});
+  body.horseJumpTop=Math.max(body.horseJumpTop,a[1],b[1],c[1]);
+ };
+}
+function fieldRockSurface(x,z,ground){
+ if(phase!=='desert')return null;
+ const tile=loadedTiles.get(Math.floor(x/tileSize+.5)+','+Math.floor(z/tileSize+.5));
+ if(!tile?.rockShelves)return null;
+ let surface=null;
+ for(const shelf of tile.rockShelves){
+  if(Math.abs(x-shelf.x)>shelf.range||Math.abs(z-shelf.z)>shelf.range)continue;
+  ground??=sandHeight(x,z);
+  for(const {a,bx,bz,cx,cz,by,cy,inv,riseX,riseZ} of shelf.faces){
+   const dx=x-a[0],dz=z-a[2],u=(dx*cz-dz*cx)*inv,v=(bx*dz-bz*dx)*inv;
+   if(u<-.00001||v<-.00001||u+v>1.00001)continue;
+   const y=a[1]+by*u+cy*v;
+   if(y>Math.max(ground+.015,surface?.y??-Infinity))surface={y,riseX,riseZ};
+  }
+ }
+ return surface;
+}
+function fieldWalkableDeck(x,z){
+ const bridge=watershedBridgeDeck(x,z),log=fieldLogDeck(x,z);
+ return bridge===null?log:log===null?bridge:Math.max(bridge,log);
+}
 function fieldStandingHeight(x,z,ground=sandHeight(x,z)){
+ const deck=phase==='desert'?fieldWalkableDeck(x,z):null;
+ if(deck!==null)ground=Math.max(deck,ground);
+ const rock=fieldRockSurface(x,z,ground);
+ if(rock)ground=rock.y;
  const ice=fieldIceAt(x,z,ground);
  return ice.covered?ice.level:frontierSiteFloor(x,z,ground);
 }
@@ -280,6 +342,31 @@ function testIceBalance(dt,footing,turn,braking,side,careful){
  pendingEvade=false;pendingCut=false;resetCombat();
  noise(.13,.10);playTraversalCue('stoneSlide',1,state.side);
  tell(mount?'The horse slips. You come off.':'Lost your footing.',1.7);
+ return true;
+}
+function testRockEdgeFall(footing,oldX,oldZ,p,speed,careful){
+ const state=iceBalance,rock=fieldRockSurface(oldX,oldZ);
+ if(!rock||careful||footing.rockSlip<.37||speed<3.9)return false;
+ const movementX=p.x-oldX,movementZ=p.z-oldZ;
+ const outgoing=Math.hypot(movementX,movementZ);
+ if(outgoing<.00001||speed*footing.rockSlip<2.8)return false;
+ const distance=Math.max(outgoing,.24);
+ const nextX=oldX+movementX/outgoing*distance,nextZ=oldZ+movementZ/outgoing*distance;
+ if(rock.y-fieldStandingHeight(nextX,nextZ)<.12)return false;
+ const steep=Math.max(.7,Math.hypot(rock.riseX,rock.riseZ));
+ const directionX=movementX/outgoing-rock.riseX/steep*.31;
+ const directionZ=movementZ/outgoing-rock.riseZ/steep*.31;
+ const length=Math.hypot(directionX,directionZ);
+ state.actor=hero;state.loss=0;state.started=elapsed;state.until=elapsed+(riding?1.05:.79);
+ state.directionX=directionX/length;state.directionZ=directionZ/length;
+ state.side=Math.sign(directionX*locomotion.dz-directionZ*locomotion.dx)||1;
+ state.speed=Math.min(3.7,speed*.41);
+ if(riding){
+  const mount=riding;
+  leaveHorse(true,state.side);mount.remountAt=elapsed+1.8;
+ }
+ locomotion.speed=0;pendingEvade=false;pendingCut=false;resetCombat();
+ playTraversalCue('stoneSlide',.95,state.side);
  return true;
 }
 function moveIceFall(dt){
@@ -348,8 +435,8 @@ function tickFieldIceLoad(p,dt){
  const limit=riding?iceHorse:icePeople;
  if(!ice.covered){
   if(iceLoad&&depth>wade&&(!riding||!startHorseIceExit(riding,p))){
-   tell('The ice gives way. Back to the bank.',3);
-   recoverThroughIce(p);
+   if(riding){tell('The ice gives way. Find a low bank.',3);locomotion.speed*=.35}
+   else{tell('The ice gives way. Back to the bank.',3);recoverThroughIce(p)}
   }
   iceLoad=null;
   if(depth<.08&&canWalk(p.x,p.z)){
@@ -384,7 +471,8 @@ function tickFieldIceLoad(p,dt){
  if(depth>.20)record.heroWetness=Math.max(record.heroWetness??0,riding?.38:.66);
  if(riding)riding.wetness=Math.max(riding.wetness,.63);
  if(riding&&depth>.23&&startHorseIceExit(riding,p))return;
- if(depth>wade){tell('The ice gives way. Back to the bank.',3);recoverThroughIce(p)}
+ if(depth>wade&&!riding){tell('The ice gives way. Back to the bank.',3);recoverThroughIce(p)}
+ else if(depth>wade){tell('The ice gives way. Find a low bank.',3);locomotion.speed*=.35}
  else {tell('The ice breaks into shallow water.',3);locomotion.speed*=.35;}
 }
 function paintFieldIce(p){

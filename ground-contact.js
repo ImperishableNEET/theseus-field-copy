@@ -34,12 +34,15 @@ const fieldSurfaces={
  wood:{cue:'bootGrass',stamp:.61,life:38,dust:0},
  canopy:{cue:'bootGrass',stamp:.28,life:21,dust:0},
  orchard:{cue:'bootGrass',stamp:.42,life:21,dust:0},
+ grass:{cue:'bootGrass',stamp:.29,life:23,dust:0},
+ peat:{cue:'bootGrass',stamp:.63,life:35,dust:0},
+ grit:{cue:'bootStone',stamp:.22,life:19,dust:.62,tint:0xab947e},
  stone:{cue:'bootStone',stamp:0,dust:0},
  deck:{cue:'bootTimber',stamp:0,dust:0}
 };
 const mudSoils={wood:.82,canopy:1,frostwood:.56,orchard:.88,tidal:1,chalk:.47,copper:.56,sand:.27};
 function fieldMudAt(x,z,winter,biome=groundBiome(x,z)){
- const holding=mudSoils[biome]??0;
+ const holding=mudSoils[biome]??newFrontierBiomes[biome]?.mud??0;
  if(!holding||winter.snow>.74||winter.temperature<.46)return 0;
  if(biome==='chalk'&&Math.abs(Math.sin(sandHeight(x,z)*1.17))<.42)return 0;
  const rain=districtRain(x,z),recent=districtWetness(x,z);
@@ -48,22 +51,37 @@ function fieldMudAt(x,z,winter,biome=groundBiome(x,z)){
  return holding*moisture*(1-.85*winter.snow)*(1-.7*blendAt(winter.ice,.10,.48));
 }
 function winterFooting(x,z){
- if(frontierSiteDry(x,z)||onBankPlanks(x,z))return {snow:0,ice:0,wet:0,mud:0};
+ if(frontierSiteDry(x,z)||onBankPlanks(x,z)||fieldWalkableDeck(x,z)!==null){
+  const winter=groundWinterAt(x,z),ice=deckGlaze(winter);
+  return ice>.18?slipperyGround({snow:0,ice,wet:0,mud:0,temperature:winter.temperature},x,z,false):
+   {snow:0,ice:0,wet:0,mud:0};
+ }
  const winter=groundWinterAt(x,z),sheet=fieldIceAt(x,z).covered;
+ const rock=fieldRockSurface(x,z);
+ if(rock&&!sheet){
+  const wet=Math.max(winter.wet,.73*districtRain(x,z));
+  const slope=blendAt(Math.hypot(rock.riseX,rock.riseZ),.01,.68);
+  const glaze=deckGlaze(winter);
+  const rockSlip=Math.max(.78*blendAt(wet,.24,.78)*(.74+.26*slope),glaze);
+  return {...winter,mud:0,rock,rockSlip};
+ }
  if(sheet||winter.ice>.18)return slipperyGround(winter,x,z,sheet);
  const mud=fieldMudAt(x,z,winter);
  return mud?{...winter,mud}:winter;
 }
+function deckGlaze(winter){return Math.min(1,1.28*winter.glaze*(1-.64*winter.snow))}
 function groundContactProfile(x,z){
- if(frontierSiteDry(x,z)||onBankPlanks(x,z))return fieldSurfaces.deck;
+ if(frontierSiteDry(x,z)||onBankPlanks(x,z)||fieldWalkableDeck(x,z)!==null)
+  return deckGlaze(groundWinterAt(x,z))>.18?fieldSurfaces.ice:fieldSurfaces.deck;
  if(fieldIceAt(x,z).covered)return fieldSurfaces.ice;
  const cover=groundWinterAt(x,z);
+ if(fieldRockSurface(x,z))return deckGlaze(cover)>.18?fieldSurfaces.ice:fieldSurfaces.stone;
  if(cover.snow>.22)return fieldSurfaces.snow;
  if(cover.ice>.18)return fieldSurfaces.ice;
  const biome=groundBiome(x,z);
  if(fieldMudAt(x,z,cover,biome)>.32)return fieldSurfaces.mud;
  if(biome==='chalk'&&Math.abs(Math.sin(sandHeight(x,z)*1.17))<.42)return fieldSurfaces.stone;
- return fieldSurfaces[biome]??fieldSurfaces.stone;
+ return fieldSurfaces[biome]??fieldSurfaces[newFrontierBiomes[biome]?.surface]??fieldSurfaces.stone;
 }
 function fieldBootMaterial(x,z){return groundContactProfile(x,z).cue}
 // One batch of stepped, wind-carried cels. Contacts never allocate a mesh.
@@ -201,13 +219,23 @@ const oldBladeRoot=new THREE.Vector3(),oldBladeEnd=new THREE.Vector3();
 let sweptWorld=null,cutSoundAt=-1;
 const clippings=[];
 function stemKey(x,z){return record.seed+'/'+Math.round(x*1000)+'/'+Math.round(z*1000)}
+// Edits can accumulate across simulation ticks before a patch is rendered.
+function uploadGrassRange(attribute,start,end){
+ const pending=attribute.updateRanges[0];
+ if(pending){
+  const last=Math.max(end,pending.start+pending.count);
+  pending.start=Math.min(start,pending.start);
+  pending.count=last-pending.start;
+ }else attribute.addUpdateRange(start,end-start);
+ attribute.needsUpdate=true;
+}
 function trimStem(patch,b,height){
  const attr=patch.g.attributes.position,rootY=patch.original[b.base*3+1];
  for(let i=2;i<5;i++){
   const j=(b.base+i)*3,f=i===4?1:.68;
   attr.setXYZ(b.base+i,THREE.MathUtils.lerp(b.x,patch.original[j],.28),rootY+height*f,THREE.MathUtils.lerp(b.z,patch.original[j+2],.28));
  }
- b.cut=true;attr.needsUpdate=true;
+ b.cut=true;uploadGrassRange(attr,(b.base+2)*3,(b.base+5)*3);
 }
 function bladePose(){
  sword.updateWorldMatrix(true,false);
@@ -279,10 +307,14 @@ function cutGrass(dt){
 function grassDetail(patch,x,z){
  if(Math.abs(x-patch.focusX)<2&&Math.abs(z-patch.focusZ)<2)return;
  patch.focusX=x;patch.focusZ=z;
+ const sphere=patch.g.boundingSphere;
+ if(patch.allDistant&&Math.hypot(x-sphere.center.x,z-sphere.center.z)>sphere.radius+64)return;
  let changed=false;
+ patch.allDistant=true;
  for(const stand of patch.stands){
   const dx=x-stand.x,dz=z-stand.z,d2=dx*dx+dz*dz;
   const tier=d2<100?0:d2<625?1:d2<4096?2:3;
+  if(tier<3)patch.allDistant=false;
   if(tier!==stand.tier){stand.tier=tier;changed=true}
  }
  if(!changed)return;
@@ -299,7 +331,7 @@ function grassDetail(patch,x,z){
    }else index[count++]=b+4;
   }
  }
- patch.g.setDrawRange(0,count);patch.g.index.needsUpdate=true;
+ patch.g.setDrawRange(0,count);uploadGrassRange(patch.g.index,0,count);
 }
 function plantGrass(parent,clumps){
  if(!clumps.length)return;
@@ -329,6 +361,16 @@ function plantGrass(parent,clumps){
  const mesh=new THREE.Mesh(g,grassMaterial);mesh.userData.grass=true;parent.add(mesh);
  const patch={g,blades,stands,ink:new Float32Array(colors),original:new Float32Array(pos),settling:false,nextWindAt:0,focusX:Infinity,focusZ:Infinity};
  grassPatches.set(parent,patch);
+ if(record&&phase==='desert'){
+  patch.lastSeason=grassSeasonPeriod();
+  for(const stand of stands){
+   stand.season=patch.lastSeason;
+   const goal=fieldPlantSeason(stand.x,stand.z);
+   advanceSeasonAppearance(stand,goal,elapsed);
+   const growth=grassGrowth(goal),dry=(1-goal.leaf)*.78;
+   for(let n=0;n<9;n++)poseGrassBlade(patch,blades[stand.base/5+n],growth,0,0,goal.snow,dry);
+  }
+ }
  grassDetail(patch,hero?.position.x??0,hero?.position.z??0);
  if(cutStems.size)for(const b of blades)if(cutStems.has(stemKey(b.x,b.z))&&!grassRegrew(b))trimStem(patch,b,b.height*.26);
 }
@@ -361,44 +403,94 @@ function fieldPlantSeason(x,z,larch=false){
  const tree=treeLeafStage(x,z,date,larch);
  return {leaf,snow:winter.snow,ice:winter.ice,autumn:tree.color,buds:tree.buds,deciduous:tree.leaf,drop:tree.drop,stage:tree.stage};
 }
+// Conditions remain authoritative for footing and shelter. Rendered cover
+// catches up independently, and new geometry starts at the current conditions.
+function advanceSeasonAppearance(owner,target,now,duration=.75){
+ let state=owner.seasonAppearance;
+ if(!state){
+  if(!target)return false;
+  const keys=Object.keys(target).filter(key=>typeof target[key]==='number');
+  owner.seasonAppearance={keys,value:{...target},target,from:null,started:now};
+  return true;
+ }
+ if(target&&state.keys.some(key=>target[key]!==state.target[key])){
+  state.from={...state.value};state.target=target;state.started=now;
+ }
+ if(!state.from)return false;
+ const t=blendAt(now-state.started,0,duration);
+ for(const key of state.keys)state.value[key]=THREE.MathUtils.lerp(state.from[key],state.target[key],t);
+ if(t>=1)state.from=null;
+ return true;
+}
+function grassSeasonPeriod(){
+ return Math.floor(record.fieldMinutes/180)+'/'+iceRevision;
+}
+function grassGrowth(season){
+ return (.22+.78*season.leaf)*(1-.88*season.snow)*(1-.22*season.ice);
+}
+function poseGrassBlade(patch,blade,growth,bendX,bendZ,snow,dry){
+ const {g,original,ink}=patch,{base,height}=blade;
+ const droop=Math.min(height*.52,Math.hypot(bendX,bendZ)*.42),root=original[base*3+1];
+ for(let i=2;i<5;i++){
+  const j=(base+i)*3,f=i===4?1:.27;
+  g.attributes.position.setXYZ(base+i,original[j]+bendX*f*growth,
+   root+(original[j+1]-root-droop*f)*growth,original[j+2]+bendZ*f*growth);
+  if(snow!==undefined)g.attributes.color.setXYZ(base+i,ink[j]*(1-dry)+.33*dry+.22*snow*f,
+   ink[j+1]*(1-dry)+.24*dry+.22*snow*f,ink[j+2]*(1-dry)+.11*dry+.24*snow*f);
+ }
+}
 function brushGrass(dt,oldX,oldZ){
  if(!dt)return;
  const p=hero.position,dx=p.x-oldX,dz=p.z-oldZ,length=Math.hypot(dx,dz);
  const push=length>0&&length<1?.21/length:0;
+ const period=grassSeasonPeriod();
  let brush=0;
  for(const patch of grassPatches.values()){
   grassDetail(patch,p.x,p.z);
-  const {g,blades,original}=patch,center=g.boundingSphere.center;
+  const {g,blades}=patch,center=g.boundingSphere.center;
   const range=Math.hypot(p.x-center.x,p.z-center.z)-g.boundingSphere.radius;
-  if(!patch.settling&&range>67)continue;
+  const distant=!patch.settling&&range>67;
+  if(distant){
+   if(elapsed<(patch.nextSeasonAt??0)||(!patch.seasonSettling&&!patch.windActive&&patch.lastSeason===period))continue;
+   patch.nextSeasonAt=elapsed+.16;
+  }
   const updateWind=elapsed>=patch.nextWindAt;
+  const seasonSettling=patch.seasonSettling;
+  // Stationary reeds only need a pass on a wind, season or contact change.
+  if(!updateWind&&!patch.settling&&!seasonSettling&&patch.lastBrushX===p.x&&patch.lastBrushZ===p.z&&patch.lastSeason===period)continue;
+  patch.lastBrushX=p.x;patch.lastBrushZ=p.z;patch.lastSeason=period;
   let wind,force;
   if(updateWind){
    patch.nextWindAt=elapsed+.064;
-   wind=fieldWindAt(p.x+(center.x-p.x)*.42,p.z+(center.z-p.z)*.42);
+   patch.windActive=!distant;
+   wind=distant?{x:0,z:0,speed:0,gust:0}:fieldWindAt(p.x+(center.x-p.x)*.42,p.z+(center.z-p.z)*.42);
    force=blendAt(wind.speed+wind.gust,1,14);
   }
-  let dirty=false,inkDirty=false;
-  patch.settling=false;
+  let posStart=Infinity,posEnd=0,inkStart=Infinity,inkEnd=0;
+  patch.settling=false;patch.seasonSettling=false;
   for(const stand of patch.stands){
-   const distance=Math.hypot(stand.x-p.x,stand.z-p.z);
-   const nearby=distance<1.75||stand.settling;
+   const sx=stand.x-p.x,sz=stand.z-p.z,distanceSquared=sx*sx+sz*sz;
+   const nearby=distanceSquared<1.75*1.75||stand.settling;
    let windChanged=false;
    if(updateWind){
     const phase=elapsed*3.3-(stand.x*wind.x+stand.z*wind.z)*.8;
-    const press=.43*force*(1-blendAt(distance,28,63))*(.70+.30*Math.sin(phase));
+    const press=.43*force*(1-blendAt(Math.sqrt(distanceSquared),28,63))*(.70+.30*Math.sin(phase));
     const x=wind.x*press,z=wind.z*press;
     windChanged=Math.abs(x-(stand.windX??0))+Math.abs(z-(stand.windZ??0))>.001;
     if(windChanged){stand.windX=x;stand.windZ=z}
    }
-   const period=Math.floor(record.fieldMinutes/180)+'/'+iceRevision;
-   const changedSeason=distance<65&&stand.season!==period;
-   if(changedSeason){
+   let goal=null;
+   if(stand.season!==period){
     stand.season=period;
-    stand.cover=fieldPlantSeason(stand.x,stand.z);
+    goal=fieldPlantSeason(stand.x,stand.z);
    }
+   const changedSeason=advanceSeasonAppearance(stand,goal,elapsed);
+   if(stand.seasonAppearance?.from)patch.seasonSettling=true;
    if(!nearby&&!windChanged&&!changedSeason)continue;
    stand.settling=false;
+   const season=stand.seasonAppearance?.value;
+   const growth=season?grassGrowth(season):1;
+   const dry=changedSeason?(1-season.leaf)*.78:0;
    for(let n=0;n<9;n++){
     const b=blades[stand.base/5+n];
     if(b.cut&&(!changedSeason||!grassRegrew(b)))continue;
@@ -420,27 +512,14 @@ function brushGrass(dt,oldX,oldZ){
     }
     if(!moved&&!windChanged&&!changedSeason)continue;
     const bendX=b.bx+(stand.windX??0)*b.height,bendZ=b.bz+(stand.windZ??0)*b.height;
-    const bend=Math.hypot(bendX,bendZ);
-    for(let i=2;i<5;i++){
-     const j=(b.base+i)*3,f=i===4?1:.27;
-     const root=original[b.base*3+1],season=stand.cover;
-     const growth=season?(.22+.78*season.leaf)*(1-.88*season.snow)*(1-.22*season.ice):1;
-     g.attributes.position.setXYZ(b.base+i,original[j]+bendX*f*growth,
-      root+(original[j+1]-root-Math.min(b.height*.52,bend*.42)*f)*growth,original[j+2]+bendZ*f*growth);
-     if(changedSeason){
-      const {leaf,snow}=season,ink=g.attributes.color;
-      const dry=(1-leaf)*.78;
-      ink.setXYZ(b.base+i,patch.ink[j]*(1-dry)+.33*dry+.22*snow*f,
-       patch.ink[j+1]*(1-dry)+.24*dry+.22*snow*f,
-       patch.ink[j+2]*(1-dry)+.11*dry+.24*snow*f);
-      inkDirty=true;
-     }
-    }
-    dirty=true;
+    poseGrassBlade(patch,b,growth,bendX,bendZ,changedSeason?season.snow:undefined,dry);
+    const start=(b.base+2)*3,end=(b.base+5)*3;
+    posStart=Math.min(posStart,start);posEnd=end;
+    if(changedSeason){inkStart=Math.min(inkStart,start);inkEnd=end}
    }
   }
-  if(dirty)g.attributes.position.needsUpdate=true;
-  if(inkDirty)g.attributes.color.needsUpdate=true;
+  if(posEnd)uploadGrassRange(g.attributes.position,posStart,posEnd);
+  if(inkEnd)uploadGrassRange(g.attributes.color,inkStart,inkEnd);
  }
  if(length>.004&&length<1&&brush>.23&&elapsed>=nextRustle){
   if(!playTraversalCue('reedBrush',.35+brush*.55))noise(.065,.012+brush*.018);

@@ -1,6 +1,106 @@
 // Provinces meet along the terrain lattice. Their edges taper to common ground.
 const provinceSpan=192;
 function provinceAt(n){return Math.floor(n/provinceSpan+.5)}
+const frontierRecipes={
+ water:{name:'Water margins',channel:1.65,wet:.17,cut:.64,habitat:-.10,plants:.10,
+  weather:{name:'lingering drizzle',arrival:.04,departure:.13,mist:.16}},
+ ridge:{name:'Dry divides',channel:-.78,wet:-.13,cut:-.63,habitat:.10,plants:-.07,
+  weather:{name:'quick clearing',arrival:-.09,departure:-.13,mist:-.13}},
+ grove:{name:'Sheltered groves',channel:.35,wet:.07,cut:.32,habitat:-.08,plants:.16,
+  weather:{name:'morning fog',arrival:.06,departure:.07,mist:.23}},
+ cold:{name:'Cold shoulders',channel:0,wet:0,cut:0,habitat:.06,plants:-.08,temperature:-2.4,
+  weather:{name:'low shoulder cloud',arrival:.02,departure:.03,mist:.07}}
+};
+function frontierRecipeAt(x,z){
+ return record.terrain?.recipes?.[provinceAt(x)+','+provinceAt(z)]??null;
+}
+function frontierProvinceFade(x,z){
+ const a=provinceAt(x),b=provinceAt(z);
+ return blendAt(provinceSpan*.5-Math.max(Math.abs(x-a*provinceSpan),Math.abs(z-b*provinceSpan)),0,32);
+}
+function frontierRecipeFade(x,z,recipe=frontierRecipeAt(x,z)){
+ if(recipe?.patch){
+  const {x:cx,z:cz}=recipe.patch;
+  return 1-blendAt(Math.hypot(x-cx,z-cz),10,43);
+ }
+ return frontierProvinceFade(x,z);
+}
+function frontierHabitatBias(x,z){
+ const rule=record.terrain?.habitatRules?.[provinceAt(x)+','+provinceAt(z)]??0;
+ const recipe=frontierRecipeAt(x,z),profile=frontierRecipes[recipe?.id];
+ return (rule?rule*.07*frontierProvinceFade(x,z):0)+
+  (profile?profile.habitat*frontierRecipeFade(x,z,recipe):0);
+}
+const frontierRecipeKinds=Object.keys(frontierRecipes);
+function frontierRecipeSites(a,b){
+ const fits={};
+ // Probe land already defined by the base climate and drainage. Sampling the
+ // inner square also keeps every fitted patch inside its committed province.
+ for(const dx of [-45,0,45])for(const dz of [-45,0,45]){
+  const x=a*provinceSpan+dx,z=b*provinceSpan+dz;
+  const plot=frontierLand(x,z);
+  if(!plot||plot.first<.68||frontierWeight(plot,'tidal')>.21)continue;
+  const land=frontierLandformAt(x,z,plot);
+  if(!land)continue;
+  const {kind,cold}=plot.primary;
+  const {wetness,exposed,swale}=frontierTerrainFacts(x,z,plot,land);
+  const wooded=kind==='canopy'||kind==='frostwood'||newFrontierBiomes[kind]?.wooded;
+  const stable=1-blendAt(land.slope,.08,.22);
+  const options={
+   water:blendAt(wetness,.52,.76)*blendAt(swale,.37,.77)*stable,
+   ridge:blendAt(land.height,4.4,9.5)*blendAt(exposed,.43,.72)*(1-blendAt(wetness,.44,.68)),
+   grove:wooded?blendAt(wetness,.38,.61)*(1-blendAt(exposed,.40,.70))*stable:0,
+   cold:blendAt(cold,.52,.70)*blendAt(land.height,4.2,8.8)*blendAt(exposed,.31,.58)*
+    (1-blendAt(land.slope,.12,.26))
+  };
+  for(const [id,fit] of Object.entries(options)){
+   if(fit>.16&&fit>(fits[id]?.fit??0))fits[id]={x,z,fit};
+  }
+ }
+ return fits;
+}
+function chooseFrontierRecipe(a,b,beat){
+ const trail=record.terrain?.exploration;
+ if(!trail||beat==='recover'||!frontierRecipeKinds.some(id=>trail[id]>.1))return null;
+ const fits=frontierRecipeSites(a,b);
+ const choices=frontierRecipeKinds.filter(id=>fits[id]&&trail[id]>.1).map(id=>{
+  const evidence=Math.min(8,trail[id]);
+  return {id,evidence,rate:evidence*.60*fits[id].fit};
+ });
+ const ordinary=beat==='listen'?9:7,total=ordinary+choices.reduce((sum,{rate})=>sum+rate,0);
+ let roll=tileNoise(a,b,8971)*total-ordinary;
+ if(roll<0)return null;
+ for(const {id,evidence,rate} of choices){
+  roll-=rate;
+  if(roll<0){
+   const {x,z}=fits[id];
+   return {id,evidence:Math.round(evidence*10)/10,patch:{x,z}};
+  }
+ }
+ return null;
+}
+function observeFrontierExploration(d,step){
+ if(!step||step>=1||d.rest>0||ferry?.passenger)return;
+ d.recipeTravel=(d.recipeTravel??0)+step;
+ if(d.recipeTravel<12)return;
+ d.recipeTravel=0;
+ const {x,z}=hero.position;
+ if(protectedGround(x,z))return;
+ const key=Math.floor(x/12)+','+Math.floor(z/12);
+ const recent=d.recipeCells??=[];
+ if(recent.includes(key))return;
+ recent.push(key);if(recent.length>32)recent.shift();
+ const ground=sandHeight(x,z),biome=groundBiome(x,z);
+ const water=[[0,0],[-4,0],[4,0],[0,-4],[0,4]].some(([dx,dz])=>fieldWaterDepthAt(x+dx,z+dz)>.055);
+ const near=[sandHeight(x-10,z),sandHeight(x+10,z),sandHeight(x,z-10),sandHeight(x,z+10)];
+ const low=Math.min(...near),high=Math.max(...near);
+ const ridge=!water&&high-low>1.4&&ground>low+(high-low)*.78;
+ const grove=biome==='wood'||biome==='canopy'||biome==='frostwood'||biome==='orchard'||newFrontierBiomes[biome]?.wooded;
+ const cold=ridge&&(frontierLand(x,z)?.primary.cold??0)>.55;
+ const trail=record.terrain.exploration??={water:0,ridge:0,grove:0,cold:0};
+ for(const [id,seen] of [['water',water],['ridge',ridge],['grove',grove],['cold',cold]])
+  trail[id]=Math.min(8,(trail[id]||0)*.87+(seen?1:0));
+}
 // Signed weight keeps the two outer climates mutually exclusive. The survey basin,
  // reed passage, lake and first chalk shelf lie inside the untouched survey corridor.
 function frontierMix(x,z){
@@ -87,22 +187,51 @@ function ridgeClearing(r,x,z){
 function rootRidgeAt(x,z){return record.terrain?.ridges?.[provinceAt(x)+','+provinceAt(z)]}
 function prepareTerrainFrontier(i,j){
  const journal=record.terrain??={provinces:{},habits:{}};
+ const newPools=[];
  let changed=false;
  for(let a=provinceAt((i-2.5)*tileSize);a<=provinceAt((i+2.5)*tileSize);a++)
  for(let b=provinceAt((j-2.5)*tileSize);b<=provinceAt((j+2.5)*tileSize);b++){
   const key=a+','+b;if(Object.hasOwn(journal.provinces,key))continue;
-  const bias=journal.habits[groundBiome(a*provinceSpan,b*provinceSpan)]||0;
+  const biome=groundBiome(a*provinceSpan,b*provinceSpan);
+  const bias=journal.habits[biome]||0;
   const roll=tileNoise(a,b,891);
   const beat=conductor?.memory===record.director?conductor?.beat:'roam';
   // Even a strong habit leaves room for a plain stretch or the contrary landform.
   const quiet=beat==='recover'?.64:beat==='listen'?.44:.33;
   const chanceOfHigh=.5+.23*Math.tanh(bias/4);
   journal.provinces[key]=roll<quiet?0:roll<quiet+(1-quiet)*chanceOfHigh?1:-1;
-  if((journal.towerLooks||0)>=2&&groundBiome(a*provinceSpan,b*provinceSpan)==='wood'&&beat!=='recover'&&tileNoise(a,b,1111)<.38+.035*Math.min(8,journal.towerLooks)){
+  if(frontierCatalog[biome]){
+   const kind=geologicPoolType(biome,frontierLandformAt(a*provinceSpan,b*provinceSpan));
+   let natural=false;
+   if(kind&&tileNoise(a,b,8988)<basinWaterTypes[kind].chance){newPools.push({a,b,kind});natural=true}
+   else if(!kind&&biome==='bog'&&tileNoise(a,b,8988)<.75){newPools.push({a,b,bog:true});natural=true}
+   // Commit the small accent bias with the province. Revisiting it during a
+   // different director beat must not reroll features or their collision.
+   const relief=beat==='recover'?-.12:beat==='listen'?-.04:0;
+   const accent=Math.round(100*(relief+.10*Math.tanh(bias/6)))/100;
+   if(accent)(journal.habitatAccents??={})[key]=accent;
+   // Influence only the contest between habitats already supported by the land.
+   // Commit before any neighboring tiles stream into view.
+   const rule=beat==='recover'?0:bias>1.35?1:bias< -1.35||beat==='listen'?-1:0;
+   if(rule)(journal.habitatRules??={})[key]=rule;
+   const recipe=chooseFrontierRecipe(a,b,beat);
+   if(recipe){
+    (journal.recipes??={})[key]=recipe;
+    if((recipe.id==='water'||recipe.id==='grove')&&biome!=='tidal'&&!natural)newPools.push({a,b,recipe});
+   }
+  }
+  if((journal.towerLooks||0)>=2&&biome==='wood'&&beat!=='recover'&&tileNoise(a,b,1111)<.38+.035*Math.min(8,journal.towerLooks)){
    const ridge=planRootRidge(a,b);
    if(ridge){(journal.ridges??={})[key]=ridge;journal.provinces[key]=2}
   }
   changed=true;
+ }
+ for(const {a,b,recipe,bog,kind} of newPools){
+  const pool=kind?planGeologicPool(a,b,kind):planFrontierPool(a,b,bog,recipe);
+  if(pool){
+   if(recipe)recipe.pool=pool;
+   else (journal.naturalPools??={})[a+','+b]=pool;
+  }
  }
  if(changed)saveBasin();
 }

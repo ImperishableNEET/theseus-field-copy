@@ -3,6 +3,8 @@ let intakeShore, intakeVisit;
 
 function openIntakePhoto(){
  if(overlay)return;
+ fieldNote('paper/intake',{kind:'Photograph',title:'Under the ferry shelter',
+  text:'A print left at the shelter. The water was low when this was taken.',image:'intake'});
  keys.clear(); overlay='intake-photo'; $('hint').hidden=true;
 }
 function putAwayPhoto(){
@@ -53,7 +55,7 @@ function enterIntake(side){
  }
  if(side!=='shaft')rememberIntakeDoor(side);
  prepareLakeShaft();
- intakeVisit={outside:parkOutdoorWorld('intake','Intake chamber',0x28302b)};
+ intakeVisit={entrySide:side,outside:parkOutdoorWorld('intake','Intake chamber',0x28302b)};
  lights(0xbac9c2,1.35);
  // Near wall is cut away for the fixed gallery camera. The high mineral stripe
  // continues across the exposed masonry after the level drops.
@@ -139,6 +141,9 @@ function leaveIntake(side){
   const outside=intakeVisit.outside;intakeVisit=null;resumeOutdoorWorld(outside,lakeShaftExit());return;
  }
  rememberIntakeDoor(side);
+ const from=intakeVisit.entrySide;
+ if(from!==side&&from!=='shaft')
+  noteFieldRoute('intake','Intake chamber',from==='intake','Walked between the headwall and relief outlet.');
  const outside=intakeVisit.outside,door=intakeShore[side];
  const house=lakeside.house.getWorldPosition(new THREE.Vector3());
  const yaw=side==='outlet'?Math.atan2(door.x-house.x,door.z-house.z):door.yaw;

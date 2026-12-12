@@ -145,6 +145,10 @@
    const age=this.clock-r.time;
    return r.base/((1+r.uses)*(1+age/(16*2**r.decay)));
   }
+  ferryRideFrom(place) {
+   const destination=places.indexOf(place==='landing'?'jetty':'landing');
+   return this.records.findLast(r=>r.category===events.ride[0]&&r.place===destination);
+  }
   eligible(place,kind) {
    const blocked=reason=>({choices:[],reason});
    if(place!=='wood'||kind!=='wait')return blocked('Requires a wait at the wood latch');

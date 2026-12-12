@@ -1,6 +1,6 @@
 // Crossing the tomb changes location within the same walkable world.
 const cryptMouth={x:-17,z:-64.3};
-const sandColor=new THREE.Color(0xc7a075), peatColor=new THREE.Color(0x62775e), chalkColor=new THREE.Color(0xb1aeac);
+const sandColor=new THREE.Color(0xcda36e), peatColor=new THREE.Color(0x557653), chalkColor=new THREE.Color(0xb9b3a6);
 const daylight=[0xceb699,0x94afad,0xb5aabc].map(n=>new THREE.Color(n));
 const moonlight=[0x434c66,0x344e59,0x524b63].map(n=>new THREE.Color(n));
 let waterMaterial;
@@ -30,11 +30,18 @@ const copperTint=new THREE.Color(0xb2765a),frostTint=new THREE.Color(0x91aeb0);
 const frontierSky=[0xb19b92,0xa7afb0,0x544658,0x425162].map(v=>new THREE.Color(v));
 const uplandSky=[0xc9a697,0xadc0c5,0x5a4557,0x445b6f].map(v=>new THREE.Color(v));
 const districtNames={copper:'The Copper Ribs',frost:'The Rime Downs',basalt:'The Cinder Steps',orchard:'The Glass Orchard',chalk:'The chalk choir',wood:'The drowned wood'};
-function district(x,z){const kind=groundBiome(x,z);return frontierCatalog[kind]?.name??districtNames[kind]??null}
+function district(x,z){
+ const kind=groundBiome(x,z);
+ if(frontierCatalog[kind]){
+  const habitat=frontierHabitatAt(x,z);
+  return habitat?.cover>.49?frontierHabitats[habitat.habitat].name:frontierCatalog[kind].name;
+ }
+ return districtNames[kind]??null;
+}
 function updateHorizon(p){
- const dx=peak.x-p.x,dz=peak.z-p.z,d=Math.hypot(dx,dz),ratio=Math.min(1,103/Math.max(1,d));
- towerBody.position.set(p.x+dx*ratio,0,p.z+dz*ratio);
- towerBody.scale.setScalar(Math.max(.36,ratio));
+ // Keep the landmark at world depth so intervening ground can cover it.
+ towerBody.position.x=peak.x;
+ towerBody.position.z=peak.z;
  const tile=loadedTiles.get(tileX+','+tileZ),s=tile?.site;
  if(s?.kind===0&&record.survey[s.id]?.bearingShift){
   const mark=tile.parts.mark,fade=1-blendAt(Math.hypot(p.x-s.x,p.z-s.z),19,27);
@@ -123,7 +130,8 @@ function rimeLeafGeometry(){
   return leaf;
  });
 }
-function dressRegion(i,j,root,bodies){
+function dressRegion(tile){
+ const {i,j,root,bodies}=tile;
  const grass=[],origin=reedGate(), batches=new Map(), transform=new THREE.Object3D();
  function add(key,geometry,tint,x,y,z,w,h,d,yaw=0,tilt=0,tree=null){
  let batch=batches.get(key);
@@ -162,11 +170,17 @@ function dressRegion(i,j,root,bodies){
    for(let k=0;k<2+Math.floor(3*shape);k++){
     const fx=x+k*2.1*Math.cos(yaw),fz=z-k*2.1*Math.sin(yaw);
     if(!openGround(fx,fz))continue;
-    const h=(2.0+r*4.1)*(.58+.42*Math.sin(1+k*.78+shape)),base=sandHeight(fx,fz);
-    const reach=.95+shape*.65,depth=.36+r*.52;
-    add('copper-fin',boulder,0xb87a59,fx,base+h*.37,fz,reach,h*.60,depth,yaw,(shape-.45)*.42);
+    const base=sandHeight(fx,fz),reach=.95+shape*.65,depth=.36+r*.52,tilt=(shape-.45)*.42;
+    const raw=(2.0+r*4.1)*(.58+.42*Math.sin(1+k*.78+shape));
+    const rise=h=>h*.37+.851*Math.hypot(h*.60*Math.cos(tilt),reach*Math.sin(tilt));
+    const approach=Math.abs(sandHeight(fx+Math.sin(yaw)*1.25,fz+Math.cos(yaw)*1.25)-
+     sandHeight(fx-Math.sin(yaw)*1.25,fz-Math.cos(yaw)*1.25));
+    const challenge=k===0&&depth<.65&&approach<.20?tileNoise(i,j,salt+430):1;
+    const desired=horseReadableObstacleHeight(rise(raw),challenge);
+    const h=raw*desired/rise(raw),top=base+rise(h);
+    add('copper-fin',boulder,0xb87a59,fx,base+h*.37,fz,reach,h*.60,depth,yaw,tilt);
     add('copper-seam',boulder,0x63464c,fx,base+h*.32,fz,reach*.97,.20,depth*1.04,yaw);
-     bodies.push(solid(fx,fz,reach*1.5,depth*1.5,yaw));
+    bodies.push(solid(fx,fz,reach*1.5,depth*1.5,yaw,top-base<horseHurdleLimit?top:undefined));
    }
   }else if(upland<0){
    if(n%5===0){
@@ -209,7 +223,7 @@ function dressRegion(i,j,root,bodies){
     if(!streamClear(tx,tz)||landmark&&Math.hypot(tx-landmark.x,tz-landmark.z)<9)continue;
     const base=sandHeight(tx,tz),h=2.1+r*1.8+.43*Math.sin(k+a);
     add('pearwood',cube,0x94887a,tx,base+h*.46,tz,.42,h,.45,a,.09);
-    bodies.push(solid(tx,tz,.60,.60));
+    bodies.push(registerPassageBody(tile,solid(tx,tz,.60,.60),true));
     (root.userData.leafTrees??=[]).push({x:tx,z:tz,h:h*1.2});
     for(const side of [-1,1]){
      const reach=.71+.36*Math.cos(k+side);
@@ -229,16 +243,19 @@ function dressRegion(i,j,root,bodies){
  // Leave an open channel aligned with the tower when the player emerges.
  const dx=x-origin.x,dz=z-origin.z,along=dx*sightX+dz*sightZ;
  if(along>0&&along<138&&Math.abs(dx*sightZ-dz*sightX)<6+along*.047)continue;
- bodies.push(solid(x,z,.57,.54));
+ bodies.push(registerPassageBody(tile,solid(x,z,.57,.54),true));
  const h=4+5*r;add('wetwood',wetwoodGeometry(),0xffffff,x,y,z,(2.1+r)*(.90+.17*Math.cos(a)),h*1.14,(1.9+r)*(.93+.15*Math.sin(a)),a);
  }else grass.push({x,z,h:1+r*.55});
  }else if(v>653+r*35&&n%3===0){
  // Low bedding shelves alternate with standing chalk stacks across a whole slope.
  if(climateNoise(x/97,z/97,1161)>.55){
-  const extent=2.4+2*r,height=.75+shape*1.1,yaw=.34+shape*.28;
+  const extent=2.4+2*r,yaw=.34+shape*.28;
+  const cap=.32*.851,raw=.75+shape*1.1;
+  const height=(horseReadableObstacleHeight(raw*.76+cap)-cap)/.76;
   add('chalk-bed',boulder,0xb7b3aa,x,y+height*.3,z,extent,height,.92+r,yaw);
   add('chalk-cap',boulder,0xe0d9bc,x+.20,y+height*.76,z,extent*.91,.32,.96+r,yaw);
-  bodies.push(solid(x,z,extent*1.55,1.37+r,yaw));continue;
+  const top=y+height*.76+.32*.851;
+  bodies.push(solid(x,z,extent*1.55,1.37+r,yaw,top-y<horseHurdleLimit?top:undefined));continue;
  }
  bodies.push(solid(x,z,1.65+r,1.4+r));
  const h=2+r*9;
@@ -277,7 +294,10 @@ function dressRegion(i,j,root,bodies){
  plantGrass(root,grass);
  for(const [key,b] of batches){
  const matKey='region-'+key;if(!materials.has(matKey))materials.set(matKey,key==='wetwood'?wetwoodMaterial():new THREE.MeshLambertMaterial({color:b.tint,flatShading:true,vertexColors:!!b.geometry.attributes.color,side:key==='rime-sedge'?THREE.DoubleSide:THREE.FrontSide}));
- const mesh=new THREE.InstancedMesh(b.geometry,materials.get(matKey),b.instances.length);b.instances.forEach((m,n)=>mesh.setMatrixAt(n,m));root.add(mesh);
+ const mesh=new THREE.InstancedMesh(b.geometry,materials.get(matKey),b.instances.length);b.instances.forEach((m,n)=>mesh.setMatrixAt(n,m));
+ // Keep bark tracing the terrain. Discrete plants and stones can dissolve with distance.
+ if(key!=='root-bark')mesh.userData.sceneryFade=true;
+ root.add(mesh);
  if(b.trees)(root.userData.seasonTrees??=[]).push({mesh,trees:b.trees,matrices:b.instances});
  }
  // Sample a continuous flood level at shared tile edges; dry margins sink below ground.
@@ -316,13 +336,20 @@ function dressRegion(i,j,root,bodies){
 const pearSeasonMatrix=new THREE.Matrix4(),pearSeasonScale=new THREE.Matrix4(),pearSeasonInk=new THREE.Color();
 function tickPearSeason(tile){
  const batches=tile.root.userData.seasonTrees;
- if(!batches)return;
+ if(!batches||elapsed<(tile.nextPearAppearance??0))return;
  const date=fieldDateAt(record.fieldMinutes);
- if(tile.pearDay===date.day)return;
+ if(tile.pearDay===date.day&&!tile.pearAnimating)return;
+ const refresh=tile.pearDay!==date.day;
  tile.pearDay=date.day;
+ tile.nextPearAppearance=elapsed+.07;
+ tile.pearAnimating=false;
  for(const {mesh,trees,matrices} of batches){
+  let changed=false;
   for(let i=0;i<trees.length;i++){
-   const tree=trees[i],stage=treeLeafStage(tree.x,tree.z,date);
+   const tree=trees[i],target=refresh?treeLeafStage(tree.x,tree.z,date):null;
+   if(!advanceSeasonAppearance(tree,target,elapsed))continue;
+   tile.pearAnimating||=Boolean(tree.seasonAppearance.from);changed=true;
+   const stage=tree.seasonAppearance.value;
    const width=Math.max(.001,tree.bud?stage.buds:.08+.92*stage.leaf);
    pearSeasonMatrix.copy(matrices[i]).multiply(pearSeasonScale.makeScale(width,width,width));
    mesh.setMatrixAt(i,pearSeasonMatrix);
@@ -330,6 +357,6 @@ function tickPearSeason(tile){
    pearSeasonInk.setRGB(1+.49*autumn,1-.38*autumn,1-.72*autumn);
    mesh.setColorAt(i,pearSeasonInk);
   }
-  mesh.instanceMatrix.needsUpdate=mesh.instanceColor.needsUpdate=true;
+  if(changed)mesh.instanceMatrix.needsUpdate=mesh.instanceColor.needsUpdate=true;
  }
 }

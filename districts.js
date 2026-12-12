@@ -1,5 +1,61 @@
 'use strict';
 
+function initWorkedFords(){
+ const terrain=record.terrain;
+ if(!terrain.foundationVersion){
+  const surveyed=Object.keys(terrain.provinces);
+  if(surveyed.length)terrain.legacyFoundations=Object.fromEntries(surveyed.map(key=>[key,1]));
+  terrain.foundationVersion=1;
+ }
+ if(record.workedFordVersion)return;
+ record.legacyWorkedFords=Object.keys(record.survey??{}).filter(id=>/^[^/]+\/-?\d+\/-?\d+$/.test(id));
+ record.workedFordVersion=1;
+}
+function legacyFoundation(x,z){
+ return !!record.terrain?.legacyFoundations?.[provinceAt(x)+','+provinceAt(z)];
+}
+
+// A permanent structure must stay grounded through ordinary high water.
+// Use authored water geometry and unchanging high-water limits, so arriving
+// in a drought or building a neighboring tile first cannot change the lot.
+function foundationDryAt(x,z,ground,routes){
+ const pool=frontierPoolAt(x,z);
+ if(pool&&frontierPoolRadius(pool,x,z)<13&&ground<=(pool.spill??pool.level)+.08)return false;
+ const stream=groundWeir(x,z,routes);
+ if(stream&&stream.r<=stream.halfWidth+1.25)return false;
+ if(ground>.31)return true;
+ const tide=frontierTideCoverage(x,z,frontierLand(x,z),routes);
+ return tide<=.30||ground>THREE.MathUtils.lerp(-1.8,.222,blendAt(tide,.30,.64))+.08;
+}
+
+function fordHouseFits(q,yaw,terrace,gate){
+ const cs=Math.cos(yaw),sn=Math.sin(yaw);
+ let low=Infinity,high=-Infinity;
+ // Test the walls, center and both sides of the door approach.
+ for(const dz of [-1.65,0,1.65,3.15])for(const dx of [-1.95,0,1.95]){
+  const x=q.x+dx*cs+dz*sn,z=q.z-dx*sn+dz*cs;
+  if(lakeDistance(x,z)<1.5||settlementReserve(x,z)||quarryBed(x,z)||freightGroundWeight(x,z)>.20)return false;
+  const ground=lampBankHeight({x,z},gate);
+  low=Math.min(low,ground);high=Math.max(high,ground);
+  if(high-low>1.8||Math.abs(terrace-ground)>1.55)return false;
+  const routes=tileWeirRoutes(Math.floor(x/tileSize+.5),Math.floor(z/tileSize+.5));
+  if(!foundationDryAt(x,z,ground,routes))return false;
+ }
+ return true;
+}
+
+function workedFord(site){
+ if(record.legacyWorkedFords?.includes(site.id))return true;
+ const [,i,j]=site.id.split('/').map(Number);
+ const col=Math.floor(i/2)*2,row=Math.floor(j/2)*2,rank=tileNoise(i,j,59021);
+ if(rank>.43)return false;
+ for(let x=col;x<col+2;x++)for(let z=row;z<row+2;z++){
+  const other=remoteSite(x,z);
+  if((other?.kind===8||other?.kind===13)&&other.id!==site.id&&tileNoise(x,z,59021)<rank)return false;
+ }
+ return true;
+}
+
 // A district follows the original wagon ruts. Build the plan before dressing
 // any tile so a road crossing a tile boundary clears both sides of the seam.
 function fordPlan(route){
@@ -11,7 +67,7 @@ function fordPlan(route){
  const at=(x,z)=>({x:p.x+x*cs+z*sn,z:p.z-x*sn+z*cs});
  const along=(x,z)=>(x-p.x)*cs-(z-p.z)*sn;
  const offset=(x,z,u)=>(x-p.x)*sn+(z-p.z)*cs-line(u);
- const plan=route.plan={p,at,line,along,offset,lots:[]};
+ const plan=route.plan={p,at,line,along,offset,lots:[],worked:workedFord(site)};
  const biome=groundBiome(p.x,p.z);
  const region=tileNoise(provinceAt(p.x),provinceAt(p.z),8712);
  plan.style=['sand','copper'].includes(biome)?'clay':['wood','orchard'].includes(biome)?'timber':'lime';
@@ -26,7 +82,10 @@ function fordPlan(route){
  // A matching pair of notched lintels locates the replacement cart shed.
  // One survives as a fallen beam against the old wall.
  plan.rebuilt=moved;
+ const legacy=legacyFoundation(site.x,site.z)||legacyFoundation(p.x,p.z);
+ const gate=reedGate();
  const lot=(x,z,yaw,ruined,replacement=false)=>{
+  if(!plan.worked)return;
   const q=at(x,z);
   if(lakeDistance(q.x,q.z)<1.5||Math.hypot(q.x,q.z)<148)return;
   const other=remoteSite(Math.floor(q.x/tileSize+.5),Math.floor(q.z/tileSize+.5));
@@ -34,7 +93,9 @@ function fordPlan(route){
   const d=(q.z-site.z)*route.direction;
   const bed=weirPoint(route,d);
   if(Math.abs(q.x-bed.x)*Math.abs(Math.cos(bed.yaw))<bed.halfWidth+3.6)return;
-  plan.lots.push({...q,yaw:p.yaw+yaw,ruined,replacement});
+  const facing=p.yaw+yaw;
+  if(!legacy&&!fordHouseFits(q,facing,x<0?plan.west:plan.east,gate))return;
+  plan.lots.push({...q,yaw:facing,ruined,replacement});
  };
  for(const side of [high,-high]){
   const x=side*14,turn=side===high?1:-1;
@@ -42,6 +103,10 @@ function fordPlan(route){
   if(side!==high)continue;
   const y=line(side*20);
   if(moved||region>.56)lot(x+side*6,y,-side*Math.PI/2,false,moved);
+ }
+ if(!legacy&&!plan.lots.some(q=>!q.ruined)){
+  plan.worked=false;
+  plan.lots.length=0;
  }
  return plan;
 }
@@ -54,9 +119,10 @@ function fordGround(routes,x,z,ground){
   if(fromSill<6){
    const water=weirPoint(route,flowDistance);
    const lateral=Math.abs(x-water.x)*Math.abs(Math.cos(water.yaw));
-   const influence=(1-blendAt(fromSill,1.9,6))*(1-blendAt(lateral,water.halfWidth,water.halfWidth+3));
-   // A low shelf under the stepping stones clears in ordinary water.
-   ground=THREE.MathUtils.lerp(ground,water.y+.095,influence);
+   const bypass=route.tributary?.92*blendAt(lateral,water.halfWidth*.26,water.halfWidth*.62):0;
+   const influence=(1-blendAt(fromSill,1.9,6))*(1-blendAt(lateral,water.halfWidth,water.halfWidth+3))*(1-bypass);
+   // The ford bed stays submerged while individual stone crowns show.
+   ground=THREE.MathUtils.lerp(ground,water.y-.105,influence);
   }
   if(Math.abs(flowDistance-route.crossing)>29)continue;
   const plan=fordPlan(route),u=plan.along(x,z),r=Math.abs(u);
@@ -78,6 +144,7 @@ function fordGround(routes,x,z,ground){
     ground=THREE.MathUtils.lerp(ground,terrace,(1-blendAt(ds,15,49))*blendAt(side,water.halfWidth+1,water.halfWidth+4));
   }
  }
+ for(const route of routes)ground-=fordWashoutCut(fordWashout(route),x,z);
  return ground;
 }
 function districtReserve(routes,x,z){
@@ -105,6 +172,7 @@ function buildFordDistrict(t,route){
  const bank=group(0,0,0,t.root);
  const district={bank,p,route};
  (t.districts??=[]).push(district);
+ if(route.plan.worked)buildWatershedBridge(t,district);
  buildWatershedTrails(t,district);
  for(const [i,q] of lots.entries()){
   const c=Math.cos(q.yaw),s=Math.sin(q.yaw);
@@ -119,6 +187,9 @@ function buildFordDistrict(t,route){
    box(0,0,0,3.12,.22,.21,0x553126,beam);
    for(const x of [-1.14,-.89,.89,1.14])box(x,0,.11,.125,.21,.032,0xe1b26c,beam);
   }
+  // The static house includes the optional repair beam and its sloping-bank foundation.
+  house.userData.fieldSceneryBox=new THREE.Box3(
+   new THREE.Vector3(-3,-Math.max(depth+.15,.4),-3),new THREE.Vector3(3,4.25,3));
   if(q.ruined){
    for(const [x,z,w,d] of [[0,-1.37,3.6,.26],[-1.66,-.05,.28,2.64],[1.66,-.05,.28,2.64],[-1.16,1.37,1.28,.26]]){
     const p=passagePoint(house,x,z);t.bodies.push(solid(p.x,p.z,w,d,q.yaw));
@@ -134,19 +205,62 @@ function buildFordDistrict(t,route){
    registerFieldBuilding(house,{id:'ford-house/'+route.site.id+'/'+i,role,front:1.54,doorX:.56,river:{i:ri,j:rj}},t);
   }
  }
- // Dressed stones mark the ford at both banks. The lowest band disappears in spate.
+ // The middle bands share the fixed datum at the center of the ford.
  for(const marker of watershedFordMarkers(route).slice(2)){
-  const q=at(marker.x,marker.z),h=weirPoint(route,(q.z-route.site.z)*route.direction).y;
-  const post=group(q.x,h,q.z,bank);
+  const q=at(marker.x,marker.z),post=group(q.x,p.y,q.z,bank);
   post.rotation.y=p.yaw;
   box(0,-.06,0,.17,1.55,.17,0x554333,post);
-  for(const y of [-.11,.11,.33])box(0,y,0,.19,.055,.19,0xe0c99b,post);
+  for(const y of [-.22,0,.22])box(0,y,0,y===0?.24:.19,.045,y===0?.24:.19,0xe0c99b,post);
   t.bodies.push(solid(q.x,q.z,marker.width,marker.depth,p.yaw));
  }
- buildWatershedResidents(t,district);
- buildWatershedCart(district);
- buildWatershedNotice(t,district);
- syncFordReturn(t,district);
+ buildFordSurveyStands(t,district);
+ if(route.plan.worked){
+  buildWatershedResidents(t,district);
+  buildWatershedCart(district);
+  if(district.cart)buildWatershedNotice(t,district);
+  syncFordReturn(t,district);
+ }
+}
+function buildFordSurveyStands(tile,district){
+ const {route,p,bank}=district,{at,line,lots}=route.plan;
+ const near=at(-10,line(-10)),far=at(10,line(10));
+ const eastWest=Math.abs(far.x-near.x)>=Math.abs(far.z-near.z);
+ const first=eastWest?(near.x<far.x?'West':'East'):(near.z<far.z?'North':'South');
+ const second=eastWest?(first==='West'?'East':'West'):(first==='North'?'South':'North');
+ for(const [side,name] of [[-1,first],[1,second]]){
+  let best=null;
+  for(const distance of [9.8,11.6,8.6,13.2,15.3,17.4])for(const shoulder of [2.3,-2.3]){
+   const u=side*distance,center=line(u);
+   const q=at(u,center+shoulder),foot=at(u,center+shoulder*.52),road=at(u,center);
+   if(lots.some(lot=>Math.hypot(q.x-lot.x,q.z-lot.z)<2.85||Math.hypot(foot.x-lot.x,foot.z-lot.z)<2.6))continue;
+   const y=sandHeight(q.x,q.z),stand=sandHeight(foot.x,foot.z);
+   const dry=(point,height)=>foundationDryAt(point.x,point.z,height,
+    tileWeirRoutes(Math.floor(point.x/tileSize+.5),Math.floor(point.z/tileSize+.5)));
+   if(!dry(q,y)||!dry(foot,stand)||!dry(road,sandHeight(road.x,road.z)))continue;
+   const candidate={q,y,foot,score:Math.min(1,stand-p.y)-Math.abs(y-stand)*.6-(distance-9.8)**2*.015};
+   if(!best||candidate.score>best.score)best=candidate;
+  }
+  if(!best)continue;
+  const {q,y,foot}=best,stone=group(q.x,y,q.z,bank);
+  stone.rotation.y=Math.atan2(p.x-q.x,p.z-q.z);
+  rock(0,.20,0,.37,.36,.29,0x8c8070,stone);
+  // A brass sight groove points from the dry shoulder to the river posts.
+  for(const x of [-.12,.12])box(x,.45,0,.065,.11,.45,0xac9160,stone);
+  const cut=fordWashout(route);
+  target(foot.x,foot.z,cut?'E · Survey the washed bank':'E · Read the ford marks',()=>{
+   const time=record.fieldMinutes;
+   const state=streamStateAt(route,time);
+   const stage=stageFrom(route,route.crossing,state);
+   const reading=noteFieldFordReading(route.site.id,route.site.name,name,time,stage);
+   if(cut){
+    const loss=Math.max(0,cut.before-sandHeight(cut.x,cut.z)).toFixed(2);
+    const text=cut.bank+' bank · '+loss+' paces below the old wheelway. The cart road turns upstream.';
+    fieldNote('ford-washout/'+route.site.id,{title:route.site.name,kind:'Bank survey',text});
+    tell(text,4);
+   }else if(reading)tell(fordReadingLevel(reading)+'. Entered in the notebook.',3);
+  },1.9);
+  (tile.controls??=[]).push(targets.at(-1));
+ }
 }
 function recordDistrictEvent(kind,place,outcome){
  fieldTales?.observe(kind,place,{outcome});
@@ -158,10 +272,13 @@ const watershedProfiles = {
  needle:[.16,.28],tidal:[.15,.24],canopy:[.10,.30],cirque:[.14,.27],frostwood:[.08,.24]
 };
 function watershedProfile(route){
- return route.profile??=(watershedProfiles[groundBiome(route.site.x,route.site.z)]??watershedProfiles.sand);
+ if(route.profile)return route.profile;
+ const biome=groundBiome(route.site.x,route.site.z);
+ const base=newFrontierBiomes[biome]?.runoff??watershedProfiles[biome]??watershedProfiles.sand;
+ return route.profile=route.catchment?[THREE.MathUtils.lerp(base[0],route.catchment.runoff,route.catchment.weight),base[1]]:base;
 }
 function streamSurface(route,d) {
- return route.level - route.fall*d + stageAt(route,d);
+ return weirLevelAt(route,d)+stageAt(route,d);
 }
 // A gate stroke is logged against the cartridge clock, so the downstream
 // water keeps travelling when its tiles are unloaded or the game is saved.
@@ -186,7 +303,11 @@ function markWeirGateChange(route,previous,next){
  for(const key of active.slice(32))delete releases[key];
  route.stageTick=undefined;
 }
-function streamStateAt(route,minutes){
+function streamFloodHead(runoff){
+ return .38*blendAt(runoff,.60,.98);
+}
+function streamStateAt(route,minutes,knownRunoff){
+ if(route.parent)return tributaryStage(route,minutes);
  const {x,z,id}=route.site,[runoff,head]=watershedProfile(route);
  const stageOpen=record.survey[id]?.mechanism?1:0;
  const release=record.weirReleases?.[id];
@@ -195,7 +316,8 @@ function streamStateAt(route,minutes){
  if(stageChanges)for(const [started,delta] of stageChanges){
   upstream-=delta*(1-blendAt(minutes-started,0,gateStroke));
  }
- const rainStage=.02+runoff*districtRunoff(x,z,minutes);
+ const catchmentRain=knownRunoff??districtRunoff(x,z,minutes);
+ const rainStage=.02+runoff*catchmentRain+streamFloodHead(catchmentRain)+frontierSpringStage(route,minutes);
  const gateFraction=THREE.MathUtils.clamp(upstream,0,1),draw=head*gateFraction;
  return {rainStage,gateFraction,draw,stage:rainStage-draw,stageMinutes:minutes,stageChanges,stageOpen};
 }
@@ -205,6 +327,7 @@ function streamStage(route){
  return route.stage;
 }
 function stageFrom(route,d,state){
+ if(route.parent)return state.stage+state.draw*blendAt(-d,1,44);
  const tail=blendAt(d,-12,10);
  if(tail===0)return state.stage;
  const distance=Math.max(0,d);
@@ -256,8 +379,9 @@ function tickDistricts(t,p,dt){
  for(const district of t.districts??[]){
   const {bank,p:center,route}=district;
   bank.visible=(center.x-p.x)**2+(center.z-p.z)**2<156**2;
+  tickWatershedBridge(district,p);
   tickWatershedResidents(district,p,dt);
-  tickWatershedCart(district);
+  tickWatershedCart(district,dt);
   if(!bank.visible){district.entry=0;district.onBed=false;continue}
   const x=route.plan.along(p.x,p.z);
   if(Math.abs(x)>9||Math.abs(route.plan.offset(p.x,p.z,x))>3.2){
@@ -270,8 +394,13 @@ function tickDistricts(t,p,dt){
    const stage=stageAt(route,d);
    const code=(Math.imul(Math.floor(route.site.x),31)^Math.floor(route.site.z))&8191;
    recordDistrictEvent('ford','ford',(code<<3)|(stage>.09?2:stage<-.10?1:0)|(x>0?4:0));
-   rememberFordReturn(t,district,Math.sign(x),stage);
-   rememberFordJourney(district,Math.sign(x));
+   if(route.plan.worked){
+    rememberFordReturn(t,district,Math.sign(x),stage);
+    rememberFordJourney(district,Math.sign(x));
+   }
+   const deck=district.bridge&&!district.bridge.failed;
+   noteFieldRoute((deck?'bridge/':'ford/')+route.site.id,route.site.name,x>0,
+    deck?'Took the timber deck both ways.':'Crossed both ways at the ford.');
   }
   district.entry=Math.sign(x);district.onBed=false;
  }
@@ -307,17 +436,32 @@ function runningWaterNear(x,z){
  for(const route of tile?.weirRoutes??[]){
   const along=(z-route.site.z)*route.direction;
   if(along<route.start-18||along>route.end+18||Math.abs(x-route.site.x)>45)continue;
-  for(const offset of [0,-4,4,-9,9,-15,15]){
+  const cut=fordWashout(route);
+  const offsets=[0,-4,4,-9,9,-15,15];
+  const points=offsets.map(offset=>{
    const d=THREE.MathUtils.clamp(along+offset,route.start+2,route.end-2);
-   const point=weirPoint(route,d);
-   const dx=point.x-x,dz=point.z-z,range=Math.hypot(dx,dz);
+   return {...weirPoint(route,d),d};
+  });
+  // A wet washout is another opening along the course. It competes with
+  // the ordinary channel only when the rendered water actually reaches it.
+  if(cut&&Math.hypot(cut.x-x,cut.z-z)<18&&streamDepth(cut.x,cut.z)>.025)
+   points.push({x:cut.x,z:cut.z,d:(cut.z-route.site.z)*route.direction});
+  for(const point of points){
+   const {d}=point,range=Math.hypot(point.x-x,point.z-z);
    if(range>=18)continue;
-   const depth=streamSurface(route,d)-sandHeight(point.x,point.z);
+   const surface=streamSurface(route,d),depth=surface-sandHeight(point.x,point.z);
    if(depth<=.025)continue;
    const stage=stageAt(route,d);
    const spill=route.gateFraction*blendAt(d,-2,4)*(1-blendAt(d,5,20));
-   const gain=(1-blendAt(range,2,18))*blendAt(depth,.025,.24)*(.026+.11*Math.max(0,stage)+.026*spill);
-   if(!best||gain>best.gain)best={dx,dz,range,gain,rate:.83+1.1*Math.max(0,stage)+.22*spill};
+   const raw=(1-blendAt(range,2,18))*blendAt(depth,.025,.24)*(.026+.11*Math.max(0,stage)+.026*spill);
+   if(raw<=(best?.gain??0))continue;
+   point.y=surface+.10;
+   const path=fieldSoundPath(point,false);
+   const gain=raw*(1-.81*path.cover);
+   if(gain>(best?.gain??0)){
+    best={x:point.x,z:point.z,gain,rate:.83+1.1*Math.max(0,stage)+.22*spill,
+     brightness:1-.86*path.cover,reflection:fieldSoundReflection(point,path)};
+   }
   }
  }
  return best;

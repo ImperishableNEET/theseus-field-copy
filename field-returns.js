@@ -77,6 +77,7 @@ function tickFordCartWatch(d,p,dt,step,combat){
  entry.placement.returnCause=cart.cause;
  entry.order=++bank.serial;
  const reason=cart.cause==='report'?'The old high-water notice sent the cart uphill':
+  cart.cause==='washout'?'The spate cut away the old wheelway':
   cart.routeName==='upper'?'Water rose above the cart’s wading depth':'Water fell below the cart’s wading depth';
  traceFieldReturn(id,entry,reason+' · '+entry.placement.depth.toFixed(2)+' → '+cart.depth.toFixed(2)+' paces',
   cart.routeName==='upper'?'Recognized the same cart on the upper road':'Recognized the same cart in the old ruts');
@@ -227,6 +228,7 @@ function fieldReturnDebug(d){
  const [id,entry]=last,rule=fieldReturnRules[entry.kind];
  if(entry.kind==='fordCart')return [id,fieldReturnMemory(entry),entry.placement.returnRoute?
   'Matched the return sighting · '+(entry.placement.returnCause==='report'?'upper road on the old notice':
+   entry.placement.returnCause==='washout'?'upper road after the bank washed out':
    entry.placement.returnRoute==='upper'?'upper road after high water':'old ruts after water fell'):
   'Retained until a different route is seen'];
  return [id,rule.memory,entry.state==='set'?'Saved expression · matched a departure off camera':

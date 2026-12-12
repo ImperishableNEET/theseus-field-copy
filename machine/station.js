@@ -117,6 +117,39 @@ async function startFieldStation(){
  }
  doc.open();doc.write('<!doctype html>'+page.documentElement.outerHTML);doc.close();
  const hostStorage=(()=>{try{return win.localStorage}catch{return null}})();
+ // Near/far tap distance in 16 kHz ticks, feedback and wet in Q0.8.
+ const rooms={open:[1,1,0,0],room:[337,547,34,34],cave:[601,977,76,53],canyon:[1141,1847,47,42]};
+ function setRoom(left,right,feedback,wet){
+  const taps=(left&4095)|((right&4095)<<12),mix=((feedback&255)<<8)|(wet&255);
+  if(devices.read(0x150)!==taps)devices.write(0x150,taps);
+  if(devices.read(0x154)!==mix)devices.write(0x154,mix);
+ }
+ win.fieldAudioMixer=(context,master,profile)=>devices.audioMixer(context,master,profile);
+ win.fieldSpatialVoice=FieldSpatialVoice;
+ win.fieldAudioPanel=FieldAudioMixerPanel;
+ win.fieldMixBus=(context,master,profile)=>{
+  const gains=profile==='arcade'?[111,48,92]:profile==='field'?[84,57,73]:[64,64,64];
+  devices.write(0x158,gains[0]|(gains[1]<<8)|(gains[2]<<16));
+  return devices.mixBus(context,master);
+ };
+ win.fieldRoomProfile=name=>{
+  if(Object.hasOwn(rooms,name))setRoom(...rooms[name]);
+ };
+ win.fieldRoomBus=(context,master,...settings)=>{
+  if(settings.length===4)setRoom(...settings);
+  return devices.roomBus(context,master);
+ };
+ win.FieldPcmVoices=FieldPcmVoices;
+ win.fieldDecodePcm=fieldDecodePcm;
+ win.fieldPcmSource=FieldPcmVoices.toString()+'\n'+fieldDecodePcm.toString();
+ win.fieldLineScroll=table=>{
+  if (table!=null) {
+   if (table.length!==240) throw Error('Expected 240 scanline offsets');
+   devices.write(0x140,0);
+   for (let y=0;y<240;y++) devices.write(0x144,table[y]);
+  }
+  devices.write(0x13c,table==null?0:1);
+ };
  win.fieldTaleDebug=options.get('tales')==='1';
  if(indexed){
   frame.title=document.title=page.title;
@@ -130,17 +163,43 @@ async function startFieldStation(){
    }
    devices.write(0x12c,table?1:0);
   };
-  win.fieldIndexedFrame=(indices,rgb)=>devices.indexedFrame(indices,rgb);
+  win.fieldLoupe=(enabled,x=160,y=120)=>{
+   devices.write(0x14c,((y&255)<<16)|(x&511));
+   devices.write(0x148,enabled?1:0);
+  };
+  win.fieldIndexedShadeEntry=(index,value)=>devices.shadeEntry(index,value);
+  win.fieldIndexedShadeSpan=(to,length,acceptMask)=>devices.shadeSpan(to,length,acceptMask);
+  win.fieldIndexedTagSpan=(to,length,tag)=>devices.tagSpan(to,length,tag);
+  win.fieldIndexedTaggedSpan=(op,from,to,length,ink,acceptMask)=>devices.taggedSpan(op,from,to,length,ink,acceptMask);
+  win.fieldIndexedSpan=(op,from,to,length,ink=0)=>devices.span(op,from,to,length,ink);
+  win.fieldIndexedFrame=(indices,rgb,output,doubleLines=false)=>{
+   if(output && output!==devices.nativeFrame){
+    if(output.ownerDocument!==doc || output.width!==320 || output.height!==240)
+     throw Error('Expected a 320x240 cartridge canvas');
+    const context=output.getContext('2d',{alpha:false});
+    if(!context)throw Error('Cartridge canvas requires a 2D context');
+    devices.nativeFrame=output;
+    devices.nativeContext=context;
+   }
+   devices.write(0x138,doubleLines && options.get('scanout')!=='raw' ? 1 : 0);
+   return devices.indexedFrame(indices,rgb);
+  };
  }
  const save=new FieldSave(hostStorage,indexed?'field-station-iwad-v1':undefined);
  Object.defineProperty(win,'localStorage',{configurable:true,value:save});
  const queue=[],callbacks=new Map();let callbackId=0,portAddress=0,nextBlank=0,now=0,running=true;
  const keyNames=['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','w','s','a','d','e',' ','f','Escape','Enter','Shift','q','r','m','c','F8','z','x'];
- if(indexed)for(const k of ['F2','F3','Control','Tab','Backspace','-','=',...'0123456789abcdefghijklmnopqrstuvwxyz'])if(!keyNames.includes(k))keyNames.push(k);
+ if(indexed)for(const k of ['F2','F3','F9','Home','Control','Tab','Backspace','-','=',...'0123456789abcdefghijklmnopqrstuvwxyz'])if(!keyNames.includes(k))keyNames.push(k);
  const keyboard=new window.FieldKeyboard();
  let dispatched=false;
  function capture(event){
   if(dispatched||indexed&&(event.metaKey||event.altKey))return;
+  if(event.key==='F4'&&!event.altKey&&!event.metaKey&&win.fieldToggleAudioPanel){
+   event.preventDefault();event.stopImmediatePropagation();
+   if(event.type==='keydown'&&!event.repeat)win.fieldToggleAudioPanel();
+   return;
+  }
+  if(win.document.querySelector('#fs32-audio-panel[open]'))return;
   if(!indexed&&event.target?.closest?.('#field-console,#field-date-dialog'))return;
   if(indexed&&event.isTrusted&&event.type==='keydown')win.fieldUnlockAudio?.();
   const key=keyboard.edge(event,event.type==='keydown'),code=keyNames.indexOf(key);
@@ -174,44 +233,66 @@ async function startFieldStation(){
   accelerate:(old,goal,dt)=>kernel(FieldKernels.accelerate,old,goal,dt),
   random:seed=>kernel(FieldKernels.random,seed)
  };
- const raster=new FieldRaster(320,240);
+ const raster=new FieldRaster(320,240,devices.surfaceTags);
  const relief=new FieldReliefPlane(cpu.ram);
  const reliefEnabled=options.get('relief')!=='off';
  const tideComb=options.get('comb')!=='off';
  if(software&&!indexed){
-  const reliefBase=0x1e0000;
-  win.fieldSurveyMap=reliefEnabled?(x,z,pitch,fill)=>{
-   fill(cpu.ram.subarray(reliefBase,reliefBase+131072));
-   for(const [port,value] of [[0x260,reliefBase],[0x268,x],[0x26c,z],[0x270,pitch]])
+  devices.write(0x138,options.get('scanout')==='raw'?0:1);
+  function uploadRelief(x,z,pitch,fill,highColor){
+   const length=(highColor?3:2)*65536,base=cpu.ram.length-length;
+   fill(cpu.ram.subarray(base));
+   for(const [port,value] of [[0x260,base],[0x268,x],[0x26c,z],[0x270,pitch|(highColor?0x100:0)]])
     cpu.bus.write(0xffff0000+port,value);
-  }:null;
+  }
+  if(reliefEnabled){
+   win.fieldSurveyMap=(x,z,pitch,fill)=>uploadRelief(x,z,pitch,fill,false);
+   win.fieldSurveyMap555=(x,z,pitch,fill)=>uploadRelief(x,z,pitch,fill,true);
+  }
   const output=doc.createElement('canvas'),ctx=output.getContext('2d',{alpha:false});
   const crt=doc.createElement('style');
   crt.textContent='@media(min-height:480px){#screen::after{content:"";position:absolute;inset:0;pointer-events:none;z-index:20;background:linear-gradient(to top,rgba(12,9,8,.12),transparent 45%) 0 0/100% calc(100% / 240) repeat-y}}';
   doc.head.appendChild(crt);
+  raster.write(0x20c,options.get('perspective')==='off'?0:1);
   const video=new FieldVideo(raster),overlays=new FieldOverlays(raster);
-  let frozenPixels=null,frozenScene=null,washLevel=-1;
+  const shadeEnabled=options.get('shade')!=='off';
+  const reducedShutter=win.matchMedia('(prefers-reduced-motion: reduce)');
+  let frozenBank=null,frozenScene=null,washLevel=-1,shutterTime=0;
   win.fieldSurface={
    domElement:output,setSize(){},
+   shadeEntry:(index,rgb555)=>devices.shadeEntry(index,rgb555,true),
    picture(scene,camera,engine,ink,state){
     devices.write(0x100,1-devices.frontBank);
     raster.pixels=devices.banks[devices.drawBank];
     const frozen=state.overlay==='pause'||state.overlay==='chart';
-    if(frozen&&frozenPixels&&scene===frozenScene)raster.pixels.set(frozenPixels);
-    else{
+    if(!frozen || frozenBank===null || scene!==frozenScene){
      const mode=reliefEnabled&&state.relief||0;
      cpu.bus.write(0xffff0264,mode);
-     cpu.bus.write(0xffff0274,mode===2?43:77);
+     cpu.bus.write(0xffff0274,mode===2?43:112);
      // A single high-water scar on the ferry banks. Leave uplands alone.
      cpu.bus.write(0xffff0280,mode===2&&tideComb?(30<<8)|255:0);
      if(mode===2&&tideComb){
       cpu.bus.write(0xffff0284,0x21ae);
       cpu.bus.write(0xffff0288,0x7f76);
      }
-     const result=video.draw(scene,camera,engine,{...state,relief:mode?relief:null,background:()=>overlays.background(scene,camera,engine,state)});
+     const groundMist=options.get('mist')!=='off'&&state.groundMist;
+     const result=video.draw(scene,camera,engine,{...state,groundMist,relief:mode?relief:null,background:()=>overlays.background(scene,camera,engine,state)});
+     result.surfacePixels=state.surfacePass?.((y,x,count,ink,mask,op=0)=>devices.taggedSpan(op,0,
+      (devices.drawBank<<24)|(y<<16)|(x&65535),count,ink,mask,true),
+      (y,x,count,mask)=>!shadeEnabled?0:devices.shadeSpan(
+       (devices.drawBank<<24)|(y<<16)|(x&65535),count,mask,true))||0;
+     result.mistSpanPixels=groundMist&&scene.fog?.color?overlays.groundMist(camera,scene.fog.color,groundMist.volumes,devices):0;
      stats.lastPicture=result;
      result.combCrossings=mode?relief.crossings:0;
-     frozenPixels=frozen?raster.pixels.slice():null;frozenScene=scene;
+     frozenBank=frozen?devices.drawBank:null;frozenScene=scene;
+     shutterTime=now;
+    }
+    if(frozen){
+     // Keep the unfiltered chart background in one physical color bank.
+     devices.write(0x100,1-frozenBank);
+     raster.pixels=devices.banks[devices.drawBank];
+     for(let y=0;y<240;y++)devices.span(2,(frozenBank<<24)|(y<<16),
+      (devices.drawBank<<24)|(y<<16),320,0,true);
     }
     const span=Math.min(1,state.frameHeight*4/(state.frameWidth*3));
     const title=state.overlay==='title';
@@ -227,7 +308,20 @@ async function startFieldStation(){
       devices.write(0x134,overlays.washColor(i,level));
      }
     }
-    if(frozen)overlays.hud(null,{...state,inkSpan:span,inPause:true,titleMatte:false});
+    if(frozen){
+     overlays.hud(null,{...state,inkSpan:span,inPause:true,titleMatte:false});
+     // A slanted dark slide travels across the photographic field when opening
+     // the survey chart. Copy original color from the protected bank to its right.
+     const travel=(now-shutterTime)/180;
+     if(state.overlay==='chart' && travel<1 && !reducedShutter.matches){
+      for(let y=0;y<240;y++){
+       const left=Math.max(0,Math.min(320,Math.floor(352*travel)-32+(y>>3)));
+       if(left<320)devices.span(2,(frozenBank<<24)|(y<<16)|left,
+        (devices.drawBank<<24)|(y<<16)|left,320-left,0,true);
+      }
+     }
+    }
+    devices.write(0x148,state.surveyLoupe?1:0);
     devices.flip();
     // Present the 240-line framebuffer and the separate lettering plane at
     // twice the native size so that fine glyphs aren't resampled into RGB555.
@@ -247,6 +341,15 @@ async function startFieldStation(){
   };
  }
  win.fieldMachineReset=()=>location.reload();
+ if(indexed){
+  win.fieldShowDiscMenu=options.has('disc-menu');
+  win.fieldQuitToLauncher=()=>{
+   if(win.fieldShowDiscMenu||manualMount){location.reload();return}
+   const url=new URL(location.href);
+   url.searchParams.set('disc-menu','1');
+   location.replace(url.href);
+  };
+ }
  function appendScript(source,path){
   const node=doc.createElement('script');
   node.textContent=source+'\n//# sourceURL=fc32/'+path;doc.head.appendChild(node);
@@ -281,7 +384,7 @@ async function startFieldStation(){
    if(offset===0x28||offset===0x2c||offset===0x30)return save.read(offset);
    if(offset===0x10)return queue.length;
    if(offset===0x14)return queue.shift()||0;
-   if(offset>=0x200&&offset<0x250)return raster.read(offset);
+   if((offset>=0x200&&offset<0x250)||(offset>=0x290&&offset<0x2b0))return raster.read(offset);
    if(offset>=0x260&&offset<0x290&&!(offset&3))return relief.read(offset);
    return devices.read(offset);
   },
@@ -291,6 +394,7 @@ async function startFieldStation(){
    else if(offset===0x20)portAddress=value;
    else if(offset===0x24){devices.writeVRAM(portAddress,value);portAddress+=4}
    else if(offset>=0x200&&offset<0x250){raster.pixels=devices.banks[devices.drawBank];raster.write(offset,value)}
+   else if(offset>=0x290&&offset<0x2b0)raster.write(offset,value);
    else if(offset>=0x260&&offset<0x28c&&!(offset&3))relief.write(offset,value);
    else devices.write(offset,value);
   },

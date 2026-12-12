@@ -29,6 +29,26 @@ The cartridge embeds trimmed, mono, 16 kHz edits. The score, playback patterns, 
 
 - U.S. Department of Agriculture, [Henry Browne, Farmer (1942)](https://citizen-dj.labs.loc.gov/loc-national-screening-room/remix/?itemId=2020600701&itemStart=368000). Public-domain film soundtrack. The creature wind-up uses a filtered, reversed, slowed excerpt at 06:25.655 and a transient at 06:31.214 adds the initial tick to a blade striking stone. Both come from the [Prelinger Archives transfer](https://archive.org/details/HenryBro1942).
 
+### Recorded score instruments
+
+The score uses a plucked Vietnamese đàn tranh, Zimbabwean mbira dza vadzimu,
+bowed psaltery, chromatic harmonica, alto recorder, rubbed wineglasses, gong,
+and a woodblock from [Versilian Community Sample Library](https://github.com/sgossner/VCSL/tree/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e) (CC0).
+The bass tagelharpa is from [Horse Pulse](https://github.com/sfzinstruments/Karoryfer.HorsePulse/tree/6f4749d54512d762098ca726a3cbd13444562904).
+The bass, tenor, and treble bobobo hits are from [Gogodze Phu Vol I](https://github.com/sfzinstruments/karoryfer.gogodze-phu-vol-i/tree/7452f62060cd3a468c78bc361d96a4dfb30879c9).
+Both Karoryfer banks are [dedicated to the public domain under CC0](https://shop.karoryfer.com/pages/free-samples).
+
+The palette keeps contrasting attacks for different parts. For example, the
+measured B-register onset centroid was about 845 Hz for the Zimbabwean mbira
+and 530 Hz for the Kenyan kalimba candidate. Rubbed glass had a gentler onset
+than the soft glockenspiel candidate, while gong gave the low accent a darker
+center than tubular chimes. The recorder and harmonica remain separate so the
+air melody and the sustained reed parts have different attacks. These are
+original Theseus phrases played with recorded instruments.
+
+`python -B machine/build-score-bank.py` rebuilds the mono, 16 kHz logarithmic
+sample bank from the pinned WAVs listed in the script.
+
 ### Field equipment and quarry recordings
 
 The following creator-released CC0 recordings were trimmed, mixed to mono and encoded at 16 kHz for the cartridge.

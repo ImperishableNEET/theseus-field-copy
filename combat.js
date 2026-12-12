@@ -86,8 +86,10 @@ let guardTarget=null,targetLocked=false,lockPip=null,lockBearing=0;
 function focusCombatTarget(){
  if(phase==='lift')return liftCreatureGuardTarget();
  if(phase==='regionalInterior')return regionalEncounterGuardTarget();
- const quarry=headraceGuardTarget(),roamer=encounterGuardTarget();
- return nearerCombatTarget(quarry,roamer);
+ return nearerCombatTarget(basinEncounterGuardTarget(),fieldEnemyGuardTarget());
+}
+function basinEncounterGuardTarget(){
+ return nearerCombatTarget(headraceGuardTarget(),encounterGuardTarget());
 }
 function nearerCombatTarget(a,b){
  if(!a||!b)return a||b;
@@ -96,7 +98,9 @@ function nearerCombatTarget(a,b){
 }
 function fieldSwordTarget(){
  if(phase==='regionalInterior')return regionalEncounterSwordTarget();
- return phase==='lift'?liftCreatureSwordTarget():nearerCombatTarget(headraceSwordTarget(),encounterSwordTarget());
+ if(phase==='lift')return liftCreatureSwordTarget();
+ if(targetLocked&&fieldEnemyOwnsTarget(guardTarget))return fieldEnemySwordTarget(guardTarget);
+ return nearerCombatTarget(nearerCombatTarget(headraceSwordTarget(),encounterSwordTarget()),fieldEnemySwordTarget());
 }
 function friendlyLabel(t){
  if(!t?.attention||t.r<=0)return '';
@@ -384,11 +388,14 @@ function lockedMovementBearing(){
 function guardCameraTarget(){
  if(!targetLocked||!guardTarget)return null;
  // Guard faces the takeoff point during a jump. The camera follows the animal.
- return !guardTarget.attention&&phase==='desert'&&hopper?.state==='air'&&guardTarget!==headraceGuardTarget()?hopper.root.position:guardTarget;
+ return !guardTarget.attention&&phase==='desert'&&hopper?.state==='air'&&
+  guardTarget!==headraceGuardTarget()&&!fieldEnemyOwnsTarget(guardTarget)?hopper.root.position:guardTarget;
 }
 function updateCombatFacing(dt){
  if(targetLocked){
-  guardTarget=guardTarget?.attention?(targets.includes(guardTarget)&&friendlyLabel(guardTarget)?guardTarget:null):focusCombatTarget();
+  if(guardTarget?.attention)guardTarget=targets.includes(guardTarget)&&friendlyLabel(guardTarget)?guardTarget:null;
+  else if(fieldEnemyOwnsTarget(guardTarget))guardTarget=fieldEnemyGuardTarget(guardTarget);
+ else guardTarget=phase==='desert'?basinEncounterGuardTarget():focusCombatTarget();
   if(!guardTarget||Math.hypot(guardTarget.x-hero.position.x,guardTarget.z-hero.position.z)>14)releaseCombatLock();
   else if((!swing||swordAction.glideCut||swordAction.jump&&swordAction.jumpLine!=null||!swordAction.jump&&swordAction.time<swordTiming.ready*.65)&&!guardStep.phase){
    const turn=arcDelta(lockedMovementBearing(),hero.rotation.y);

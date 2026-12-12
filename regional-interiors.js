@@ -187,7 +187,8 @@ function enterRegionalInterior(spec,side='entry'){
      record.survey[mark]??={name:spec.site.name+' · Far door',x:spec.exit.x,z:spec.exit.z};
      saveBasin();
      regionalInteriorWorkSound('complete');
-     tell('The far door is free from either side.');
+     tell(spec.crossing?'The far door opens onto the opposite bank. The bar stays up.':
+      'The far door is free from either side.');
     }else leaveRegionalInterior('exit');
    }else{
     noteRegionalInterior(spec);
@@ -295,6 +296,10 @@ function regionalInteriorCamera(dt){
 }
 function leaveRegionalInterior(side){
  const room=regionalRoom;
+ if(side!==room.entrySide&&room.spec.exit)
+  noteFieldRoute(room.spec.id,room.spec.site.name,room.entrySide==='entry',room.spec.crossing?
+   'Used the gallery from both banks. Two brass marks at each door.':
+   'Walked between the front and far doors of the '+regionalInteriorName(room.spec).toLowerCase()+'.');
  const spawn=room.spec[side]??room.spec.entry;
  const retired=world;
  regionalRoom=null;

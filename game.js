@@ -7,7 +7,7 @@ screenEl.prepend(renderer.domElement);
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(49,1,.1,180);
 let world, hero, sword, phase='title', overlay='title', elapsed=0, swing=0;
 let inventory=[], obstacles=[], targets=[], flames=[], messageTime=0, action=null;
-let soundOn=true, audio, audioMaster, hum, volume, last=performance.now();
+let soundOn=true, audio, audioMaster, audioMute, fieldAudioMix, fieldMixerPanel, hum, volume, last=performance.now();
 const fixture=typeof serviceCartridge==='undefined'?null:serviceCartridge;
 const shoreKey=fixture?'mio-service-shore':'eye-cartridge-shore';
 let choir=[], savedDesert=false;
@@ -48,7 +48,27 @@ function box(x,y,z,w,h,d,c,parent=world,stone=false){const m=mesh(geo('box',()=>
 function rock(x,y,z,w,h,d,c,parent=world){const m=mesh(geo('rock',()=>new THREE.IcosahedronGeometry(1,0)),c,x,y,z,parent);m.scale.set(w,h,d);return m}
 function cone(x,y,z,r,h,c,n=5,parent=world){return mesh(geo([r,h,n].join(','),()=>new THREE.ConeGeometry(r,h,n)),c,x,y,z,parent)}
 function group(x=0,y=0,z=0,parent=world){const g=new THREE.Group();g.position.set(x,y,z);parent.add(g);return g}
-function solid(x,z,w,d,angle=0){const body={x,z,w,d,cos:Math.cos(angle),sin:Math.sin(angle)};obstacles.push(body);return body}
+function solid(x,z,w,d,angle=0,horseJumpTop){
+ const body={x,z,w,d,cos:Math.cos(angle),sin:Math.sin(angle)};
+ if(Number.isFinite(horseJumpTop))body.horseJumpTop=horseJumpTop;
+ obstacles.push(body);
+ return body;
+}
+// Add selected solid shapes to measured passage clearance. Existing route
+// and combat fixtures only opt in when their visible shape has a real gap.
+function registerPassageBody(tile,body,round=false){
+ body.roundFootprint=round;
+ body.passageReach=Math.hypot(body.w,body.d)*.5+1.65;
+ (tile.passageBodies??=[]).push(body);
+ return body;
+}
+function bodyContains(body,x,z,padding){
+ const dx=x-body.x,dz=z-body.z;
+ const u=dx*body.cos-dz*body.sin,v=dx*body.sin+dz*body.cos;
+ const w=body.w/2+padding,d=body.d/2+padding;
+ if(Math.abs(u)>=w||Math.abs(v)>=d)return false;
+ return !body.roundFootprint||(u/w)**2+(v/d)**2<1;
+}
 function masonry(x,y,z,w,h,d,collide=false){
  cutStone(x,y,z,w,h,d,0xc5b99c,world,Math.min(w,d)>.8&&h<1?"monolith":"ashlar");if(collide)solid(x,z,w,d);
 }
@@ -76,7 +96,7 @@ function reset(stage){
  benchRest=null;closeYardTalk();resetCombat();
  resetOrbit();
  hopper=null;grassPatches.clear();nextRustle=0;surfaceRipples.forEach(r=>r.z=-1000);
- if(world){world.traverse(o=>{if(o.userData.titleSky)o.userData.titleSky.dispose();if(o.userData.titleMaterial)o.userData.titleMaterial.dispose();if(o.userData.settlementLight)o.userData.settlementLight.dispose();if(o.userData.ruinPlate){o.material.map.dispose();o.material.dispose();o.geometry.dispose()}if(o.userData.grass)o.geometry.dispose();if(o.isInstancedMesh)o.dispose();if(o.userData.waterSurface||o.userData.terrainGeometry)o.geometry.dispose();if(o.userData.cutAperture){o.material.map.dispose();o.material.dispose()}if(o.userData.passageWater)o.material.dispose();if(o.userData.temporary){o.geometry.dispose();o.material.dispose()}});scene.remove(world)}world=new THREE.Group();scene.add(world);phase=stage;obstacles=[];targets=[];flames=[];action=null;seed=71;
+ if(world){world.traverse(o=>{if(o.userData.titleSky)o.userData.titleSky.dispose();if(o.userData.titleMaterial)o.userData.titleMaterial.dispose();if(o.userData.landmarkMaterial)o.material.dispose();if(o.userData.settlementLight)o.userData.settlementLight.dispose();if(o.userData.ruinPlate){o.material.map.dispose();o.material.dispose();o.geometry.dispose()}if(o.userData.grass)o.geometry.dispose();if(o.isInstancedMesh)o.dispose();if(o.userData.waterSurface||o.userData.terrainGeometry)o.geometry.dispose();if(o.userData.cutAperture){o.material.map.dispose();o.material.dispose()}if(o.userData.passageWater)o.material.dispose();if(o.userData.temporary){o.geometry.dispose();o.material.dispose()}});scene.remove(world)}world=new THREE.Group();scene.add(world);phase=stage;obstacles=[];targets=[];flames=[];action=null;seed=71;
  scene.background=new THREE.Color(0x000000);scene.fog=null;$('hint').hidden=true;$('notice').textContent='';messageTime=0;
  $('area').textContent=stage==='desert'?'The far shore':''; slots();
 }
@@ -98,10 +118,21 @@ function noise(duration,level){
  for(let i=0;i<n;i++)v[i]=(Math.random()*2-1)*level*(1-i/n);
  const src=audio.createBufferSource();src.buffer=buf;src.connect(audioMaster);src.start();
 }
+function pauseMenuOpen(){
+ return ['pause','weather','winter','camera','mouse'].includes(overlay);
+}
 function soundInit(){
- if(audio){audio.resume();return}
+ if(audio){if(!pauseMenuOpen())audio.resume().catch(()=>{});return}
  audio=new AudioContext();
- audioMaster=audio.createGain();audioMaster.gain.value=soundOn?1:0;audioMaster.connect(audio.destination);
+ audioMute=audio.createGain();audioMute.gain.value=soundOn?1:0;
+ audioMute.connect(audio.destination);
+ audioMaster=audio.createGain();
+ fieldAudioMix=window.fieldAudioMixer?.(audio,audioMute,'field');
+ const output=fieldAudioMix?.effects??window.fieldMixBus?.(audio,audioMute,'field')??audioMute;
+ audioMaster.connect(output);
+ if(fieldAudioMix&&window.fieldAudioPanel)fieldMixerPanel=new window.fieldAudioPanel(document,fieldAudioMix,{
+  key:'theseus-field-mixer',profile:'field',profileLabel:'Field'
+ });
  hum=audio.createOscillator();volume=audio.createGain();const filter=audio.createBiquadFilter();
  hum.type='sawtooth';hum.frequency.value=68;filter.type='bandpass';filter.frequency.value=420;filter.Q.value=4;
  volume.gain.value=0;hum.connect(filter).connect(volume).connect(audioMaster);hum.start();
@@ -111,6 +142,7 @@ function soundInit(){
  level.gain.value=0;voice.connect(band).connect(level).connect(audioMaster);voice.start();
  choir.push({voice,band,level});
  }
+ if(pauseMenuOpen())audio.suspend().catch(()=>{});
 }
 function tone(freq,duration,type='sine'){
  if(!audio||!soundOn)return;
@@ -119,12 +151,13 @@ function tone(freq,duration,type='sine'){
  g.gain.setValueAtTime(.048,t);g.gain.exponentialRampToValueAtTime(.0001,t+duration);
  osc.connect(g).connect(audioMaster);osc.start();osc.stop(t+duration);
 }
-const winterTrainer={temperature:null,precipitation:null,cover:null,weatherHistory:[],wind:null,storm:null,directorPaused:false};
+const winterTrainer={temperature:null,precipitation:null,cover:null,weatherHistory:[],wind:null,storm:null,sky:null,directorPaused:false};
 function setTrainerWeather(key,value){
  winterTrainer[key]=value;
  if(key==='cover')return;
  const history=winterTrainer.weatherHistory,at=record.fieldMinutes;
- const entry={at,temperature:winterTrainer.temperature,precipitation:winterTrainer.precipitation,storm:winterTrainer.storm};
+ const entry={at,temperature:winterTrainer.temperature,precipitation:winterTrainer.precipitation,
+  storm:winterTrainer.storm,sky:winterTrainer.sky};
  if(history.at(-1)?.at===at)history[history.length-1]=entry;
  else history.push(entry);
  while(history.length>1&&history[1].at<at-4500)history.shift();
@@ -133,14 +166,43 @@ function resetTrainerWeather(){
  winterTrainer.temperature=winterTrainer.precipitation=winterTrainer.cover=null;
  winterTrainer.weatherHistory.length=0;
  winterTrainer.wind=null;
- winterTrainer.storm=null;
+ winterTrainer.storm=winterTrainer.sky=null;
 }
 const winterMenuButton=document.createElement('button');
+const audioPanelButton=document.createElement('button');
+audioPanelButton.type='button';
+audioPanelButton.hidden=true;
+audioPanelButton.textContent='Audio mixer';
+cameraSettings.after(audioPanelButton);
+window.fieldToggleAudioPanel=()=>{
+ if(overlay==='title'||fieldDateDialog.open||fieldConsole.open||fieldPad.settingUp())return;
+ soundInit();
+ keys.clear();gameKeyboard.clear();clearMouseGuardAndHold();
+ fieldMixerPanel?.toggle();
+};
+audioPanelButton.onclick=window.fieldToggleAudioPanel;
 const weatherDetailsButton=document.createElement('button');
 weatherDetailsButton.type='button';
 weatherDetailsButton.hidden=true;
 weatherDetailsButton.textContent='Weather readings';
 temperatureButton.after(weatherDetailsButton);
+let showFieldBiome=true;
+try{showFieldBiome=localStorage.getItem('theseus-field-biome-hud')!=='off'}catch{}
+const biomeHudButton=document.createElement('button');
+biomeHudButton.type='button';
+biomeHudButton.id='biome-hud-toggle';
+biomeHudButton.hidden=true;
+function syncBiomeHudButton(){
+ biomeHudButton.textContent='Biome on HUD · '+(showFieldBiome?'On':'Off');
+ biomeHudButton.setAttribute('aria-pressed',String(showFieldBiome));
+}
+syncBiomeHudButton();
+biomeHudButton.onclick=()=>{
+ showFieldBiome=!showFieldBiome;
+ try{localStorage.setItem('theseus-field-biome-hud',showFieldBiome?'on':'off')}catch{}
+ syncBiomeHudButton();
+};
+weatherDetailsButton.after(biomeHudButton);
 weatherDetailsButton.onclick=()=>{
  if(phase==='desert')showMenu('weather','Weather readings','Back',weatherDetails());
 };
@@ -150,6 +212,10 @@ temperatureButton.addEventListener('click',()=>{
 function weatherDetails(){
  const p=hero.position,reading=fieldWeatherAt(p.x,p.z,fieldClockMinute());
  const wind=fieldWindAt(p.x,p.z),air=fieldAirQuality(p.x,p.z);
+ const climate=fieldClimateAt(p.x,p.z);
+ const frozenFraction=(climate.snowfall+.35*climate.sleet)/Math.max(.001,climate.precipitation);
+ const fog=fieldVisibility(p,climate.precipitation,frozenFraction,wind,air);
+ const clouds=fieldCloudState(p.x,p.z,record.fieldMinutes,reading.humidity,climate.aloft,climate.electrical,air);
  const from=fieldWindHeading(wind),direction=['N','NE','E','SE','S','SW','W','NW'][Math.round(from/45)%8];
  const windText=wind.speed<.55?'Calm':Math.round(wind.speed)+' m/s from '+direction+' ('+from+'°)';
  return [
@@ -158,8 +224,29 @@ function weatherDetails(){
   'Wind   '+windText,
   'Relative humidity   '+reading.humidity+'%',
   'Pressure   '+reading.pressure+' hPa',
-  'Air quality index   '+air.index+' · '+air.source
+  'Air quality index   '+air.index+' · '+air.source,
+  'Clouds   '+clouds.type,
+  'Visibility   '+fog.paces+' paces',
+  'Conditions   '+fieldStormLabel(climate,air,fog,clouds)
  ].join('\n');
+}
+function fieldStormLabel(climate,air,fog,clouds){
+ if(air.dustStorm>.30)return 'Dust storm';
+ if(fog?.blizzard>.35)return climate.precipitation<.035?'Ground blizzard':'Blizzard';
+ if(climate.precipitation<.035){
+  if(climate.virga>.06)return 'Virga';
+  if(fog?.smog>.3)return 'Smog';
+  if(fog?.steam>.32)return 'Steam fog';
+  if(fog?.mist>.33)return climate.temperature<0?'Freezing fog':'Fog';
+  return clouds?.cover>.78&&clouds.deck>.7?'Overcast':'Dry';
+ }
+ if(climate.hail>.12)return 'Hail storm';
+ if(climate.freezingRainfall>.075)return 'Freezing rain';
+ if(climate.sleet>.09)return climate.precipitation>.58?'Sleetstorm':'Sleet';
+ if(climate.rainfall>.046&&climate.snowfall>.046)return 'Snain';
+ if(climate.snowfall>.045)return climate.electrical>.26?'Thundersnow':'Snow';
+ if(climate.virga>.16&&climate.rainfall<.17)return 'Virga and scattered rain';
+ return climate.electrical>.26?'Thunderstorm':'Rain';
 }
 winterMenuButton.type='button';
 winterMenuButton.hidden=true;
@@ -181,6 +268,10 @@ function winterRow(label,values,key){
 }
 winterRow('Temperature',[[null,'Natural'],[-18,'−18°C'],[-5,'−5°C'],[2,'2°C'],[12,'12°C']], 'temperature');
 winterRow('Precipitation',[[null,'Natural'],[0,'Off'],[.55,'Steady'],[1,'Heavy']], 'precipitation');
+winterRow('Storm',[[null,'Natural'],['rain','Thunderstorm'],['snow','Thundersnow'],['hail','Hail'],
+ ['sleet','Sleet'],['snain','Snain'],['freezing-rain','Freezing rain'],['dust','Dust storm']], 'storm');
+winterRow('Sky',[[null,'Natural'],['clear','High wisps'],['overcast','Overcast'],['fog','Fog'],
+ ['smog','Smog'],['shower','Sunshower'],['virga','Virga']], 'sky');
 winterRow('Ground',[[null,'Natural'],['snow','Snow'],['ice','Ice'],['clear','Clear']], 'cover');
 function winterButton(label,action){
  const button=document.createElement('button');
@@ -265,16 +356,18 @@ fieldConsole.innerHTML=`<form method="dialog"><button aria-label="Close console"
  <output aria-live="polite"></output>`;
 $('screen').append(fieldConsole);
 const consoleInput=fieldConsole.querySelector('input'),consoleOutput=fieldConsole.querySelector('output');
-const fieldHelp='water (sample nearest surface)\nstorm rain | snow | hail | dust | natural\ntemp −5 or natural\nprecip 0.8 or natural\nwind 12 270 (m/s, from bearing) | wind natural\ncover snow | ice | clear | natural\nadvance 6h | 1d\ndirector pause | resume\nweather reset';
+const fieldHelp='water (sample nearest surface)\nstorm rain | snow | hail | sleet | snain | freezing-rain | dust | natural\nsky clear | overcast | fog | smog | shower | virga | natural\ntemp −5 or natural\nprecip 0.8 or natural\nwind 12 270 (m/s, from bearing) | wind natural\ncover snow | ice | clear | natural\nadvance 6h | 1d\ndirector pause | resume\nweather reset';
 function trainerStatus(){
  const {x,z}=hero.position,climate=fieldClimateAt(x,z),cover=groundWinterAt(x,z),wind=fieldWindAt(x,z),air=fieldAirQuality(x,z);
+ const {visibility,clouds}=world.userData.atmosphere??{};
  return climate.season+' · '+climate.temperature.toFixed(1)+'°C\n'+
   'Snow '+Math.round(cover.snow*100)+'% · Ice '+Math.round(cover.ice*100)+'% · Wet '+Math.round(cover.wet*100)+'%\n'+
+  (cover.glaze>.005||cover.rime>.005?'Glaze '+Math.round(cover.glaze*100)+'% · Frost '+Math.round(cover.rime*100)+'%\n':'')+
   'Wind '+wind.speed.toFixed(1)+' m/s from '+fieldWindHeading(wind)+'° · gusts '+(wind.speed+wind.gust).toFixed(1)+' m/s\n'+
-  (climate.electrical>.26?(climate.hail>.12?'Hail storm':climate.snowfall>.20?'Thundersnow':'Thunderstorm')+'\n':'')+
+  fieldStormLabel(climate,air,visibility,clouds)+'\n'+
   'Wetness '+Math.round((record.heroWetness??0)*100)+'%'+(riding?' · Horse '+Math.round(riding.wetness*100)+'%':'')+'\n'+
   'Air '+air.index+' · '+air.source+(air.dustStorm>.30?' · Dust storm':'')+'\n'+
-  'Visibility ≈ '+(world.userData.atmosphere?.visibility?.paces??'—')+' paces\n'+
+  'Visibility ≈ '+(visibility?.paces??'—')+' paces\n'+
   'Director '+(winterTrainer.directorPaused?'paused':'running');
 }
 function waterSurveyText(){
@@ -305,8 +398,10 @@ function runFieldCommand(command){
    if(!Number.isFinite(speed)||speed<0||speed>30||!Number.isFinite(from)||from<0||from>360)return fieldHelp;
    winterTrainer.wind={speed,bearing:(from+180)%360};
   }
- }else if(name==='storm'&&['natural','rain','snow','hail','dust'].includes(arg)){
+ }else if(name==='storm'&&['natural','rain','snow','hail','sleet','snain','freezing-rain','dust'].includes(arg)){
   setTrainerWeather('storm',arg==='natural'?null:arg);
+ }else if(name==='sky'&&['natural','clear','overcast','fog','smog','shower','virga'].includes(arg)){
+  setTrainerWeather('sky',arg==='natural'?null:arg);
  }else if(name==='cover'&&['natural','snow','ice','clear'].includes(arg)){
   setTrainerWeather('cover',arg==='natural'?null:arg);
  }else if(name==='advance'&&/^\d{1,3}[hd]$/.test(arg)){
@@ -362,11 +457,13 @@ function showMenu(mode,title,label,caption){
  if(mode==='pause')itemSlotButton.textContent=(fieldPad.usingPad()?fieldPad.cap('map'):'I')+' item · '+equippedItem();
  for(const button of mouseOptionButtons)button.hidden=mode!=='mouse';
  cameraSettings.hidden=formatButton.hidden=mode!=='pause';
+ audioPanelButton.hidden=mode!=='pause'||!window.fieldAudioMixer;
  temperatureButton.hidden=mode!=='weather'&&(mode!=='pause'||phase==='desert');
  weatherDetailsButton.hidden=mode!=='pause'||phase!=='desert';
+ biomeHudButton.hidden=mode!=='weather';
  winterMenuButton.hidden=mode!=='pause'||phase!=='desert';
  for(const row of winterControls)row.hidden=mode!=='winter';
- moonwalking=false;shieldBackwalk=false;moonwalkTurnaround=false;moonwalkSide=0;guardStep.cutOnLanding=false;gameKeyboard.resetStick();cameraButton.hidden=mode!=='camera';pendingCut=false;pendingEvade=false;resetOrbit();overlay=mode;$('menu').dataset.screen=mode;document.getElementById("heading").removeAttribute('aria-label');keys.clear();$('menu').hidden=false;$('heading').textContent=title;$('start').textContent=label;$('keys').textContent=caption;$('start').focus();
+ moonwalking=false;shieldBackwalk=false;moonwalkTurnaround=false;moonwalkSide=0;guardStep.cutOnLanding=false;gameKeyboard.resetStick();cameraButton.hidden=mode!=='camera';pendingCut=false;pendingEvade=false;resetOrbit();overlay=mode;if(audio&&pauseMenuOpen())audio.suspend().catch(()=>{});$('menu').dataset.screen=mode;document.getElementById("heading").removeAttribute('aria-label');keys.clear();$('menu').hidden=false;$('heading').textContent=title;$('start').textContent=label;$('keys').textContent=caption;$('start').focus();
  followSensitivity.hidden=resetFollowSensitivity.hidden=idleRecenterButton.hidden=mode!=='camera';
  syncCameraFollow();
  $('hint').hidden=true;$('wander').hidden=true;$('scatter').hidden=true;syncRateSwitch();
@@ -379,9 +476,10 @@ function play(){
  if(fixture?.play())return;
  if(overlay==='evaluated'){if(window.fieldMachineReset)window.fieldMachineReset();else location.reload();return}
  if(overlay==='title'){beginEvaluation();return}
- if(overlay==='pause'){soundInit();overlay='';$('menu').hidden=true}
+ if(overlay==='pause'){overlay='';soundInit();$('menu').hidden=true}
 }
 function resumePauseFromPad(){
+ if(fieldMixerPanel?.open){fieldMixerPanel.toggle();return true}
  if(fieldDateDialog.open){fieldDateDialog.close();return true}
  if(fieldConsole.open){fieldConsole.close();return true}
  if(overlay!=='pause'&&overlay!=='mouse'&&overlay!=='camera'&&overlay!=='winter'&&overlay!=='weather')return false;
@@ -408,7 +506,7 @@ $('wander').onclick=()=>{
  soundInit();loadBasin();inventory=(record.items||[]).slice();keys.clear();
  overlay='';$('menu').hidden=true;$('hud').hidden=false;evaluating=false;continueInland(savedDesert);
 };
-$('sound').onclick=()=>{soundOn=!soundOn;soundInit();audioMaster.gain.setTargetAtTime(soundOn?1:0,audio.currentTime,.012);$('sound').setAttribute('aria-pressed',String(!soundOn));$('sound').setAttribute('aria-label',soundOn?'Mute sound':'Unmute sound')};
+$('sound').onclick=()=>{soundOn=!soundOn;soundInit();audioMute.gain.setTargetAtTime(soundOn?1:0,audio.currentTime,.012);$('sound').setAttribute('aria-pressed',String(!soundOn));$('sound').setAttribute('aria-label',soundOn?'Mute sound':'Unmute sound')};
 const gameKeyboard=new window.FieldKeyboard();
 let pendingCut=false,pendingEvade=false,pendingThrustReach=0;
 let padNeutralTime=-Infinity,lateThrustUntil=-Infinity;
@@ -576,12 +674,20 @@ const directorOverlay=(()=>{
   const last=d.lastDecision;
   const odds=last&&beats.filter((_,i)=>last.weights[i]>0).map(beat=>
    beat+' '+Math.round(100*last.weights[beats.indexOf(beat)]/last.total)+'%').join('  ');
+  const {x,z}=hero.position,habitat=phase==='desert'?frontierHabitatAt(x,z):null;
+  const habitatRule=record.terrain?.habitatRules?.[provinceAt(x)+','+provinceAt(z)];
+  const recipe=phase==='desert'?frontierRecipeAt(x,z):null;
   panel.textContent=[
    'DIRECTOR · '+d.beat.toUpperCase(),
    waiting+' · recovery '+seconds(d.rest),
    'Pressure '+Math.round(d.pressure*100)+'% · still '+seconds(d.still)+' · travel '+Math.round(d.travel)+' paces',
    active.join(' · '),
    d.lastHabitat?'Last habitat: '+d.lastHabitat.profile+' · '+Math.round(d.lastHabitat.x)+', '+Math.round(d.lastHabitat.z):'',
+   habitat?'Surveyed ecology: '+frontierHabitats[habitat.habitat].name+
+    (habitatRule>0?' · exposed stands favored':habitatRule<0?' · sheltered margins favored':''):'',
+   recipe?'Province rule: '+frontierRecipes[recipe.id].name+' · trail score '+recipe.evidence+
+    (recipe.pool?' · freshwater hollow':''):'',
+   recipe?'Weather tendency: '+frontierRecipes[recipe.id].weather.name:'',
    last?'Last roll: '+last.previous+' → '+last.next+' · '+last.act:'',
    odds?'Odds at last roll: '+odds:'',
    ...fieldReturnDebug(d),
@@ -727,7 +833,7 @@ function strike(link=false){
 function pause(){
  if(overlay)return;
  showMenu('pause','Paused','Resume','');
- const bindings=[['WASD / arrows','Move'],['Space','Act / roll'],['E','Examine / talk'],['L click','Sword / hold for spin'],[mouseOptions.swap?'M click / F':'R click / F','Shield'],[mouseOptions.swap?'R click / Z':'M click / Z','Target lock'],['X / G','Evade / instant spin'],['Shift','Walk + shield'],['V','Look around'],['Guard + E','Shield bash']];
+ const bindings=[['WASD / arrows','Move'],['Space','Act / roll'],['E','Examine / talk'],['L click','Sword / hold for spin'],[mouseOptions.swap?'M click / F':'R click / F','Shield'],[mouseOptions.swap?'R click / Z':'M click / Z','Target lock'],['X / G','Evade / instant spin'],['Shift','Walk + shield'],['V',window.fieldSurface?'Look / E for loupe':'Look around'],['Guard + E','Shield bash']];
  if(phase==='desert'||phase==='pyramid'){
   bindings[0]=['WASD / arrows','Move'];
   bindings.push(['Q / R','Turn / shield pivot'],['C','Recenter']);
@@ -737,7 +843,7 @@ function pause(){
   ['Stick / D-pad','Move'],[fieldPad.cap('a'),'Act / evade'],
   [fieldPad.cap('b'),'Sword / hold for spin'],[fieldPad.cap('shield'),'Guard'],
   [fieldPad.cap('lock'),'Target lock'],[fieldPad.cap('downC'),'Recenter'],
-  [fieldPad.cap('leftC')+' / '+fieldPad.cap('rightC'),'Turn view'],[fieldPad.cap('upC'),'Look around'],
+  [fieldPad.cap('leftC')+' / '+fieldPad.cap('rightC'),'Turn view'],[fieldPad.cap('upC'),window.fieldSurface?'Look / '+fieldPad.cap('a')+' for loupe':'Look around'],
   [fieldPad.cap('map'),equippedItem()],[fieldPad.cap('shield')+' + '+fieldPad.cap('upC'),'Shield bash'],[fieldPad.cap('start'),'Resume']
  ]:bindings;
  for(const [key,action] of riding?horsePauseBindings():padBindings){
@@ -747,6 +853,7 @@ function pause(){
 }
 window.addEventListener('blur',()=>{gameKeyboard.clear();pendingCut=false;pendingEvade=false;keys.clear();resetOrbit();pause()});
 function fieldKeyDown(e){
+ if(fieldMixerPanel?.open)return;
  if(!e.code?.startsWith('FieldPad-'))fieldPad.keyboardInput();
  if(fieldPad.settingUp()){
   if(e.key==='Escape'){e.preventDefault();fieldPad.cancelSetup()}
@@ -790,7 +897,11 @@ function fieldKeyDown(e){
  }
  if(overlay==='intake-photo'){if(['e','escape','enter',' '].includes(k)){e.preventDefault();putAwayPhoto()}return}
  if(overlay==='chart'){
-  if(k==='arrowleft'||k==='arrowright')cycleChart(k==='arrowleft'?-1:1);
+  if(k==='arrowleft'||k==='arrowright'){e.preventDefault();cycleChart(k==='arrowleft'?-1:1)}
+  if(k==='arrowup'||k==='arrowdown'){
+   e.preventDefault();selectFieldNotebook(k==='arrowdown');
+   $(fieldNotebookOpen?'chart-notebook-tab':'chart-map-tab').focus();drawChart();
+  }
   if(k==='m'||k==='escape'||(k==='i'&&equippedItem()==='Field map')){e.preventDefault();closeChart()}
   if(k==='enter'){e.preventDefault();const control=document.activeElement;if(control?.tagName==='BUTTON')control.click();else closeChart()}
   return;
@@ -823,6 +934,7 @@ function fieldKeyDown(e){
   if(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright','shift'].includes(k)){keys.add(k);return}
  }
  if(!overlay&&surveyLook){
+  if(window.fieldSurface&&(k==='e'||k===' ')){surveyLook.loupe=!surveyLook.loupe;return}
   if(k==='z'){requestTargetLock();return}
   if(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright','q','r'].includes(k)){keys.add(k);return}
   surveyLook=null;keys.clear();
@@ -841,6 +953,9 @@ function fieldKeyDown(e){
  if(!overlay&&phase==='desert'&&!isPinned()&&k==='m'){openChart();return}
  if(overlay){if(k==='enter'&&document.activeElement===$('sound')){$('sound').click();return}if(k==='enter'&&$('menu').contains(document.activeElement)&&document.activeElement.tagName==='BUTTON'){document.activeElement.click();return}if(k==='enter'||((overlay==='pause'||overlay==='mouse'||overlay==='camera'||overlay==='winter'||overlay==='weather')&&k==='escape'))play();return}
  if(k==='escape')return pause();
+ if(phase==='desert'&&ferry?.passenger&&(k==='e'||k===' ')){
+  leaveDockedFerry();return;
+ }
  if(['q','r','c'].includes(k))beginOrbit(k);
  if(k==='g'){
   if(canChargeSword()&&!swordStowed)requestSpin(1,1);
@@ -901,7 +1016,7 @@ function fieldKeyUp(e){const key=gameKeyboard.edge(e,false);if(key===null)return
  }
  if(!axis.x&&!axis.z)strideBearing=null}
 window.addEventListener('keydown',fieldKeyDown);window.addEventListener('keyup',fieldKeyUp);
-function canWalk(x,z,vaultBody=null,waterExit=false){
+function canWalk(x,z,vaultBody=null,waterExit=false,hoofHeight=-Infinity){
  if(phase==='lift'&&!liftFloorAllows(x,z))return false;
  if(phase==='intake'&&!intakeFloorAllows(x,z))return false;
  if(phase==='regionalInterior'&&!regionalInteriorFloorAllows(x,z))return false;
@@ -910,9 +1025,8 @@ function canWalk(x,z,vaultBody=null,waterExit=false){
  if(phase==='desert'&&!waterExit&&lakeDistance(x,z)<.74&&!fieldIceAt(x,z).covered)return false;
  if(phase==='pyramid'&&!onStair(x,z))return false;
  return !obstacles.some(o=>{
- if(o===vaultBody)return false;
- const dx=x-o.x,dz=z-o.z;
- return Math.abs(dx*o.cos-dz*o.sin)<o.w/2+.29&&Math.abs(dx*o.sin+dz*o.cos)<o.d/2+.29
+ if(o===vaultBody||o.rockSurface||hoofHeight>o.horseJumpTop+.055)return false;
+ return bodyContains(o,x,z,.29)
  })
 }
 // Keep a little push-off and plant time, while letting a new direction take effect immediately.
@@ -930,7 +1044,7 @@ function stepHero(dt,x,z,running,cornerSpeed=1,holdFacing=false){
  const gearStowed=swordStowed&&rig.shieldCarry===1;
  const runSpeed=(phase==='desert'?10:7)*(gearStowed?1.06:1);
  const footing=phase==='desert'?winterFooting(p.x,p.z):null;
- const ice=footing?.ice??0,mud=footing?.mud??0,loss=Math.max(ice,mud*.66),priorX=m.dx,priorZ=m.dz;
+ const ice=Math.max(footing?.ice??0,footing?.rockSlip??0),mud=footing?.mud??0,loss=Math.max(ice,mud*.66),priorX=m.dx,priorZ=m.dz;
  const top=moonwalking?(manualGlide.active?manualGlide.speed:2.8):guard?2.2:(targetLocked||holdFacing)?4.1:running?runSpeed:5;
  if(input){
   x/=input;z/=input;
@@ -983,7 +1097,7 @@ function stepHero(dt,x,z,running,cornerSpeed=1,holdFacing=false){
    for(let i=1;i<=steps;i++){
     const angle=start+turn*i/steps;
     const cx=guardTarget.x+range*Math.sin(angle),cz=guardTarget.z+range*Math.cos(angle);
-    if(!canWalk(cx,cz)){m.speed=0;break}
+    if(!canWalk(cx,cz)||!fieldActorStepClear(p,cx,cz,.28)){m.speed=0;break}
     p.x=cx;p.z=cz;
     moonwalkLine=angle;m.dx=moonwalkSide*Math.cos(angle);m.dz=-moonwalkSide*Math.sin(angle);
    }
@@ -1007,8 +1121,10 @@ function stepHero(dt,x,z,running,cornerSpeed=1,holdFacing=false){
  const count=Math.ceil(distance/.24);
  for(let i=0;i<count;i++){
   const cx=p.x+moveX/count,cz=p.z+moveZ/count;
-  if(canWalk(cx,p.z))p.x=cx;
-  if(canWalk(p.x,cz))p.z=cz;
+  const oldX=p.x,oldZ=p.z;
+  if(canWalk(cx,p.z)&&fieldActorStepClear(p,cx,p.z,.28))p.x=cx;
+  if(canWalk(p.x,cz)&&fieldActorStepClear(p,p.x,cz,.28))p.z=cz;
+  if(footing?.rock&&testRockEdgeFall(footing,oldX,oldZ,p,m.speed,guard||!running&&old<5.2))return;
  }
 }
 function lateralKeysOpposed(){
@@ -1310,6 +1426,7 @@ function move(dt){
  applyHeroTool(dt);poseBenchRest(dt);
  if(phase==='desert'){
   tickFieldHorses(dt,distance);
+  tickFieldHitchRopes();
   if(riding?.transfer)poseSaddleTransfer(riding,dt);
   poseHeroWind(dt);
   poseIceFall();
@@ -1318,41 +1435,55 @@ function move(dt){
  resolveSwordContact();
  if(phase==='desert'){
   updateInlandRoad(dt);tickQuarry(dt);tickSettlements(dt);updateFreightKitchen(dt);tickFreightSurvey(dt);chartCartRuts(p,dt);tickYardTalk(dt);
-  tickDirector(dt,oldX,oldZ);tickFreightMemory(dt,oldX,oldZ);updateHopper(dt);
+  tickDirector(dt,oldX,oldZ);tickFreightMemory(dt,oldX,oldZ);updateHopper(dt);tickFieldEnemies(dt);
   paintFieldIce(p);
   stepAtSill(dt,!riding&&!ferry?.passenger&&(p.x!==oldX||p.z!==oldZ));
   brushGrass(dt,oldX,oldZ);cutGrass(dt);
  }
  if(phase==='pyramid')updateStair();
  fixture?.tick(dt);
- // A hidden or inaccessible prompt must not eat the interaction beside it.
- let nearest=Infinity,hint='';action=null;
- for(const t of targets){
-  const dx=t.x-p.x,dz=t.z-p.z,dist=dx*dx+dz*dz;
-  if(dist>=t.r*t.r||dist>=nearest)continue;
-  const label=typeof t.label==='function'?t.label():t.label;
-  if(label){action=t;hint=label;nearest=dist}
- }
-
- if(phase==='regionalInterior')hint=hint||regionalEncounterHint();
- else hint=(phase==='lift'?(hint||liftCreatureHint()):combatHint())||fixture?.hint()||hint;
- if(targetLocked&&guardTarget?.attention){action=lockedInteraction();hint=action?friendlyLabel(action):''}
- if(benchRest)hint='E · Stand up';
- if(phase==='desert'){
-  const horse=riding?null:nearbyHorse(p,nearest);
+ updateInteractionHint(p);
+}
+function updateInteractionHint(p){
+ const previous=action,pad=fieldPad.usingPad();
+ let hint='';action=null;
+ if(phase==='desert'&&ferry?.passenger){
+  hint=ferry.moving?'Ashore at the next landing':'Space · Step ashore';
+ }else if(phase==='desert'&&riding){
+  hint=riding.jump||riding.transfer?'':riding.pacing?'Matching cart':
+   locomotion.speed<.2?(pad?fieldPad.cap('upC')+' · Dismount':'E · Dismount'):'';
+ }else if(benchRest){
+  hint='Space · Stand up';
+ }else if(targetLocked&&guardTarget?.attention){
+  action=lockedInteraction();hint=action?friendlyLabel(action):'';
+ }else{
+  const forwardX=-Math.sin(hero.rotation.y),forwardZ=-Math.cos(hero.rotation.y);
+  // A slight preference for the previous target keeps near-ties stable while walking.
+  const score=(dx,dz,d,selected)=>{
+   const alignment=(dx*forwardX+dz*forwardZ)/Math.max(d,.2);
+   return d+1.25*(1-alignment)-(selected ? .35 : 0);
+  };
+  let best=Infinity;
+  for(const t of targets){
+   const dx=t.x-p.x,dz=t.z-p.z,d=Math.hypot(dx,dz);
+   if(d>=t.r)continue;
+   const rank=score(dx,dz,d,t===previous);
+   if(rank>=best)continue;
+   const label=typeof t.label==='function'?t.label():t.label;
+   if(label&&(!t.attention||friendlySight(t))){action=t;hint=label;best=rank}
+  }
+  const hitch=phase==='desert'&&fieldHitchInteraction(p,best);
+  if(hitch){action=hitch;hint=hitch.label}
+  const horse=!hitch&&phase==='desert'&&nearbyHorse(p,(h,dx,dz,d)=>score(dx,dz,d,h===previous?.horse),best);
   if(horse){
    action={horse,fn:()=>mountHorse(horse)};
-   const permission=horsePermission(horse);
-   const pad=fieldPad.usingPad(),pat=pad?fieldPad.cap('shield')+'+'+fieldPad.cap('a'):'P';
-   hint=permission==='settle'?'Stand quietly':permission==='owned'?
-    (pad?'Space':'E')+' · '+horse.traits.owner+'’s horse   '+pat+' · Pet':
-    (pad?'Space':'E')+' · Mount   '+pat+' · Pet';
-   if(horsePetting?.h===horse)hint='';
+   const permission=horsePermission(horse),pat=pad?fieldPad.cap('shield')+'+'+fieldPad.cap('a'):'P';
+   hint=permission==='settle'?'Stand quietly':permission==='young'?pat+' · Pet the foal':horse.abandonedSaddle?(pad?'Space':'E')+' · Mount the riderless horse   '+pat+' · Pet':
+    (pad?'Space':'E')+' · '+(permission==='owned'?horse.traits.owner+'’s horse':'Mount')+'   '+pat+' · Pet';
   }
-  if(riding){
-   action=null;
-   hint=riding.jump||riding.transfer?'':riding.pacing?'Matching cart':locomotion.speed<.2?(fieldPad.usingPad()?fieldPad.cap('upC')+' · Dismount':'E · Dismount'):'';
-  }
+  const danger=phase==='desert'&&(combatHint()||fieldEnemyHint());
+  if(danger){hint=danger;action=null}
+  else if(!hint)hint=(phase==='regionalInterior'?regionalEncounterHint():phase==='lift'?liftCreatureHint():'')||fixture?.hint()||'';
  }
  if(!riding&&!action?.horse)hint=hint.replaceAll('E ·','Space ·');
  if(fieldPad.usingPad()){
@@ -1498,7 +1629,7 @@ function frame(now){
  }
  if(phase==='desert')facePoolFlames();
  flames.forEach((f,i)=>{f.material=flameFrames[(Math.floor(elapsed*8)+i)%4]});
- if(audio){
+ if(audio&&!pauseMenuOpen()){
  updateQuarryTrolleySounds();
  updateMusic();
  let gain=0;if(!overlay&&soundOn){

@@ -152,7 +152,7 @@ function buildFerry(){
  ferry={signal:makeLakeSignal(frame,docks),boat,pilot,elbow,pole,docks,memory,side,moving:false,passenger:false,reveal:memory.met?2:-1,crossTime:0,approach:0,away:0,saveIn:5,callTime:0,hails:[false,false]};
  boat.visible=memory.met;
  ferry.strokes=docks.map((from,i)=>ferryStrokeTimes(from,docks[1-i]));
- const state=ferryTimetable(memory.phase);
+ const state=ferryTimetable(memory.phase,memory.waitingSide);
  ferry.side=state.side;ferry.moving=state.sailing;boat.position.set(docks[state.side].x,.48,docks[state.side].z);
  docks.forEach((d,i)=>target(d.stop.x,d.stop.z,()=>{
   if(!ferry.boat.visible||ferry.approach>=.2||ferry.passenger)return '';
@@ -163,16 +163,46 @@ function buildFerry(){
    if(!ferry.callTime){tone(405,.47,'triangle');ferry.callTime=1.5}
    return;
   }
-  setSwordStowed(true);ferry.passenger=true;ferrySay('there',.12);
-  if(memory.landing===undefined)memory.landing=i;
-  saveBasin();
- },3));
+  setSwordStowed(true);
+  if(targetLocked)releaseCombatLock();
+  ferry.passenger=true;action=null;ferrySay('there',.12);
+ },ferryBoardRange));
+}
+function putFerryPassengerAshore(f,side){
+ const {x,z}=f.docks[side].stop;
+ f.passenger=false;action=null;
+ hero.position.set(x,sandHeight(x,z),z);
+ locomotion.speed=0;
+}
+function leaveDockedFerry(){
+ if(!ferry?.passenger||ferry.moving)return;
+ putFerryPassengerAshore(ferry,ferry.side);
 }
 // A complete lake watch is 26 active field seconds. Either landing gets the same five-second boarding stop.
-const ferryDwell=5,ferryTravel=8,ferryLeg=ferryDwell+ferryTravel;
-function ferryTimetable(phase){
+const ferryDwell=5,ferryTravel=8,ferryLeg=ferryDwell+ferryTravel,ferryWait=1.25;
+const ferryBoardRange=3;
+function ferryTimetable(phase,waitingSide){
  const lap=phase%(2*ferryLeg),side=lap>=ferryLeg?1:0,leg=lap-side*ferryLeg;
- return {side,leg,sailing:leg>=ferryDwell,t:Math.max(0,(leg-ferryDwell)/ferryTravel)};
+ // Recover the brief wait during the crossing so both arrivals keep their slots.
+ const departure=ferryDwell+(waitingSide===side?ferryWait:0);
+ return {side,leg,sailing:leg>=departure,t:Math.max(0,(leg-departure)/(ferryLeg-departure))};
+}
+function advanceFerryClock(memory,dt){
+ const before=ferryTimetable(memory.phase);
+ memory.phase=(memory.phase+dt)%(2*ferryLeg);
+ const after=ferryTimetable(memory.phase);
+ if(dt>=ferryLeg||after.side!==before.side)delete memory.waitingSide;
+}
+function considerFerryWait(f,state,dt,distance){
+ const previousDistance=f.lastDockDistance?.[state.side];
+ if(!dt||overlay||evaluating||f.passenger||f.approach||f.memory.waitedForPlayer||
+    state.leg>=ferryDwell||state.leg+dt<ferryDwell||distance<=ferryBoardRange||distance>6.5||
+    !Number.isFinite(previousDistance)||previousDistance>8)return;
+ const speed=(previousDistance-distance)/dt;
+ if(speed<1.3||(distance-ferryBoardRange)/speed>ferryWait+.15||!rememberFerryPassenger(state.side))return;
+ f.memory.waitedForPlayer=true;
+ f.memory.waitingSide=state.side;
+ saveBasin();
 }
 const ferryPoleSide=-.62,ferryPoleAlong=1.12,ferryPoleReach=1.12;
 function ferryCourse(from,to,t){
@@ -242,12 +272,14 @@ function updateFerry(dt){
  if(!m.met)return;
  f.approach=Math.max(0,f.approach-dt*.48);f.callTime=Math.max(0,f.callTime-dt);
  if(m.away&&m.landing!==undefined)f.docks[m.landing].deck.position.y=-.31;
- const previous=ferryTimetable(m.phase);
- m.phase=(m.phase+dt)%(2*ferryLeg);
- const state=ferryTimetable(m.phase);
+ const previous=ferryTimetable(m.phase,m.waitingSide);
+ considerFerryWait(f,previous,dt,dist[previous.side]);
+ f.lastDockDistance=dist;
+ advanceFerryClock(m,dt);
+ const state=ferryTimetable(m.phase,m.waitingSide);
  runLakeSignal(f,state,previous,Math.min(...dist));
  const arrival=previous.side!==state.side;
- f.side=m.side=state.side;f.moving=state.sailing;f.crossTime=Math.max(0,state.leg-ferryDwell);
+ f.side=m.side=state.side;f.moving=state.sailing;f.crossTime=state.t*ferryTravel;
  const from=f.docks[f.side],to=f.docks[1-f.side],t=state.t;
  // Only an incoming punt can call to a waiting passenger. Keep a full voice-length before docking.
  const landing=1-f.side;
@@ -271,8 +303,10 @@ function updateFerry(dt){
   playFoley('ferryTimber',audio.currentTime,174,gain,.16);
  }
  if(arrival&&f.passenger){
-  p.set(from.stop.x,sandHeight(from.stop.x,from.stop.z),from.stop.z);m.rides++;f.away=0;f.passenger=false;
+  putFerryPassengerAshore(f,state.side);
+  m.landing??=previous.side;m.rides++;f.away=0;
   fieldTales.observe('ride',state.side?'jetty':'landing');
+  noteFieldRoute('ferry','Lake ferry',state.side===1,'Rode between the landing and the far jetty in both directions.');
   window.evaluationCrossed?.(previous.side,state.side);
  }
  if(f.passenger){

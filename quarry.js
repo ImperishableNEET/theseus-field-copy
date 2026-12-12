@@ -34,10 +34,11 @@ function quarryRailPoint(distance,lane){
  const along=distance/quarryRun;
  return {x:13+46*along+lane*14/quarryRun,z:21+14*along-lane*46/quarryRun};
 }
-function quarryStrip(root,path,offset,width,color){
+function quarryStrip(root,path,offset,width,color,gradeLimit=Infinity){
  const verts=[],idx=[];
  for(let i=1;i<path.length;i++){
   const [ax,az]=path[i-1],[bx,bz]=path[i],dx=bx-ax,dz=bz-az,len=Math.hypot(dx,dz);
+  if(len<.001)continue;
   const count=Math.ceil(len/.9),start=verts.length/3;
   for(let j=0;j<=count;j++){
    for(const side of [-1,1]){
@@ -45,7 +46,16 @@ function quarryStrip(root,path,offset,width,color){
     const x=ax+dx*j/count+dz/len*lateral,z=az+dz*j/count-dx/len*lateral;
     verts.push(x,sandHeight(x,z)+.044,z);
    }
-   if(j){const n=start+j*2;idx.push(n-2,n-1,n,n-1,n+1,n)}
+   if(j){
+    const n=start+j*2;
+    if(gradeLimit<Infinity){
+     const y=k=>verts[k*3+1];
+     const climb=Math.max(Math.abs(y(n)-y(n-2)),Math.abs(y(n+1)-y(n-1)))/(len/count);
+     const bank=Math.max(Math.abs(y(n)-y(n+1)),Math.abs(y(n-2)-y(n-1)))/width;
+     if(climb>gradeLimit||bank>1.15)continue;
+    }
+    idx.push(n-2,n-1,n,n-1,n+1,n);
+   }
   }
  }
  const geo=new THREE.BufferGeometry();
@@ -72,22 +82,121 @@ function inQuarryWater(x,z){
  const width=sheet?.visible ? .98 : (d<=17.3||d>=21 ? .265 : 0);
  return width>0&&Math.abs(lane+6)<width;
 }
+// A two-course tile of wet dressed stone. The moving water is a separate span pass.
+function quarryStoneTile(){
+ const size=32,texels=new Uint8Array(size*size*4);
+ for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+  const row=y>>3,column=(x+8*(row&1))&31,block=column>>4;
+  const joint=(y&7)===0||(column&15)===0;
+  const grain=((7*x+13*y+(x*y)%11)%9)-4;
+  const tone=joint?55:111+((row*7+block*11)%19)+grain;
+  texels.set([tone,tone+10,tone+3,255],4*(y*size+x));
+ }
+ const map=new THREE.DataTexture(texels,size,size);
+ map.wrapS=map.wrapT=THREE.RepeatWrapping;map.needsUpdate=true;
+ return map;
+}
+function quarryLineSheet(mesh,map,wet=true){
+ const pos=mesh.geometry.attributes.position,uv=[];
+ for(let i=0;i<pos.count;i++){
+  const x=pos.getX(i)-13,z=pos.getZ(i)-21;
+  uv.push(((14*x-46*z)/quarryRun+7)/1.96,(46*x+14*z)/quarryRun/1.7);
+ }
+ mesh.geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+ mesh.material.color.setHex(wet?0xc8e1df:0xffefcc);mesh.material.map=map;mesh.userData.surfaceTag=wet?1:0;
+}
+// Project the crests from the survey so they travel downhill as the camera turns.
+function quarryWaterSpans(span,shade){
+ const q=quarryWorks;
+ if(!q||q.root.parent!==world||!q.stoneTile)return 0;
+ const p=quarryRailPoint(24,-6);
+ if(Math.hypot(camera.position.x-p.x,camera.position.z-p.z)>65)return 0;
+ const corners=Array.from({length:4},()=>new THREE.Vector3());
+ let writes=0;
+ function band(start,end,laneA,laneB,ink,op=0){
+  for(let i=0;i<4;i++){
+   const lane=i===0||i===3?laneA:laneB;
+   const d=(i<2?start:end)+.19*Math.sin(start*1.6+lane*2);
+   const {x,z}=quarryRailPoint(d,lane),v=corners[i];
+   // Static surveyed banks are sampled once at construction.
+   const station=Math.max(0,Math.min(87.999,(d-5)*2)),index=Math.floor(station)*2;
+   const along=station%1,across=(lane+7)*.5,levels=q.raceLevels;
+   const low=levels[index]+across*(levels[index+1]-levels[index]);
+   const high=levels[index+2]+across*(levels[index+3]-levels[index+2]);
+   v.set(x,low+(high-low)*along+.08,z).project(camera);
+   if(v.z < -1||v.z>1)return;
+   v.x=(v.x+1)*160;v.y=(1-v.y)*120;
+  }
+  const ys=corners.map(v=>v.y);
+  for(let y=Math.max(0,Math.ceil(Math.min(...ys)-.5));y<Math.min(240,Math.max(...ys)-.5);y++){
+   const cy=y+.5;let lo=320,hi=0;
+   for(let i=0;i<4;i++){
+    const a=corners[i],b=corners[(i+1)%4];
+    if((a.y<=cy)===(b.y<=cy))continue;
+    const x=a.x+(b.x-a.x)*(cy-a.y)/(b.y-a.y);
+    lo=Math.min(lo,x);hi=Math.max(hi,x);
+   }
+   const left=Math.max(0,Math.ceil(lo-.5)),right=Math.min(320,Math.ceil(hi-.5));
+   if(right>left){
+    const length=right-left;
+    writes+=op===4?shade(y,left,length,2):span(y,left,length,ink,2,op);
+   }
+  }
+ }
+ const period=1.42,phase=(elapsed*.78)%period;
+ for(let d=7-period-phase;d<46;d+=period){
+  const middle=-6+.17*Math.sin(d*2);
+  for(const [left,right] of [[-7.04,middle],[middle,-4.96]]){
+   band(d,d+.70,left,right,0x0108,1);
+   band(d+.35,d+.57,left,right,0x2a30);
+  }
+  band(d+.56,d+.63,-6.90,-6+.43*Math.sin(d),0x4ad3);
+ }
+ // Broad reflected light drifts across the current. Dark mortar stays visible
+ // inside the patch because the lookup uses each stone's incoming shade.
+ const lightPhase=(elapsed*.57)%5.8;
+ for(let d=5.9-lightPhase;d<46;d+=5.8){
+  band(d,d+1.6,-6.93,-6.14,0,4);
+  band(d+.24,d+1.37,-6.14,-5.53,0,4);
+  band(d+.53,d+1.08,-5.53,-5.15,0,4);
+ }
+ return writes;
+}
 function buildHeadgate(q){
  const root=q.root;
  const race=(path,width,color,height)=>{
   const m=quarryStrip(root,path,0,width,color);m.position.y=height;return m;
  };
- race(quarryRace,2.22,0x736b57,0);
+ q.stoneTile=window.fieldSurface?quarryStoneTile():null;
+ const bed=race(quarryRace,2.22,0x736b57,0);
+ if(q.stoneTile){
+  quarryLineSheet(bed,q.stoneTile,false);
+  for(let i=0;i<32;i++){
+   const light=Math.max(0,Math.min(1,(i-4)/13));
+   const r=Math.min(31,i+Math.round(9*light));
+   const g=Math.min(31,i+Math.round(8*light));
+   const b=Math.min(31,i+Math.round(5*light));
+   window.fieldSurface.shadeEntry(i,(r<<10)|(g<<5)|b);
+  }
+  q.raceLevels=new Float32Array(89*2);
+  for(let i=0;i<89;i++)for(let edge=0;edge<2;edge++){
+   const {x,z}=quarryRailPoint(5+i*.5,-7+edge*2);
+   q.raceLevels[i*2+edge]=sandHeight(x,z);
+  }
+ }
  race(quarryBypass,.83,0x686657,0);
  // Short sheets expose the wet bed progressively from the gate down to the crossing.
  q.sheets=[];
  for(let d=7;d<42;d+=3.5){
   const sheet=race(inclinePath([[d,-6],[d+3.5,-6]]),1.96,0x537f79,.027);
+  if(q.stoneTile)quarryLineSheet(sheet,q.stoneTile);
   q.sheets.push(sheet);
  }
  q.diverted=race(quarryBypass,.70,0x628b82,.032);
- race(inclinePath([[7,-6],[17.3,-6]]),.53,0x637e77,.043);
- race(inclinePath([[21,-6],[46,-6]]),.53,0x637e77,.043);
+ for(const [a,b] of [[7,17.3],[21,46]]){
+  const ribbon=race(inclinePath([[a,-6],[b,-6]]),.53,0x637e77,.043);
+  if(q.stoneTile)quarryLineSheet(ribbon,q.stoneTile);
+ }
  race(inclinePath([[7,-3.1],[14,-3.7],[18,-2.2],[24,-1.35],[30,-3.5],[42,-4.15]]),.91,0xb6a183,.006);
  const at=(d,l)=>{
   const p=quarryRailPoint(d,l),g=group(p.x,sandHeight(p.x,p.z),p.z,root);
@@ -151,9 +260,9 @@ function updateHeadgate(q,dt){
    const dx=c.cart.position.x-hero.position.x,dz=c.cart.position.z-hero.position.z,dist=Math.hypot(dx,dz);
    const gain=(1-blendAt(dist,2,21))*(c.load.visible?.34:.24);
    if(gain<.006)continue;
-   const pan=THREE.MathUtils.clamp((dx*camera.matrixWorld.elements[0]+dz*camera.matrixWorld.elements[2])/(dist+1),-.85,.85);
-   playFoley(i?'wheel':'drum',audio.currentTime+.01,i?207:139,gain,pan);
-   if(c.load.visible)playFoley('block',audio.currentTime+.09,152,gain*.49,pan);
+   const acoustics=fieldCartAcoustics(c,c.cart.position);
+   playFieldCartFoley(i?'wheel':'drum',audio.currentTime+.01,i?207:139,gain,acoustics);
+   if(c.load.visible)playFieldCartFoley('block',audio.currentTime+.09,152,gain*.49,acoustics);
   }
  }
  q.axle=axle;
@@ -173,31 +282,32 @@ document.addEventListener('visibilitychange',()=>{
 function updateQuarryTrolleySounds(){
  const q=quarryWorks;
  const moving=phase==='desert'&&q?.rolling&&q.root.parent===world&&!q.rest
-  &&audio.state==='running'&&soundOn&&!overlay&&!document.hidden;
+  &&audio?.state==='running'&&soundOn&&!overlay&&!document.hidden;
  const cart=moving?q.carts.find(c=>c.load.visible):null;
  if(!cart){stopQuarryTrolleySound();return}
  const dx=cart.cart.position.x-hero.position.x,dz=cart.cart.position.z-hero.position.z,dist=Math.hypot(dx,dz);
  const gain=.255*(1-blendAt(dist,2,13));
  if(quarryTrolleyVoice?.cart!==cart||gain<.001)stopQuarryTrolleySound();
  if(gain<.001)return;
- const pan=THREE.MathUtils.clamp((dx*camera.matrixWorld.elements[0]+dz*camera.matrixWorld.elements[2])/(dist+1),-.85,.85);
+ const acoustics=fieldCartAcoustics(cart,cart.cart.position);
  const now=audio.currentTime;
  if(!quarryTrolleyVoice){
   if(now<(cart.nextRollSound??0))return;
-  const source=audio.createBufferSource(),level=audio.createGain(),position=audio.createStereoPanner();
+  const source=audio.createBufferSource(),level=audio.createGain();
   source.buffer=instrumentSample('trolley');source.playbackRate.value=205/196;
-  level.gain.value=0;position.pan.value=pan;
-  source.connect(level).connect(position).connect(audioMaster);
+  level.gain.value=0;source.connect(level);
+  const position=window.fieldSpatialVoice?fieldPointVoice(level):fieldPanVoice(level,fieldFoleyBus());
+  position.set(acoustics,true);
   const voice=quarryTrolleyVoice={source,level,position,cart};
   source.onended=()=>{
-   source.disconnect();level.disconnect();position.disconnect();
+   source.disconnect();position.finish();
    if(quarryTrolleyVoice===voice)quarryTrolleyVoice=null;
   };
   source.start(now);
   cart.nextRollSound=now+6;
  }
- quarryTrolleyVoice.level.gain.setTargetAtTime(gain,now,.075);
- quarryTrolleyVoice.position.pan.setTargetAtTime(pan,now,.075);
+ quarryTrolleyVoice.level.gain.setTargetAtTime(gain*acoustics.gain,now,.075);
+ quarryTrolleyVoice.position.set(acoustics);
 }
 function clearCartTrack(c,at){
  const p=hero.position;
@@ -312,7 +422,7 @@ function buildQuarry(){
  // are walkable; a practised surveyor can hop the middle on the descent.
  const sill=grounded(42,21.5);sill.rotation.y=quarryYaw;
  box(0,.18,0,3.05,.36,.24,0x735539,sill);
- q.catchBeam=solid(42,21.5,3.05,.24,quarryYaw);
+ q.catchBeam=solid(42,21.5,3.05,.24,quarryYaw,sill.position.y+.36);
  const stock=slab(12,24.1,2.2,1.25,1.10,face);
  box(0,.54,.64,2,.08,.05,0x857a64,stock);
  syncQuarryReturn(q);
@@ -349,8 +459,8 @@ function tickQuarry(dt){
    for(const [i,c] of q.carts.entries()){
     const dx=c.cart.position.x-hero.position.x,dz=c.cart.position.z-hero.position.z,dist=Math.hypot(dx,dz);
     if(dist>=18)continue;
-    const pan=THREE.MathUtils.clamp((dx*camera.matrixWorld.elements[0]+dz*camera.matrixWorld.elements[2])/(dist+1),-.85,.85);
-    playFoley('cartCargo',audio.currentTime,i?182:200,.31*(1-blendAt(dist,2,18)),pan);
+    const acoustics=fieldCartAcoustics(c,c.cart.position);
+    playFieldCartFoley('cartCargo',audio.currentTime,i?182:200,.31*(1-blendAt(dist,2,18)),acoustics);
    }
   }
  }
@@ -396,7 +506,7 @@ function settleFieldApproach(landmark){
   for(let i=0;i<24;i++){
    const a=angle+i*Math.PI/12,x=landmark.x+Math.sin(a)*radius,z=landmark.z+Math.cos(a)*radius;
    if(lakeDistance(x,z)<.93||!canWalk(x,z))continue;
-   if(landmark.biome&&(groundBiome(x,z)!==landmark.biome||frontierTidalDepth(x,z)>.14))continue;
+   if(landmark.biome&&(groundBiome(x,z)!==landmark.biome||fieldWaterDepthAt(x,z)>.14))continue;
    if(![[1.2,0],[-1.2,0],[0,1.2],[0,-1.2]].every(([dx,dz])=>canWalk(x+dx,z+dz)))continue;
    hero.position.set(x,sandHeight(x,z),z);
    hero.rotation.y=viewAngle=a;
@@ -412,16 +522,16 @@ function settleFrontierApproach(landmark){
  const views=[];
  for(const tile of loadedTiles.values())for(const view of tile.frontierViews??[]){
   const distance=Math.hypot(view.x-landmark.x,view.z-landmark.z);
-  if(view.kind===landmark.biome&&distance<110)views.push({view,distance});
+  if(view.kind===landmark.biome&&distance<110)views.push({view,score:distance-(view.discovery?36:0)});
  }
- views.sort((a,b)=>a.distance-b.distance);
+ views.sort((a,b)=>a.score-b.score);
  const turnStart=Math.random()*Math.PI*2;
  for(const {view} of views.slice(0,12))for(const radius of [24,30,18]){
   for(let i=0;i<10;i++){
    const yaw=turnStart+i*Math.PI*.20,x=view.x+Math.sin(yaw)*radius,z=view.z+Math.cos(yaw)*radius;
    const tileKey=Math.floor(x/tileSize+.5)+','+Math.floor(z/tileSize+.5);
    if(!loadedTiles.has(tileKey)||groundBiome(x,z)!==landmark.biome||
-      !canWalk(x,z)||frontierTidalDepth(x,z)>.10)continue;
+      !canWalk(x,z)||fieldWaterDepthAt(x,z)>.10)continue;
    const h=sandHeight(x,z),end=sandHeight(view.x,view.z)+view.height;
    if(![.14,.30,.47,.64,.80].every(t=>{
     const a=x+(view.x-x)*t,b=z+(view.z-z)*t;

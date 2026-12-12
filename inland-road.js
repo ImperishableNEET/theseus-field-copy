@@ -389,12 +389,17 @@ function inlandCarrierPose(road,at,travel){
  return {x,z,yaw};
 }
 function freightStepClear(road,next){
- const p=hero.position,at=road.roadPoint(next),dx=p.x-at.x,dz=p.z-at.z;
- const sn=Math.sin(at.yaw),cs=Math.cos(at.yaw);
- // Test the proposed pose, including the sweep of the rear corner on bends.
- if(Math.abs(dx*cs-dz*sn)<1.21&&Math.abs(dx*sn+dz*cs)<1.68)return false;
+ const at=road.roadPoint(next),was=road.roadPoint(road.travel);
+ const sn=Math.sin(at.yaw),cs=Math.cos(at.yaw),oldSn=Math.sin(was.yaw),oldCs=Math.cos(was.yaw);
+ // Check both axles and the carrier before moving the existing solid bodies.
+ for(const side of [-1,1]){
+  const x=at.x+sn*.84*side,z=at.z+cs*.84*side;
+  const from={x:was.x+oldSn*.84*side,z:was.z+oldCs*.84*side};
+  if(!fieldPlayerStepClear(from,x,z,.88)||!fieldActorStepClear(from,x,z,.88))return false;
+ }
  const escort=inlandCarrierPose(road,at,next);
- return Math.hypot(p.x-escort.x,p.z-escort.z)>.65;
+ const from=road.carrier.figure.position;
+ return fieldPlayerStepClear(from,escort.x,escort.z,.34)&&fieldActorStepClear(from,escort.x,escort.z,.34);
 }
 function placeInlandCarrier(road,at){
  if(road.travel===0)return;

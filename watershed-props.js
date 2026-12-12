@@ -13,6 +13,12 @@ const watershedMasonry={
  tidal:{stone:0x6a746c,cap:0xa3a899,rut:0x888577,green:0x777c56,mark:0x867457},
  canopy:{stone:0x777663,cap:0xa5a286,rut:0x7f7862,green:0x4f644d,mark:0x825f4a}
 };
+const watershedFoundations={steppe:'orchard',meadow:'chalk',birch:'orchard',rainwood:'canopy',bog:'wood',
+ dune:'sand',badland:'copper',caldera:'basalt',tundra:'cirque',karst:'chalk',bamboo:'canopy'};
+for(const [kind,family] of Object.entries(watershedFoundations)){
+ const {shadow,soil}=newFrontierBiomes[kind];
+ watershedMasonry[kind]={...watershedMasonry[family],stone:shadow,rut:soil};
+}
 
 function buildWatershedProps(t){
  const batches={stone:[],block:[],reed:[]};
@@ -93,7 +99,7 @@ function buildWatershedProps(t){
 
    // Cross-river wheelways spread apart as they climb the banks. Broken courses leave
    // their rhythm legible in the ground from either entrance to the ford.
-   const {line}=fordPlan(route);
+   const {line}=fordPlan(route),washout=fordWashout(route);
    for(const side of [-1,1]){
     for(let n=0;n<16;n++){
      const x=side*(1.6+n*1.12),stride=.83+Math.min(n,7)*.022;
@@ -101,6 +107,8 @@ function buildWatershedProps(t){
       const k=side*100+n*4+track;
       if(n>5&&noise(130+k)<(n-4)*.045)continue;
       const z=line(x)+track*stride+(noise(282+k)-.5)*.18;
+      const p=at(x,z);
+      if(fordWashoutCut(washout,p.x,p.z)>.26)continue;
       const pitch=Math.atan2(grade(x,z+.44)-grade(x,z-.44),.88);
       const roll=Math.atan2(grade(x+.48,z)-grade(x-.48,z),.96);
       prop('block',x,z,grade(x,z)+.02,1.19,.14,.58+noise(414+k)*.21,
@@ -207,7 +215,7 @@ function springFallWaterVoice(x,z){
 
 function buildCurrentFlecks(tile){
  const flecks=[],shapes=[];
- for(const route of tile.weirRoutes){
+ for(const route of terrainChannelRoutes(tile.weirRoutes)){
   for(let d=route.spring+1;d<route.end-12;d+=2.7){
    const side=Math.sin(d*1.71+route.phase)*1.95;
    const p=weirPoint(route,d,side);
@@ -244,4 +252,62 @@ function runCurrentFlecks(tile,tick){
   pos.setXYZ(i*3+2,x+dx*.27+Math.sin(p.yaw)*w*.31,y,z+dz*.27+Math.cos(p.yaw)*w*.31);
  });
  pos.needsUpdate=true;
+}
+
+function buildStreamTimber(tile){
+ if(!tile.streamWater?.length||tileNoise(tile.i,tile.j,19391)>.49)return;
+ for(const surface of tile.streamWater){
+  const {route}=surface.userData;
+  for(const along of [route.spring+7,route.crossing-8,route.crossing+9,route.end-12]){
+   if(!Number.isFinite(along)||along<route.start+4||along>route.end-6)continue;
+   const p=weirPoint(route,along,(tileNoise(tile.i,tile.j,19392)-.5)*1.4);
+   if(Math.floor(p.x/tileSize+.5)!==tile.i||Math.floor(p.z/tileSize+.5)!==tile.j||
+      sandHeight(p.x,p.z)>p.y-.23)continue;
+   const color=groundBiome(p.x,p.z)==='birch'?0x918373:0x66523c;
+   const length=1.04+tileNoise(tile.i,tile.j,19393)*.76;
+   const g=group(p.x,p.y,p.z,tile.root);
+   const log=mesh(geo('floating timber',()=>new THREE.CylinderGeometry(.12,.17,1,6)),color,0,0,0,g);
+   log.rotation.x=Math.PI/2;log.scale.y=length;
+   box(.05,.075,length*.27,.18,.055,.18,0x625149,g).rotation.y=.4;
+   g.rotation.y=p.yaw;
+   g.visible=false;
+   tile.streamTimber={g,home:p,vx:0,vz:0,nextSample:0,y:p.y};
+   return;
+  }
+ }
+}
+function tickStreamTimber(tile,p,dt){
+ const timber=tile.streamTimber;
+ if(!timber)return;
+ const {g,home}=timber;
+ const position=g.position,range=Math.hypot(position.x-p.x,position.z-p.z);
+ const homeRange=Math.hypot(home.x-p.x,home.z-p.z);
+ if(range>90||Math.hypot(home.x-position.x,home.z-position.z)>tileSize*.75&&range>38){
+  // Replace debris only when the source is out of sight too.
+  g.visible=false;
+  if(homeRange<40&&!behindCamera(home.x,home.z))return;
+  position.set(home.x,home.y,home.z);
+  timber.y=home.y;timber.nextSample=0;timber.vx=timber.vz=0;
+ }
+ if(!g.visible&&homeRange>84)return;
+ if(elapsed>=timber.nextSample){
+  timber.nextSample=elapsed+.18;
+  const x=position.x,z=position.z,ground=sandHeight(x,z);
+  const water=fieldWaterAt(x,z),ice=water.depth>.05?fieldIceAt(x,z,ground):null;
+  const floating=water.depth>.16&&!ice?.covered;
+  timber.y=ice?.covered?ice.level+.06:ground+Math.max(.12,water.depth+.025);
+  if(floating){
+   const wind=fieldWindAt(x,z),drift=.02*Math.min(12,wind.speed+wind.gust);
+   timber.vx=.83*water.flowX+wind.x*drift;timber.vz=.83*water.flowZ+wind.z*drift;
+  }else timber.vx=timber.vz=0;
+  // First draw uses the sampled surface, including an already flooded channel.
+  if(!g.visible){position.y=timber.y;g.visible=true}
+ }
+ position.x+=timber.vx*dt;position.z+=timber.vz*dt;
+ position.y+=(timber.y-position.y)*(1-Math.exp(-12*dt));
+ if(Math.hypot(timber.vx,timber.vz)>.06){
+  const yaw=Math.atan2(timber.vx,timber.vz);
+  g.rotation.y+=arcDelta(yaw,g.rotation.y)*(1-Math.exp(-dt*1.5));
+  g.rotation.x=Math.sin(elapsed*2)*.08;
+ }else g.rotation.x*=Math.exp(-dt*2);
 }

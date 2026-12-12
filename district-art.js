@@ -44,11 +44,7 @@ function districtHouse(root,x,z,y,yaw,style,ruined,lot){
   for(const x of [-1.26,0,1.26])part(x,h-.16,1.55,.13,.13,.27,trim);
   part(-1.04,.25,1.63,.99,.35,.39,wall);
  }else{
-  const gable=geo(timber?'district saltbox':'district pitched roof',()=>{
-   const section=new THREE.Shape();
-   section.moveTo(-.5,0);section.lineTo(timber?-.22:0,1);section.lineTo(.5,0);section.closePath();
-   return new THREE.ExtrudeGeometry(section,{depth:1,bevelEnabled:false}).translate(0,0,-.5);
-  });
+  const gable=fieldGableGeometry(timber?-.22:0);
   const cap=mesh(gable,roof,0,h,0,house);
   if(timber){
    cap.scale.set(4.04,1.07+shade*.11,3.48);

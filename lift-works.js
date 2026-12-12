@@ -260,7 +260,7 @@ function resumeOutdoorWorld(previous,spawn){
  updateFerry(0);fieldView(0);
 }
 function advanceAwayFerry(dt){
- if(ferry?.memory.met)ferry.memory.phase=(ferry.memory.phase+dt)%(2*ferryLeg);
+ if(ferry?.memory.met)advanceFerryClock(ferry.memory,dt);
 }
 function enterLiftHouse(){
  if(phase!=='desert'||ferry?.passenger)return;

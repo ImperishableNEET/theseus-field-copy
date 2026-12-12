@@ -27,12 +27,7 @@ function settlementHouse(root,d,lane,width,depth,kettle,lot){
   sandHeight(p.x,p.z-1.4),sandHeight(p.x,p.z+1.4))-y;
  const front=depth*.5;
  box(0,(h+footing-.23)/2,0,width,h-footing+.23,depth,mortar,facade);
- const roof=geo(kettle?'bank saltbox':'lime transverse gable',()=>{
-  const section=new THREE.Shape();
-  section.moveTo(-.5,0);section.lineTo(kettle?-.23:0,1);section.lineTo(.5,0);section.closePath();
-  const g=new THREE.ExtrudeGeometry(section,{depth:1,bevelEnabled:false});g.translate(0,0,-.5);
-  return g;
- });
+ const roof=fieldGableGeometry(kettle?-.22:0);
  const cap=mesh(roof,tile,0,h,0,facade);
  if(kettle){
   cap.scale.set(width+.52,crest,depth+.50);
@@ -302,15 +297,17 @@ function tickSettlements(dt,initial=false){
   if(!talking&&resident.path.length&&dt>0){
    const stop=resident.path[0],dx=stop.x-anchor.x,dz=stop.z-anchor.z;
    const dist=Math.hypot(dx,dz),step=Math.min(dist,dt*(resident.trip.task==='repair'?1.12:damp?.81:1.02));
-   if(dist>.0001){
+   const x=anchor.x+dx*step/Math.max(.0001,dist),z=anchor.z+dz*step/Math.max(.0001,dist);
+   const clear=fieldPlayerStepClear(anchor,x,z,.32)&&fieldActorStepClear(anchor,x,z,.32,resident);
+   if(clear&&dist>.0001){
     figure.rotation.y=Math.atan2(dx,dz);
-    anchor.x+=dx*step/dist;anchor.z+=dz*step/dist;
+    anchor.x=x;anchor.z=z;
     const previous=Math.floor(resident.stride/Math.PI);
     resident.stride+=step*8.2;pace=.31;
     if(Math.floor(resident.stride/Math.PI)!==previous&&Math.hypot(anchor.x-hero.position.x,anchor.z-hero.position.z)<14)
      travelerStep(anchor.x,anchor.z,previous+1);
    }
-   if(dist<=step+.0001){
+   if(clear&&dist<=step+.0001){
     anchor.x=stop.x;anchor.z=stop.z;
     resident.path.shift();
     if(!resident.path.length){

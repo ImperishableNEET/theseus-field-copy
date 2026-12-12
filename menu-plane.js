@@ -98,6 +98,12 @@ function paintCartridgeChart(ctx,w,h,dialog){
  const head=dialog.querySelector('header > span'),close=document.getElementById('closechart');
  menuLettering(ctx,head,'#f0e0b5');menuLettering(ctx,close,'#e2d8b5');
  if(document.activeElement===close||close.matches(':hover'))menuMarker(ctx,close,true);
+ for(const tab of notebookTabs.querySelectorAll('button')){
+  const p=screenRect(tab),selected=tab.getAttribute('aria-pressed')==='true';
+  ctx.fillStyle=selected?'#514a34':'#30382c';ctx.fillRect(p.x,p.y,p.width,p.height);
+  menuLettering(ctx,tab,selected?'#fff1c9':'#d7d2af');
+  if(tab===document.activeElement||tab.matches(':hover'))menuMarker(ctx,tab,true);
+ }
  if(select){
   const b=screenRect(select);
   ctx.fillStyle='#30382c';ctx.fillRect(b.x,b.y,b.width,b.height);
@@ -130,7 +136,7 @@ function menuPlaneKey(){
  const focus=document.activeElement?.id||'',hover=(chart.open?chart:menu).querySelector('button:hover,select:hover')?.id||'';
  if(chart.open){
   const name=document.getElementById('chartname');
-  return ['chart',name?.textContent,document.getElementById('maplegend').textContent,chart.scrollTop,focus,hover,innerWidth,innerHeight,document.fonts.status].join('|');
+  return ['chart',fieldNotebookOpen,fieldNotebookPage,name?.textContent,document.getElementById('maplegend').textContent,chart.scrollTop,focus,hover,innerWidth,innerHeight,document.fonts.status].join('|');
  }
  const title=menu.querySelector('#heading img');
  return [menu.dataset.screen,menu.textContent,title?.complete,title?.naturalWidth,focus,hover,innerWidth,innerHeight,document.fonts.status].join('|');

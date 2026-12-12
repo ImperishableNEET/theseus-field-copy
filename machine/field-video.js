@@ -97,37 +97,63 @@ class FieldVideo {
   this.wake.version=src.version;return this.wake;
  }
 
+ // Enclose the transformed local box along each homogeneous clip axis.
+ // Round outward for the device's signed 16.16 input and fail open on overflow.
+ sceneryVisible(box,m,out){
+  const lo=box.min,hi=box.max;
+  for(let axis=0;axis<4;axis++){
+   const a=m[axis],b=m[axis+4],c=m[axis+8],d=m[axis+12];
+   const high=Math.ceil(65536*(d+a*(a<0?lo.x:hi.x)+b*(b<0?lo.y:hi.y)+c*(c<0?lo.z:hi.z)));
+   if(!(high>=-2147483648&&high<=2147483647))return true;
+   if(axis===3){out[6]=high;break;}
+   const low=Math.floor(65536*(d+a*(a<0?hi.x:lo.x)+b*(b<0?hi.y:lo.y)+c*(c<0?hi.z:lo.z)));
+   if(!(low>=-2147483648&&low<=2147483647))return true;
+   out[axis*2]=low;out[axis*2+1]=high;
+  }
+  return this.raster.boxVisible(out);
+ }
+
  draw(scene,camera,T,options={}){
   scene.updateMatrixWorld();camera.updateWorldMatrix(true,false);
   if(!this.temp){
    this.temp={frustum:new T.Frustum(),clip:new T.Matrix4(),matrix:new T.Matrix4(),instance:new T.Matrix4(),
-    modelView:new T.Matrix4(),normal:new T.Matrix3(),sphere:new T.Sphere(),world:new T.Vector3(),
-    pos:new T.Vector3(),n:new T.Vector3(),dir:new T.Vector3(),side:new T.Vector3(),colour:new T.Color()};
+    modelView:new T.Matrix4(),normal:new T.Matrix3(),sphere:new T.Sphere(),clipBounds:new Int32Array(7),reliefLight:new T.Color(),world:new T.Vector3(),
+    pos:new T.Vector3(),eye:new T.Vector3(),n:new T.Vector3(),dir:new T.Vector3(),side:new T.Vector3(),colour:new T.Color()};
   }
   const r=this.raster,t=this.temp;
+  r.watchWater(options.groundMist);
   t.frustum.setFromProjectionMatrix(t.clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
   const bg=scene.background?.isColor?scene.background:scene.fog?.color;
   r.clear(bg?(Math.round(this.encode(bg.r)*31)<<10)|(Math.round(this.encode(bg.g)*31)<<5)|Math.round(this.encode(bg.b)*31):0);
   if(options.background)options.background(r);
-  const relief=options.relief,reliefDrawn=relief&&bg&&relief.draw(r,camera,bg);
+  const relief=options.relief;
   const meshes=[],lights={sun:null,sky:null,points:[]};let wakes=null;
-  const stats={meshes:0,instances:0,triangles:0,culled:0,reliefSamples:relief?.samples??0,reliefPixels:relief?.covered??0};
+  const stats={visited:0,groupsCulled:0,meshes:0,instances:0,triangles:0,culled:0,reliefSamples:0,reliefPixels:0};
   const visit=node=>{
+   stats.visited++;
    if(!node.visible)return;
+   // Opt-in local AABB encloses every descendant. These scenery-only groups
+   // exclude lights, wake sources and any child that can leave the box.
+   const box=node.userData.fieldSceneryBox;
+   if(box&&!this.sceneryVisible(box,t.matrix.multiplyMatrices(t.clip,node.matrixWorld).elements,t.clipBounds)){
+    stats.groupsCulled++;return;
+   }
    if(node.isLOD&&node.autoUpdate)node.update(camera);
    if(node.layers.test(camera.layers)){
     if(node.isDirectionalLight&&!lights.sun)lights.sun=node;
     else if(node.isHemisphereLight&&!lights.sky)lights.sky=node;
     else if(node.isPointLight)lights.points.push(node);
     else if(node.isMesh||node.isSprite){
-     const mat=node.material,uniforms=mat.uniforms;
+     const mat=node.material,grouped=Array.isArray(mat),uniforms=mat?.uniforms;
+     const active=grouped?mat.some(m=>m&&m.visible!==false):mat&&mat.visible!==false;
      if(uniforms?.displacement&&uniforms?.density)wakes=uniforms;
      // The screen-aligned painted sky is composited by the background unit.
-     if(!uniforms?.wood&&!node.userData.fieldSky&&mat.visible!==false){
+     if(!uniforms?.wood&&!node.userData.fieldSky&&active){
       if(node.frustumCulled&&!node.isSprite&&!t.frustum.intersectsObject(node))stats.culled++;
       else{
        const w=node.matrixWorld.elements,v=camera.matrixWorldInverse.elements;
-       meshes.push({node,z:-(v[2]*w[12]+v[6]*w[13]+v[10]*w[14]+v[14])});
+       const transparent=grouped?mat.every(m=>!m||m.visible===false||m.transparent):!!mat.transparent;
+       meshes.push({node,transparent,z:-(v[2]*w[12]+v[6]*w[13]+v[10]*w[14]+v[14])});
       }
      }
     }
@@ -138,12 +164,40 @@ class FieldVideo {
   const sun=lights.sun;
   if(sun)t.dir.setFromMatrixPosition(sun.matrixWorld).sub(t.pos.setFromMatrixPosition(sun.target.matrixWorld)).normalize();
   else t.dir.set(-.55,.72,-.43);
+  const sky=lights.sky;
+  const atmosphericFog=scene.fog;
+  const fog=options.groundMist&&atmosphericFog?.isFogExp2?{
+   ...atmosphericFog,density:Math.max(.003,atmosphericFog.density-options.groundMist.redistribute)
+  }:atmosphericFog;
+  let reliefDrawn=false;
+  if(relief&&bg){
+   const irradiance=t.reliefLight;
+   const daylight=sun?Math.max(0,t.dir.y)*sun.intensity/Math.PI:0;
+   const ambient=sky?sky.intensity/Math.PI:.26;
+   irradiance.setRGB(ambient*(sky?.color.r??1)+daylight*(sun?.color.r??1),
+    ambient*(sky?.color.g??1)+daylight*(sun?.color.g??1),
+    ambient*(sky?.color.b??1)+daylight*(sun?.color.b??1));
+   reliefDrawn=relief.draw(r,camera,fog?.color??bg,irradiance,fog?.density);
+   stats.reliefSamples=relief.samples??0;stats.reliefPixels=relief.covered??0;
+  }
   // Fixed order for ink layers, front-to-back solids, back-to-front transparents.
   meshes.sort((a,b)=>a.node.renderOrder-b.node.renderOrder||
-   (+!!a.node.material.transparent)-(+!!b.node.material.transparent)||
-   (a.node.material.transparent?b.z-a.z:a.z-b.z));
-  const frame={T,camera,lights,stats,fog:scene.fog,wakes,wake:this.wakeMap(wakes),
+   (+a.transparent)-(+b.transparent)||(a.transparent?b.z-a.z:a.z-b.z));
+  const landmarks=[];
+  if(reliefDrawn)for(const {node:anchor,radius} of options.farLandmarks??[]){
+   t.pos.setFromMatrixPosition(anchor.matrixWorld).applyMatrix4(camera.matrixWorldInverse);
+   const z=-t.pos.z;
+   if(z>radius&&z<=camera.far+radius){
+    const center=r.width*.5*(1+(camera.projectionMatrix.elements[0]*t.pos.x/z)-camera.projectionMatrix.elements[8]);
+    const extent=r.width*.5*camera.projectionMatrix.elements[0]*radius/(z-radius);
+    if(center+extent>0&&center-extent<r.width)
+     landmarks.push({left:center-extent,right:center+extent,far:z+radius});
+   }
+  }
+  const fogInk=fog&&{r:31*this.encode(fog.color.r),g:31*this.encode(fog.color.g),b:31*this.encode(fog.color.b)};
+  const frame={T,camera,lights,stats,fog,fogInk,wakes,wake:this.wakeMap(wakes),landmarks,
    reliefLimit:reliefDrawn?relief.registers[5]+19:Infinity};
+  const eye=t.eye.setFromMatrixPosition(camera.matrixWorld);
   for(const {node} of meshes){
    stats.meshes++;
    if(node.isInstancedMesh){
@@ -152,8 +206,21 @@ class FieldVideo {
      const g=node.geometry;if(!g.boundingSphere)g.computeBoundingSphere();
      t.sphere.copy(g.boundingSphere).applyMatrix4(t.matrix);
      if(!t.frustum.intersectsSphere(t.sphere)){stats.culled++;continue;}
+     let coverage=16;
+     if(node.userData.sceneryFade){
+      const reach=Math.min(9,t.sphere.radius);
+      const x=t.sphere.center.x-eye.x,z=t.sphere.center.z-eye.z;
+      const end=133+reach,distanceSquared=x*x+z*z;
+      if(distanceSquared>=end*end){stats.culled++;continue;}
+      const start=end-36;
+      if(distanceSquared>start*start){
+       const fade=(end-Math.sqrt(distanceSquared))/36;
+       coverage=Math.round(16*fade*fade*(3-2*fade));
+       if(!coverage){stats.culled++;continue;}
+      }
+     }
      if(node.instanceColor)node.getColorAt(i,t.colour);
-     this.submit(node,t.matrix,node.instanceColor?t.colour:null,frame);stats.instances++;
+     this.submit(node,t.matrix,node.instanceColor?t.colour:null,frame,coverage);stats.instances++;
     }
    }else if(node.isSprite){
     // Sprite geometry is a unit quad in the camera plane.
@@ -166,18 +233,18 @@ class FieldVideo {
   return stats;
  }
 
- submit(node,world,instance,frame){
+ submit(node,world,instance,frame,coverage=16){
   const g=node.geometry;
   if(!g?.attributes.position)return;
   const material=node.material;
   if(Array.isArray(material)){
    for(const group of g.groups){
-    const m=material[group.materialIndex];if(m?.visible)this.surface(node,world,instance,frame,m,group.start,group.count);
+    const m=material[group.materialIndex];if(m?.visible)this.surface(node,world,instance,frame,m,group.start,group.count,coverage);
    }
-  }else this.surface(node,world,instance,frame,material,0,Infinity);
+  }else this.surface(node,world,instance,frame,material,0,Infinity,coverage);
  }
 
- surface(node,matrix,instance,frame,mat,first,count){
+ surface(node,matrix,instance,frame,mat,first,count,coverage){
   const titleWater=!!node.userData.titleMaterial;
   const g=titleWater?this.titleSurface(frame.T,node.geometry):node.geometry;
   const at=g.attributes,positions=at.position,indices=g.index;
@@ -290,9 +357,14 @@ class FieldVideo {
     }
     red=red*lr+(mat.emissive?.r??0);green=green*lg+(mat.emissive?.g??0);blue=blue*lb+(mat.emissive?.b??0);
    }
+   v.haze=0;
    if(useFog){
     const f=fog.isFogExp2?1-Math.exp(-((v.z*fog.density)**2)):Math.max(0,Math.min(1,(v.z-fog.near)/(fog.far-fog.near)));
-    red+=(fog.color.r-red)*f;green+=(fog.color.g-green)*f;blue+=(fog.color.b-blue)*f;
+    // Texture ink must never tint the fog itself.
+    if(tex)v.haze=f;
+    else{
+     red+=(fog.color.r-red)*f;green+=(fog.color.g-green)*f;blue+=(fog.color.b-blue)*f;
+    }
    }
    const boost=warp?255/222:1;
    v.r=Math.min(1,this.encode(red)*boost);v.g=Math.min(1,this.encode(green)*boost);v.b=Math.min(1,this.encode(blue)*boost);
@@ -321,11 +393,21 @@ class FieldVideo {
     const level=span>area*8?3:span>area*4?2:span>area*2?1:0;
     sample=tex.levels[Math.min(tex.levels.length-1,level)];
    }
-   stats.triangles++;raster.triangle(a,b,c,sample,opacity,mat.depthWrite!==false);
+   stats.triangles++;raster.triangle(a,b,c,sample,opacity,mat.depthWrite!==false,useFog&&sample?frame.fogInk:null,
+    water&&mat.depthWrite===false&&opacity>.48,node.userData.surfaceTag||0,coverage);
   };
   for(let i=start;i+2<end;i+=3){
    const a=this.vertices[indices?indices.getX(i):i],b=this.vertices[indices?indices.getX(i+1):i+1],c=this.vertices[indices?indices.getX(i+2):i+2];
-   if(node.userData.terrainGeometry&&Math.min(a.z,b.z,c.z)>frame.reliefLimit&&Math.max(a.z,b.z,c.z)<239)continue;
+   const nearest=Math.min(a.z,b.z,c.z);
+   if(node.userData.terrainGeometry&&nearest>frame.reliefLimit&&Math.max(a.z,b.z,c.z)<239){
+    if(!frame.landmarks.length)continue;
+    // The relief plane still covers the horizon around the landmark.
+    // Keep exact foreground triangles in its screen columns to hide it
+    // behind sharp ridges or banks that a relief sample can miss.
+    if(a.z>far)project(a);if(b.z>far)project(b);if(c.z>far)project(c);
+    const left=Math.min(a.x,b.x,c.x),right=Math.max(a.x,b.x,c.x);
+    if(!frame.landmarks.some(anchor=>nearest<anchor.far&&right>=anchor.left&&left<=anchor.right))continue;
+   }
    if(a.z<near&&b.z<near&&c.z<near||a.z>far&&b.z>far&&c.z>far)continue;
    if(a.z>=near&&b.z>=near&&c.z>=near&&a.z<=far&&b.z<=far&&c.z<=far){emit(a,b,c);continue;}
    let polygon=[a,b,c];
@@ -344,7 +426,7 @@ class FieldVideo {
    const insideB=near?b.z>=depth:b.z<=depth;
    if(insideA!==insideB){
     const t=(depth-a.z)/(b.z-a.z),p={z:depth};
-    for(const k of ['cx','cy','r','g','b','u','v','a'])p[k]=a[k]+(b[k]-a[k])*t;
+    for(const k of ['cx','cy','r','g','b','u','v','a','haze'])p[k]=a[k]+(b[k]-a[k])*t;
     out.push(p);
    }
    if(insideB)out.push(b);a=b;insideA=insideB;
