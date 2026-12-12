@@ -122,6 +122,7 @@ class FieldVideo {
   }
   const r=this.raster,t=this.temp;
   r.watchWater(options.groundMist);
+  this.geometryUnit?.begin(r);
   t.frustum.setFromProjectionMatrix(t.clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
   const bg=scene.background?.isColor?scene.background:scene.fog?.color;
   r.clear(bg?(Math.round(this.encode(bg.r)*31)<<10)|(Math.round(this.encode(bg.g)*31)<<5)|Math.round(this.encode(bg.b)*31):0);
@@ -230,6 +231,7 @@ class FieldVideo {
    }else this.submit(node,node.matrixWorld,null,frame);
   }
   stats.rasterized=r.triangles;
+  this.geometryUnit?.end(r);
   return stats;
  }
 
@@ -279,6 +281,11 @@ class FieldVideo {
    v.x=hw*(1+(pr[0]*v.cx+pr[4]*v.cy-pr[8]*v.z+pr[12])*q);
    v.y=hh*(1-(pr[1]*v.cx+pr[5]*v.cy-pr[9]*v.z+pr[13])*q);
   };
+  // Packed attributes are the common cartridge format. Keep Three's accessors
+  // for normalized, interleaved and half-float inputs.
+  const packed=a=>a?.isBufferAttribute&&!a.isFloat16BufferAttribute&&!a.normalized&&a.itemSize===3?a.array:null;
+  const xyz=packed(positions),normals=packed(at.normal),rgb=packed(colors);
+  const index=indices?.isBufferAttribute&&!indices.normalized&&indices.itemSize===1?indices.array:null;
   let vertexStart=indices?0:start,vertexEnd=indices?positions.count:end;
   if(indices&&(start>0||end<indices.count)){
    let cached=this.indexSpans.get(indices);
@@ -301,8 +308,14 @@ class FieldVideo {
    }
    [vertexStart,vertexEnd]=span;
   }
+  if(this.geometryUnit&&!strips&&!mirror&&!titleWater&&!targets&&!(node.userData.terrainGeometry&&Number.isFinite(frame.reliefLimit))&&
+     this.geometryUnit.surface(g,colors,frame,mat,t,m,mv,normal,tintR,tintG,tintB,alpha,flip,coverage,node.userData.surfaceTag||0,
+      !!(raster.waterDepth&&water&&mat.depthWrite===false),useFog?fog:null,start,end,vertexStart,vertexEnd,tex,warp,uvMat,map?.flipY,raster.textureControl)){
+   raster.triangles+=this.geometryUnit.device.rasterCount();return;
+  }
   for(let i=vertexStart;i<vertexEnd;i++){
-   let x=positions.getX(i),y=positions.getY(i),z=positions.getZ(i);
+   const j=i*3;
+   let x=xyz?xyz[j]:positions.getX(i),y=xyz?xyz[j+1]:positions.getY(i),z=xyz?xyz[j+2]:positions.getZ(i);
    if(targets&&morph){
     const bx=x,by=y,bz=z;
     for(let k=0;k<targets.length;k++)if(morph[k]){
@@ -333,14 +346,28 @@ class FieldVideo {
     v.cx=mv[0]*x+mv[4]*y+mv[8]*z+mv[12];v.cy=mv[1]*x+mv[5]*y+mv[9]*z+mv[13];
     v.z=-(mv[2]*x+mv[6]*y+mv[10]*z+mv[14]);
    }
+   v.wx=wx;v.wy=wy;v.wz=wz;v.shaded=false;v.index=i;
+   if(v.z>=near&&v.z<=far){
+    project(v);v.outcode=(v.x<0?1:v.x>width?2:0)|(v.y<0?4:v.y>height?8:0);
+   }else v.outcode=v.z<near?16:32;
+  }
+  // Project first. Only shade vertices of triangles that survive clipping and face selection.
+  const shade=v=>{
+   if(v.shaded)return;
+   v.shaded=true;
+   const i=v.index,wx=v.wx,wy=v.wy,wz=v.wz;
    v.a=mirror&&wy<uniform.level.value+.008?0:colors?.itemSize===4?colors.getW(i):strips?at.stripeTone.getX(i):1;
-   let red=tintR*(colors?colors.getX(i):1),green=tintG*(colors?colors.getY(i):1),blue=tintB*(colors?colors.getZ(i):1);
+   const j=i*3;
+   let red=tintR*(rgb?rgb[j]:colors?colors.getX(i):1),green=tintG*(rgb?rgb[j+1]:colors?colors.getY(i):1),blue=tintB*(rgb?rgb[j+2]:colors?colors.getZ(i):1);
    if(titleWater){
     let haze=Math.min(1,Math.max(0,(5-wz)/53));haze=haze*haze*(3-2*haze);
     red=.16+.175*haze;green=.22+.15*haze;blue=.215+.111*haze;
    }
    if(lamp){
-    const n=t.n;if(at.normal)n.fromBufferAttribute(at.normal,i).applyNormalMatrix(normal);else n.set(0,1,0);
+    const n=t.n;
+    if(normals)n.set(normals[j],normals[j+1],normals[j+2]).applyNormalMatrix(normal);
+    else if(at.normal)n.fromBufferAttribute(at.normal,i).applyNormalMatrix(normal);
+    else n.set(0,1,0);
     const dot=Math.max(0,n.dot(dir)),hem=.5+.5*n.y,invPi=1/Math.PI;
     let lr=.26,lg=.26,lb=.26;
     if(sky){
@@ -376,12 +403,12 @@ class FieldVideo {
     v.u=uvMat[0]*u+uvMat[3]*w+uvMat[6];v.v=uvMat[1]*u+uvMat[4]*w+uvMat[7];
     if(!map.flipY)v.v=1-v.v;
    }
-   if(v.z>=near&&v.z<=far)project(v);
-  }
+  };
   const emit=(a,b,c)=>{
    if(a.x<0&&b.x<0&&c.x<0||a.x>width&&b.x>width&&c.x>width||a.y<0&&b.y<0&&c.y<0||a.y>height&&b.y>height&&c.y>height)return;
    const side=((b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x))*flip;
    if(mat.side===T.FrontSide&&side>=0||mat.side===T.BackSide&&side<=0)return;
+   shade(a);shade(b);shade(c);
    const opacity=(a.a+b.a+c.a)*alpha/3;
    if(opacity<=0)return;
    let sample=tex;
@@ -397,7 +424,8 @@ class FieldVideo {
     water&&mat.depthWrite===false&&opacity>.48,node.userData.surfaceTag||0,coverage);
   };
   for(let i=start;i+2<end;i+=3){
-   const a=this.vertices[indices?indices.getX(i):i],b=this.vertices[indices?indices.getX(i+1):i+1],c=this.vertices[indices?indices.getX(i+2):i+2];
+   const a=this.vertices[index?index[i]:indices?indices.getX(i):i],b=this.vertices[index?index[i+1]:indices?indices.getX(i+1):i+1],c=this.vertices[index?index[i+2]:indices?indices.getX(i+2):i+2];
+   if(a.outcode&b.outcode&c.outcode)continue;
    const nearest=Math.min(a.z,b.z,c.z);
    if(node.userData.terrainGeometry&&nearest>frame.reliefLimit&&Math.max(a.z,b.z,c.z)<239){
     if(!frame.landmarks.length)continue;
@@ -410,6 +438,7 @@ class FieldVideo {
    }
    if(a.z<near&&b.z<near&&c.z<near||a.z>far&&b.z>far&&c.z>far)continue;
    if(a.z>=near&&b.z>=near&&c.z>=near&&a.z<=far&&b.z<=far&&c.z<=far){emit(a,b,c);continue;}
+   shade(a);shade(b);shade(c);
    let polygon=[a,b,c];
    if(a.z<near||b.z<near||c.z<near)polygon=this.clip(polygon,near,true);
    if(a.z>far||b.z>far||c.z>far)polygon=this.clip(polygon,far,false);
@@ -425,7 +454,7 @@ class FieldVideo {
   for(const b of poly){
    const insideB=near?b.z>=depth:b.z<=depth;
    if(insideA!==insideB){
-    const t=(depth-a.z)/(b.z-a.z),p={z:depth};
+    const t=(depth-a.z)/(b.z-a.z),p={z:depth,shaded:true};
     for(const k of ['cx','cy','r','g','b','u','v','a','haze'])p[k]=a[k]+(b[k]-a[k])*t;
     out.push(p);
    }

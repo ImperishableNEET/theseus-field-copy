@@ -21,6 +21,7 @@ def build(output, rom=None, extra_notices=''):
     bios = make_bios()
     (MACHINE / 'monitor.rom').write_bytes(bios)
     embedded = block('station-monitor', bios) + block('bundled-cartridge', rom)
+    embedded += block('geometry-unit', (MACHINE / 'geometry-unit.wasm').read_bytes())
     embedded += block('reference-engine', (vendor / 'sval-0.6.12.js').read_bytes())
     notices = [GAME / 'LICENSE-FS32', GAME / 'THIRD-PARTY.md', GAME / 'three-LICENSE.txt',
                *sorted((GAME / 'lettering').glob('*-OFL.txt')),

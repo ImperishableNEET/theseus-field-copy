@@ -14,15 +14,16 @@ In the current source build, **Desert** leads to an inland freight yard. Look fo
 
 ## In the field
 
-| The drowned wood | The salt basin | The freight yard at dusk |
-| --- | --- | --- |
-| ![The surveyor wades in the shallows near the landing](screenshots/drowned-wood.png) | ![The surveyor approaches the freight yard and its red brake wheel](screenshots/freight-yard.png) | ![The same freight yard at dusk](screenshots/freight-yard-dusk.png) |
+![The surveyor in front of Copper Aqueduct with a rainbow over the salt basin](screenshots/copper-aqueduct.png)
 
-| Snow at the freight yard | Ice at the drowned wood | Detailed weather readings |
-| --- | --- | --- |
-| ![The surveyor and horse by the snowy brake yard with the compact weather HUD](screenshots/winter-freight-yard.png) | ![The surveyor and horse on the frozen shallows facing the ferry shelter, with the compact weather HUD](screenshots/frozen-drowned-wood.png) | ![Weather readings showing the air temperature, feels-like temperature, wind, humidity, pressure, and air quality](screenshots/weather-readings.png) |
+| Water and uplands | Inhabited country |
+| --- | --- |
+| ![Water channels and a broad escarpment in the open tundra](screenshots/open-tundra.png) | ![A traveler by a lit yurt camp in the needle ridges, from a recent playtest](screenshots/frontier-camp-yurt.png) |
+| ![Floating timber and a lily pad in the drowned wood](screenshots/drowned-wood.png) | ![A mounted surveyor by the landing on the frozen shallows](screenshots/frozen-drowned-wood.png) |
 
-![Pause screen with keyboard and mouse controls](screenshots/pause-menu.png)
+| Survey notebook | Detailed weather readings |
+| --- | --- |
+| ![Two water-level readings taken on different days at Umber Ice Weir ford](screenshots/field-notebook.png) | ![Air temperature, wind, humidity, pressure, air quality, cloud and visibility readings](screenshots/weather-readings.png) |
 
 ## Run from source
 

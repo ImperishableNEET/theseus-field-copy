@@ -320,6 +320,7 @@ class FieldOverlays {
  }
 
  paintShore(wood,inlet,tint,bearing,strength,m,p) {
+  if(this.geometryUnit?.shore(this,wood,inlet,tint,bearing,strength,m,p))return;
   const {width,height}=this.raster,output=this.back;
   const smooth=(a,b,v)=>{const t=Math.min(1,Math.max(0,(v-a)/(b-a)));return t*t*(3-2*t);};
   const firstX=(-1+1/width+p[8])/p[0],step=2/(width*p[0]);

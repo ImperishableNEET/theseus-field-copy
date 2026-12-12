@@ -255,6 +255,11 @@ async function startFieldStation(){
   doc.head.appendChild(crt);
   raster.write(0x20c,options.get('perspective')==='off'?0:1);
   const video=new FieldVideo(raster),overlays=new FieldOverlays(raster);
+  try{
+   const binary=await stationImage('geometry-unit','machine/geometry-unit.wasm');
+   const compiled=await WebAssembly.instantiate(binary,{env:{exp:Math.exp,atan2:Math.atan2}});
+   overlays.geometryUnit=video.geometryUnit=new FieldGeometryUnit(compiled.instance);video.geometryUnit.inks.set(video.srgb);
+  }catch(error){console.warn('Using the JavaScript geometry unit.',error);}
   const shadeEnabled=options.get('shade')!=='off';
   const reducedShutter=win.matchMedia('(prefers-reduced-motion: reduce)');
   let frozenBank=null,frozenScene=null,washLevel=-1,shutterTime=0;
@@ -421,7 +426,7 @@ async function startFieldStation(){
  function clock(stamp){
   if(!running)return;
   if(stamp+.5>=nextBlank){
-   now=stamp;nextBlank=stamp+1000/60-(Math.max(0,stamp-nextBlank)%(1000/60));stats.blanks++;
+   now=stamp;nextBlank+=(1+Math.floor((stamp+.5-nextBlank)/(1000/60)))*(1000/60);stats.blanks++;
    try{if(cpu.run(100000)==='halt')running=false}catch(error){fault(error)}
   }
   if(running)requestAnimationFrame(clock);

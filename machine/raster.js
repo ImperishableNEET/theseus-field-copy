@@ -83,6 +83,24 @@ class FieldRaster {
   const hazeB = fog ? (b.haze - haze) * invArea : 0;
   const hazeC = fog ? (c.haze - haze) * invArea : 0;
   const output = this.pixels, depth = this.depth, waterDepth = water&&this.waterDepth;
+  // Opaque untextured geometry needs only depth, Gouraud ink and the surface tag.
+  // Keep that inner loop small enough to specialize without texture or blend state.
+  if (!texture && opacity === 1 && writeDepth && !waterDepth && coverage === 16) {
+   const tags=this.surfaceTags, tag=surfaceTag&3;
+   for(let y=y0;y<=y1;y++,rowA+=dyA,rowB+=dyB,rowC+=dyC){
+    let ea=rowA,eb=rowB,ec=rowC,index=y*this.width+x0;
+    for(let x=x0;x<=x1;x++,index++,ea+=dxA,eb+=dxB,ec+=dxC){
+     if(ea<0||eb<0||ec<0||(ea===0&&!includeA)||(eb===0&&!includeB)||(ec===0&&!includeC))continue;
+     const z=Math.fround(za+eb*zb+ec*zc);
+     if(z<depth[index])continue;
+     depth[index]=z;
+     output[index]=flat?solid:((ra+eb*rb+ec*rc+.5)<<10)|((ga+eb*gb+ec*gc+.5)<<5)|((ba+eb*bb+ec*bc+.5)|0);
+     const shift=(index&3)*2,byte=index>>2;
+     tags[byte]=(tags[byte]&~(3<<shift))|(tag<<shift);
+    }
+   }
+   return;
+  }
   for (let y = y0; y <= y1; y++, rowA += dyA, rowB += dyB, rowC += dyC) {
    let ea = rowA, eb = rowB, ec = rowC, index = y * this.width + x0;
    let blockStart=0, blockEnd=-1, uStart=0, vStart=0, uStep=0, vStep=0;

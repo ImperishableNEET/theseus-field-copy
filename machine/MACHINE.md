@@ -6,7 +6,7 @@ Field Station 32 is the development kit used to build and test Theseus Field Cop
 
 Open `emulator.html` from the release's static server, or open the self-contained HTML produced by `build_portable.py`. Both boot the same cartridge. The emulator's software video mode works without WebGL. Widescreen changes the camera composition and stretches the native raster to the selected aspect. The direct browser edition in `index.html` also offers a wider internal raster and the enhanced ferry presentation.
 
-Append `?engine=reference` to run the cartridge's game scripts through the bundled Sval interpreter. The default uses the browser JavaScript engine for these scripts. Both run the same native monitor and kernels. Append `?video=assisted` for the WebGL display path. The two switches can be combined using `&`. The cartridge loader is for trusted local game code and does not isolate untrusted cartridges.
+Append `?engine=reference` to run the cartridge's game scripts through the bundled Sval interpreter. The default uses the browser JavaScript engine for these scripts. Both run the same native monitor and kernels. The Theseus cartridge presents at 60 Hz by default. The software video device accelerates standard mesh transforms, RGB555 rasterization and shore sampling with a bundled WebAssembly implementation. Custom materials and unsupported submissions use the JavaScript device on the same buffers. The JavaScript implementation also runs the full scene if WebAssembly is unavailable. Append `?video=assisted` for the WebGL display path. The two switches can be combined using `&`. The cartridge loader is for trusted local game code and does not isolate untrusted cartridges.
 
 ## Processor and video
 
@@ -108,6 +108,13 @@ Battery memory has 512 KiB. The lower 384 KiB holds the game's sorted key/value 
 The 24-byte little-endian header begins with ASCII `FC32`, followed by five 32-bit values giving version, firmware length, kernel length, boot artwork length and file count. Firmware, kernels and boot artwork follow in that order. Each file has a 16-bit UTF-8 path length, a 32-bit data length, path bytes and data bytes. A final CRC32 covers all preceding bytes.
 
 On reset, the CPU executes the independent FSBI monitor ROM in `machine/monitor.rom`. It paints a full RGB555 service card and holds it for 72 vertical blanks. The loader then validates the cartridge and transfers control to its entry program, which calls SYS 0 to mount the game. The boot-artwork field of a current cartridge is empty. SYS 1 and SYS 2 service frame and input dispatch. Player acceleration and braking and the director's random-number step execute on the same emulated CPU as the monitor. World generation, combat, collision and audio sequencing execute as cartridge scripts through the SDK. The implementation models functional behavior. Hardware timing, production cost and feasibility on physical silicon remain unmeasured.
+
+The portable builder includes the checked-in geometry module. To rebuild it after changing its C source, run this from the release directory with a WebAssembly-targeting Clang and LLD (or substitute `zig cc` for `clang`).
+
+```sh
+clang -target wasm32-freestanding -O3 -ffp-contract=off -fno-math-errno -nostdlib -Wl,--no-entry,--strip-all,--export=plane,--export=draw,--export=rasterCount,--export=shore,--export=shoreTable,--export=__heap_base,--initial-memory=33554432 machine/geometry-unit.c -o machine/geometry-unit.wasm
+node machine/test-geometry-unit.cjs
+```
 
 Rebuild the ROM with `python machine/build_cart.py` from the release directory. The Node checks in `machine/test-*.cjs` cover instruction execution, cartridge boot, native gameplay kernels, the triangle device and battery memory.
 
