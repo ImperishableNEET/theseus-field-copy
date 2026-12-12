@@ -107,7 +107,7 @@ function mortaredGeometry(w,h,d,style,variant,baseHeight){
  for(let r=0;r<3;r++)for(let i=0;i<5;i++){
   const j=(i+1)%5,a=rings[r][i],b=rings[r][j],k=pos.length/3;
   const span=Math.hypot(a[0]-b[0],a[2]-b[2]),level=[.69,.96,1.07][r];
-  for(const [v,u] of [[a,0],[b,span],[rings[r+1][j],span],[rings[r+1][i],0]])
+  for(const [v,u] of /** @type {[number[], number][]} */ ([[a,0],[b,span],[rings[r+1][j],span],[rings[r+1][i],0]]))
    add(v,phase+u/(single?2:2*spec.length),phase+v[1]/(single?2:4*spec.bed),level);
   index.push(k,k+1,k+2,k,k+2,k+3);
  }
@@ -167,6 +167,7 @@ function aqueductPier(parent,x,courseOffset){
  const shape=geo('aqueduct pier'+courseOffset,()=>{
   const vertices=[],uv=[],colors=[],indices=[];
   // Half widths and depths. The toe sits below the sand, the collar above head height.
+  /** @type {[number, number, number][]} */
   const rings=[[-.5,.475,.85],[2.05,.45,.81],[2.12,.52,.88],[2.34,.52,.88],
    [2.36,.445,.80],[5.72,.39,.73],[5.84,.55,.92],[6.50,.55,.92]];
   for(let j=0;j<rings.length-1;j++){
@@ -174,7 +175,7 @@ function aqueductPier(parent,x,courseOffset){
    const lower=corners(rings[j]),upper=corners(rings[j+1]);
    for(let i=0;i<4;i++){
     const n=(i+1)%4,base=vertices.length/3,width=i%2?rings[j][2]*2:rings[j][1]*2;
-    for(const [v,u] of [[lower[i],0],[lower[n],width],[upper[n],width],[upper[i],0]]){
+    for(const [v,u] of /** @type {[number[], number][]} */ ([[lower[i],0],[lower[n],width],[upper[n],width],[upper[i],0]])){
      vertices.push(...v);uv.push(u/2+courseOffset*.25+i*.25,v[1]/2+courseOffset*.25);
      const tone=j===1||j===5?.72:j===2||j===6?.94:.85+.13*Math.min(1,Math.max(0,v[1]/1.5));
      colors.push(tone,tone,tone);

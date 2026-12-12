@@ -229,6 +229,7 @@ function watershedRouteNetwork(route){
   spill:weirPoint(route,spillCrossingDistance)
  };
  const edges=[];
+ /** @param {string} id @param {string} from @param {string} to @param {FieldMotion[]} [between] @param {boolean | 'spill'} [crossing] */
  function connect(id,from,to,between=[],crossing=false){
   const points=[places[from],...between,places[to]];
   if(!crossing)avoidRouteFootings(points,footings);
@@ -248,7 +249,7 @@ function watershedRouteNetwork(route){
   const bounds=[Math.min(...xs)-2,Math.min(...zs)-2,Math.max(...xs)+2,Math.max(...zs)+2];
   edges.push({id,from,to,points:samples,bends:points,length,crossing,bounds});
  }
- for(const [bank,side] of [['west',-1],['east',1]]){
+ for(const [bank,side] of /** @type {[string, number][]} */ ([['west',-1],['east',1]])){
   connect(bank+'-ford',bank,'ford',[marker(side*8),marker(side*4)],true);
   const between=[];
   // Round the back of the spring works on dry ground. The bank trail
@@ -308,7 +309,7 @@ function avoidRouteFootings(points,lots){
   const corners=[{x:-x,z:-z},{x,z:-z},{x,z},{x:-x,z}];
   function clear(a,b){
    let enter=0,exit=1;
-   for(const [axis,half] of [['x',halfX],['z',halfZ]]){
+   for(const [axis,half] of /** @type {['x' | 'z', number][]} */ ([['x',halfX],['z',halfZ]])){
     const stride=b[axis]-a[axis];
     if(Math.abs(stride)<1e-6){
      if(Math.abs(a[axis])>=half)return true;

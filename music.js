@@ -15,6 +15,7 @@ const scoreProfiles={
 };
 let windGain,windFilter,windPan,scoreBus,nextPulse=0,bar=0,stepInBar=0,scoreScene='',scoreHunt=0,scoreStride=0,lastMusicPoint;
 const liftScoreProfile={root:196,clock:.255,meter:8};
+/** @type {[number, string, number, number, number][]} */
 const freightCall=[
  [0,'reed',0,.15,-.20],[.16,'reed',5,.115,-.20],[.45,'reed',4,.12,-.12],
  [.65,'wire',7,.13,.22],[1.15,'reed',0,.13,.09]

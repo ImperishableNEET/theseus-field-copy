@@ -25,6 +25,7 @@ function enterFieldAnnex(checkpoint){
  ];
  const links=[[0,1],[1,2],[2,3]];
  const grid=new Map(cells.map(cell=>[cell.gx+','+cell.gz,cell]));
+ /** @type {{annex: boolean, style: string, outside: typeof outside, plan: {grid: typeof grid}, level: number, runoff: number, moving: boolean, focus: THREE.Vector3, changed: boolean, spec: {entry: FieldMotion & {yaw: number}}, arrived?: THREE.Group, warm?: THREE.PointLight}} */
  const room=regionalRoom={annex:true,style:'annex',outside,plan:{grid},level:0,runoff:0,moving:false,
   focus:new THREE.Vector3(),changed:false,spec:{entry:{x:checkpoint.x,z:checkpoint.z,yaw:checkpoint.yaw}}};
  viewAngle=0;

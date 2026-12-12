@@ -79,6 +79,7 @@ function planFrontierCamps(tile){
   watershedRouteNetwork(route).edges.filter(edge=>watershedCartRoad(edge.id))
    .map(edge=>({points:edge.points,destination:{id:route.site.id,name:route.site.name}})));
  const wagon=paths.length?frontierCampCartPad(tile,paths):null;
+ /** @type {{x: number, y: number, z: number, yaw: number, kind: string, lee?: number, destination?: {id: string, name: string}, focus?: FieldMotion, highGround?: boolean, path?: FieldMotion[]}[]} */
  const pads=wagon?[wagon]:[];
  const target=tile.frontierWork?.kind==='alidade'?tile.frontierWork:tile.site;
  const shore=tile.frontierPools?.[0]??tile.frontierPool;

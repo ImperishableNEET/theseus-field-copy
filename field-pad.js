@@ -11,6 +11,7 @@ const fieldPad=(()=>{
  const commands={shield:'f',map:'i',leftC:'q',rightC:'r',upC:'v',downC:'c',...directions};
  // Full HID report 0x30. Button bits exclude battery, charging and stick bytes.
  const fullReportButtons={a:3,b:2,lock:23,shield:6,start:9,map:22,leftC:1,rightC:8,upC:0,downC:7,up:17,down:16,left:19,right:18};
+ /** @type {Record<string, {button: number} | {axis: number, center: number, sign: number, range: number}>} */
  const directDefaults=Object.fromEntries(Object.keys(fullReportButtons).map((role,button)=>[role,{button}]));
  directDefaults.x={axis:0,center:0,sign:1,range:.8};
  directDefaults.z={axis:1,center:0,sign:1,range:.8};
@@ -406,12 +407,12 @@ const fieldPad=(()=>{
   const mapping=profile??standard,role=actionSelect.value;
   const assigned=mapping[role];
   bindingOutput.textContent=assigned?padNames[assigned.physical??role]:'Unbound';
-  layout.querySelector('[data-pad=bind]').disabled=!profile||!pad;
-  layout.querySelector('[data-pad=reset]').disabled=!pad||!profile;
-  layout.querySelector('[data-pad=save]').disabled=!pad||!profile;
+  ;(/** @type {HTMLButtonElement} */ (layout.querySelector('[data-pad=bind]'))).disabled=!profile||!pad;
+  ;(/** @type {HTMLButtonElement} */ (layout.querySelector('[data-pad=reset]'))).disabled=!pad||!profile;
+  ;(/** @type {HTMLButtonElement} */ (layout.querySelector('[data-pad=save]'))).disabled=!pad||!profile;
   const physical=physicalMap(mapping);
   for(const node of layout.querySelectorAll('[data-control]')){
-   const name=node.dataset.control,entry=physical[name];
+   const name=(/** @type {SVGElement} */ (node)).dataset.control,entry=physical[name];
    node.classList.toggle('selected',entry?.role===role);
    node.classList.toggle('lit',Boolean(pad&&(name==='stick'?profile&&Math.hypot(stick(pad).x,stick(pad).z)>.1:entry&&buttonActive(pad,entry.source))));
   }
@@ -424,11 +425,11 @@ const fieldPad=(()=>{
   profile=defaults;profiles[pad.id]=defaults;
   return true;
  }
- layout.querySelector('[data-pad=reset]').onclick=()=>{
+ ;(/** @type {HTMLButtonElement} */ (layout.querySelector('[data-pad=reset]'))).onclick=()=>{
   const pad=activePad();if(!resetBindings(pad))return;
   rebind=null;controlStatus.textContent='Default bindings restored for this session.';refreshControls(pad);
  };
- layout.querySelector('[data-pad=save]').onclick=()=>{
+ ;(/** @type {HTMLButtonElement} */ (layout.querySelector('[data-pad=save]'))).onclick=()=>{
   const pad=activePad();if(!pad||!profile)return;
   const next={...savedProfiles,[pad.id]:profile};
   try{
@@ -454,13 +455,13 @@ const fieldPad=(()=>{
   controlPressed=heldPhysicalButtons(pad);
   rebind=actionSelect.value;controlStatus.textContent='Press the physical button for '+bindNames[rebind]+'.';
  }
- layout.querySelector('[data-pad=bind]').onclick=armBinding;
- layout.querySelector('[data-pad=calibrate]').onclick=()=>{
+ ;(/** @type {HTMLButtonElement} */ (layout.querySelector('[data-pad=bind]'))).onclick=armBinding;
+ ;(/** @type {HTMLButtonElement} */ (layout.querySelector('[data-pad=calibrate]'))).onclick=()=>{
   const pad=activePad();closeControls();
   if(pad?.direct){showDevices(readPads());open(pad)}else showSetup();
  };
- layout.querySelector('[data-pad=back]').onclick=closeControls;
- layout.querySelector('[data-pad=mouse]').onclick=()=>{closeControls();showMenu('mouse','Mouse controls','Back','')};
+ ;(/** @type {HTMLButtonElement} */ (layout.querySelector('[data-pad=back]'))).onclick=closeControls;
+ ;(/** @type {HTMLButtonElement} */ (layout.querySelector('[data-pad=mouse]'))).onclick=()=>{closeControls();showMenu('mouse','Mouse controls','Back','')};
  function heldPhysicalButtons(pad,physical=physicalMap(profile)){
   return new Set(Object.keys(physical).filter(name=>buttonActive(pad,physical[name].source)));
  }
@@ -471,14 +472,15 @@ const fieldPad=(()=>{
    const index=controls.indexOf(focused);
    if(controls.length)controls[(index+(role==='up'?(index<0?0:-1):1)+controls.length)%controls.length].focus();
   }else if(focused?.tagName==='SELECT'&&container.contains(focused)&&(role==='left'||role==='right')){
-   const options=focused.options;
+   const select=/** @type {HTMLSelectElement} */ (focused);
+   const options=select.options;
    if(!options.length)return;
    const step=role==='left'?-1:1;
-   focused.selectedIndex=(focused.selectedIndex+step+options.length)%options.length;
+   select.selectedIndex=(select.selectedIndex+step+options.length)%options.length;
    focused.dispatchEvent(new Event('change'));
   }else if(role==='a'&&container.contains(focused)){
-   if(focused.tagName==='BUTTON')focused.click();
-   else if(focused===actionSelect)layout.querySelector('[data-pad=bind]').focus();
+   if(focused.tagName==='BUTTON')(/** @type {HTMLButtonElement} */ (focused)).click();
+   else if(focused===actionSelect)(/** @type {HTMLButtonElement} */ (layout.querySelector('[data-pad=bind]'))).focus();
   }
  }
  function dialogDirection(pad){

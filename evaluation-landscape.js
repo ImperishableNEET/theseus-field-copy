@@ -144,6 +144,7 @@ function buildEvaluationLandscape(westIndex){
  const westDock=ferry.docks[westIndex],farDock=ferry.docks[1-westIndex],west=westDock.stop,far=farDock.stop;
  const unit=(x,z)=>{const n=Math.hypot(x,z)||1;return {x:x/n,z:z/n}};
  const center=lakeside.center,out=unit(far.x-center.x,far.z-center.z),w=unit(west.x-center.x,west.z-center.z);
+ /** @type {{west: FieldMotion, far: FieldMotion, world: typeof world, ux: number, uz: number, westUx: number, westUz: number, bend?(at: number): number, pathAt?(at: number, offset?: number): FieldMotion, sign?: FieldMotion, reflection?: FieldMotion & {ux: number, uz: number}}} */
  const e=evaluationLand={west,far,world,ux:out.x,uz:out.z,westUx:w.x,westUz:w.z};
  e.bend=t=>2.8*Math.sin(t*.076)-1.2*Math.sin(t*.14);
  e.pathAt=(t,offset=0)=>({x:far.x+t*e.ux+(e.bend(t)+offset)*e.uz,z:far.z+t*e.uz-(e.bend(t)+offset)*e.ux});

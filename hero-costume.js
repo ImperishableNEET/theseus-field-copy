@@ -77,7 +77,7 @@ function hangScabbard(body){
   strap.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),diff.normalize());
  }
  body.updateMatrixWorld(true);
- for(const [y,anchor] of [[-.105,[-.307,.088,-.057]],[-.30,[-.26,.09,.125]]]){
+ for(const [y,anchor] of /** @type {[number, [number, number, number]][]} */ ([[-.105,[-.307,.088,-.057]],[-.30,[-.26,.09,.125]]])){
   const end=new THREE.Vector3(-.084,y+.025,.016).applyMatrix4(root.matrix);
   drop(anchor,end.toArray());
   rock(...anchor,.020,.021,.019,0xb99a63,body);

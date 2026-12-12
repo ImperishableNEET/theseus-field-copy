@@ -41,10 +41,10 @@ function fieldHitchPostActive(post){
 }
 
 function addSettlementHitchPosts(){
- for(const [name,lane,distances] of [
+ for(const [name,lane,distances] of /** @type {[string, number, number[]][]} */ ([
   ['lime-row',6.35,[2.1,19.6,22,1.3]],
   ['kettle-bank',-13.15,[2.1,19.6,22,1.3]]
- ]){
+ ])){
   for(const d of distances){
    const {x,z}=quarryRailPoint(d,lane);
    const stand=quarryRailPoint(d+(d<4?-2.45:2.45),lane);
@@ -198,7 +198,7 @@ function tickFieldHitchRopes(){
   h.root.worldToLocal(h.neck.localToWorld(hitchRopeStart.set(0,.47,-.76)));
   h.root.worldToLocal(hitchRopeEnd.set(post.x,post.anchorY,post.z));
   hitchRopeMid.copy(hitchRopeStart).lerp(hitchRopeEnd,.5);hitchRopeMid.y-=.16;
-  for(const [i,from,to] of [[0,hitchRopeStart,hitchRopeMid],[1,hitchRopeMid,hitchRopeEnd]]){
+  for(const [i,from,to] of /** @type {[number, THREE.Vector3, THREE.Vector3][] } */ ([[0,hitchRopeStart,hitchRopeMid],[1,hitchRopeMid,hitchRopeEnd]])){
    const strand=rope.children[i];
    strand.position.copy(from).lerp(to,.5);
    strand.scale.y=from.distanceTo(to);

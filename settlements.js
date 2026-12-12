@@ -99,7 +99,7 @@ function buildSettlements(){
   const p=quarryRailPoint(d,-6.42);return [p.x,p.z];
  }),0,.13,0x6c5946);
  wheelMark.position.y=.025;
- quarrySettlements={root,bridge,paddle,draw:Number(draw),residents,windows,lamplight,repair,wheelMark};
+ quarrySettlements=/** @type {{root: typeof root, bridge: typeof bridge, paddle: typeof paddle, draw: number, residents: typeof residents, windows: typeof windows, lamplight: typeof lamplight, repair: typeof repair, wheelMark: typeof wheelMark, laundry?: typeof laundry, clothes?: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshLambertMaterial>[], drying?: typeof drying}} */ ({root,bridge,paddle,draw:Number(draw),residents,windows,lamplight,repair,wheelMark});
  // The lit window material belongs to this landscape and is shared across all its houses.
  root.userData.settlementLight=lamplight;
  target(lock.position.x,lock.position.z,()=>record.bankFootbridge?'':'E · Release the bridge catch',()=>{
@@ -112,7 +112,7 @@ function buildSettlements(){
  const clothes=[];
  for(const [x,h,c] of [[-.69,1.18,0xbb9d6d],[.04,1.52,0xc9b794],[.76,.92,0xa27a60]]){
   const sheet=new THREE.PlaneGeometry(.53,h,1,3);
-  sheet.attributes.position.setUsage(THREE.DynamicDrawUsage);
+  ;(/** @type {THREE.BufferAttribute} */ (sheet.attributes.position)).setUsage(THREE.DynamicDrawUsage);
   sheet.boundingSphere=new THREE.Sphere(new THREE.Vector3(),h);
   const ink=new THREE.MeshLambertMaterial({color:c,side:THREE.DoubleSide});
   const fabric=new THREE.Mesh(sheet,ink);

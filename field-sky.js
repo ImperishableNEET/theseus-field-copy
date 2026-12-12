@@ -1182,13 +1182,13 @@ function updateFieldSky(p,v,fringe,upland,outer){
    night.r+=palette.night.r*mass;night.g+=palette.night.g*mass;night.b+=palette.night.b*mass;
    total+=mass;
   }
-  scene.background.lerp(day.multiplyScalar(1/total),outer.first*.90);
+  (/** @type {THREE.Color} */ (scene.background)).lerp(day.multiplyScalar(1/total),outer.first*.90);
   a.nightColor.lerp(night.multiplyScalar(1/total),outer.first*.90);
  }
- scene.background.lerp(weatherInk,cover*.24+clouds.rain*.40+clouds.deck*.12)
+ (/** @type {THREE.Color} */ (scene.background)).lerp(weatherInk,cover*.24+clouds.rain*.40+clouds.deck*.12)
   .lerp(duskInk,(1-blendAt(Math.abs(elevation),.015,.27))*(1-cover*.6)*(1-clouds.rain))
   .lerp(a.nightColor.lerp(nightWeatherInk,cover*.25+clouds.rain*.18),1-light);
- if(flash>0)scene.background.lerp(lightningInk,flash);
+ if(flash>0)(/** @type {THREE.Color} */ (scene.background)).lerp(lightningInk,flash);
  const visibility=fieldVisibility(p,rain,storm.snow+.35*storm.sleet,wind,air,reading);
  a.visibility=visibility;a.mistWind=wind;
  // Strengthen clear light after the weather has had its say. Fog, smoke,
@@ -1196,7 +1196,7 @@ function updateFieldSky(p,v,fringe,upland,outer){
  const filtered=Math.max(clouds.deck,clouds.rain,visibility.mist,visibility.smog,visibility.blizzard,air.dustStorm);
  const openAir=1-blendAt(filtered,.13,.77);
  const clear=light*openAir,clearNight=(1-light)*openAir;
- scene.background.lerp(clearHorizonInk,.31*clear*blendAt(elevation,.12,.48));
+ (/** @type {THREE.Color} */ (scene.background)).lerp(clearHorizonInk,.31*clear*blendAt(elevation,.12,.48));
  updateFieldRimePosts(p,wind);
  const rainbow=fieldRainbowStrength(p,t,u.solar.value,clouds,visibility);
  a.rainbow=rainbow;
@@ -1204,19 +1204,19 @@ function updateFieldSky(p,v,fringe,upland,outer){
  const hazeInk=a.hazeInk??=new THREE.Color();
  if(visibility.mist>.02){
   hazeInk.setHex(light>.3?0xa1aca8:0x536876);
-  scene.background.lerp(hazeInk,visibility.mist*.61);
+  (/** @type {THREE.Color} */ (scene.background)).lerp(hazeInk,visibility.mist*.61);
  }
  if(visibility.smog>.02){
   hazeInk.setHex(light>.3?0x9c8b69:0x544c45);
-  scene.background.lerp(hazeInk,visibility.smog*.58);
+  (/** @type {THREE.Color} */ (scene.background)).lerp(hazeInk,visibility.smog*.58);
  }
  if(air.dustStorm>.02){
   hazeInk.setHex(0xc2a17b);
-  scene.background.lerp(hazeInk,air.dustStorm*.52);
+  (/** @type {THREE.Color} */ (scene.background)).lerp(hazeInk,air.dustStorm*.52);
  }
  if(visibility.blizzard>.035){
   hazeInk.setHex(light>.3?0xb8c0c3:0x6a7886);
-  scene.background.lerp(hazeInk,visibility.blizzard*.67);
+  (/** @type {THREE.Color} */ (scene.background)).lerp(hazeInk,visibility.blizzard*.67);
  }
  u.horizon.value.copy(scene.background);u.light.value=a.light=light;u.cover.value=a.cover=cover;
  updateFieldOptics(a,p,reading,clouds,visibility,wind,air,light);
@@ -1244,7 +1244,7 @@ function updateFieldSky(p,v,fringe,upland,outer){
  u.driftZ.value=flow.cloudZ;
  u.highDrift.value.set(flow.highX,flow.highZ);
  const dispersal=blendAt(wind.openSpeed,4,14)*(1-rain);
- scene.fog.color.copy(scene.background);scene.fog.density=visibility.haze+.0068-.0032*clear-.0026*clearNight+.0026*cover+.0016*wood+
+ scene.fog.color.copy(/** @type {THREE.Color} */ (scene.background));(/** @type {THREE.FogExp2} */ (scene.fog)).density=visibility.haze+.0068-.0032*clear-.0026*clearNight+.0026*cover+.0016*wood+
   .0042*frontierWeight(outer,'tidal')*(1-.66*dispersal)+.0012*frontierWeight(outer,'canopy')-.0016*frontierWeight(outer,'needle')-.0016*dispersal;
  a.hemi.color.setRGB(.745-.055*clear-.13*clearNight,.737+.044*clear-.045*clearNight,
   .617+.237*clear+.16*clearNight);

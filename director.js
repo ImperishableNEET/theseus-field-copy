@@ -11,9 +11,9 @@ const beatWeights=[
 let conductor=null;
 function startDirector(){
  const memory=record.director??={mapSpots:[],retreats:0,feinted:false,encounters:[]};
- conductor={beat:'roam',clock:0,next:12,still:0,travel:0,pressure:0,rest:0,quiet:0,
+ conductor=/** @type {{beat: string, clock: number, next: number, still: number, travel: number, pressure: number, rest: number, quiet: number, rng: number, home: typeof hopper, guest: ReturnType<typeof createHopper>, memory: typeof memory, knock: unknown, listenUntil: number, away: boolean, returned: boolean, crouchRange: number, feint: unknown, trace: unknown[], aqueducts?: Set<string>, bearingCheck?: number}} */ ({beat:'roam',clock:0,next:12,still:0,travel:0,pressure:0,rest:0,quiet:0,
   rng:(record.seed^0x371f218d)>>>0,home:hopper,guest:null,memory,
-  knock:null,listenUntil:0,away:false,returned:false,crouchRange:0,feint:null,trace:[]};
+  knock:null,listenUntil:0,away:false,returned:false,crouchRange:0,feint:null,trace:[]});
  conductor.aqueducts=new Set(Object.keys(record.survey).filter(id=>record.survey[id].bearingVisit));
  conductor.bearingCheck=0;
  // Spawning at a latch does not count as arriving from another visit.
@@ -174,7 +174,9 @@ const fieldNests=[
 function stageGuest(d){
  const p=hero.position,old=d.guest?.root.position;
  if(old&&(Math.hypot(old.x-p.x,old.z-p.z)<40||(!behindCamera(old.x,old.z)&&Math.hypot(old.x-p.x,old.z-p.z)<85)))return false;
- let nearest=null,best=old?Math.min(130,Math.hypot(old.x-p.x,old.z-p.z)-18):130;
+ /** @type {{id: string, x: number, z: number, profile?: string}} */
+ let nearest=null;
+ let best=old?Math.min(130,Math.hypot(old.x-p.x,old.z-p.z)-18):130;
  function consider(nest){
   const {id,x,z}=nest,dist=Math.hypot(x-p.x,z-p.z);
   if(dist>=best||d.memory.encounters.includes(id)||!watcherIsActive(nest)||!canWalk(x,z)||

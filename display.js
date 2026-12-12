@@ -310,7 +310,7 @@ function drawCartridge(){
   if(camera.far!==far){camera.far=far;camera.updateProjectionMatrix()}
   uploadFieldScroll();
   const flash=document.getElementById('wash').getAnimations()[0];
-  const wash=flash?Number(flash.effect.getKeyframes()[0].opacity)*(1-(flash.effect.getComputedTiming().progress??1)):0;
+  const wash=flash?Number((/** @type {KeyframeEffect} */ (flash.effect)).getKeyframes()[0].opacity)*(1-(flash.effect.getComputedTiming().progress??1)):0;
   const atmosphere=world?.userData.atmosphere;
   window.fieldSurface.picture(scene,camera,THREE,screenInk,{
    surfacePass:quarryWaterSpans,phase,overlay,widePicture,lakeHorizon,revision:lastInkKey,wash,elapsed,actor:hero,relief,
@@ -320,6 +320,8 @@ function drawCartridge(){
   });
   document.documentElement.classList.add('signal-ready');return;
  }
+ // The station renderer returned above. Only WebGL renders these targets.
+ const webgl=/** @type {THREE.WebGLRenderer} */ (renderer);
  const uniforms=displayMaterial.uniforms;
  uniforms.trail.value=0;
  if(!frozen||freezeActor!==hero){
@@ -337,13 +339,13 @@ function drawCartridge(){
   previousActor=field?hero:null;previousYaw=hero?.rotation.y||0;previousTime=elapsed;
   previousView.copy(camera.quaternion);previousPosition.copy(camera.position);
   uniforms.frame.value=currentPicture.texture;uniforms.past.value=old.texture;
-  renderer.setRenderTarget(currentPicture);renderer.render(scene,camera);
+  webgl.setRenderTarget(currentPicture);webgl.render(scene,camera);
  }
  freezeActor=frozen?hero:null;
  displayMaterial.uniforms.inPause.value=frozen?1:0;
  const flash=document.getElementById('wash').getAnimations()[0];
- displayMaterial.uniforms.wash.value=flash?Number(flash.effect.getKeyframes()[0].opacity)*(1-(flash.effect.getComputedTiming().progress??1)):0;
- renderer.setRenderTarget(null);renderer.render(displayScene,displayCamera);
+ displayMaterial.uniforms.wash.value=flash?Number((/** @type {KeyframeEffect} */ (flash.effect)).getKeyframes()[0].opacity)*(1-(flash.effect.getComputedTiming().progress??1)):0;
+ webgl.setRenderTarget(null);webgl.render(displayScene,displayCamera);
  if(!document.documentElement.classList.contains('signal-ready'))document.documentElement.classList.add('signal-ready');
 }
 let flameFrames;
@@ -380,7 +382,7 @@ function paintWickSmoke(sources){
  if(!sources.length){if(wickSmokeMesh)wickSmokeMesh.visible=false;return}
  if(!wickSmokeMesh){
   const g=new THREE.BufferGeometry();
-  for(const [name,size] of [['position',3],['color',4]])
+  for(const [name,size] of /** @type {[string, number][]} */ ([['position',3],['color',4]]))
    g.setAttribute(name,new THREE.BufferAttribute(new Float32Array(18*3*size),size).setUsage(THREE.DynamicDrawUsage));
   wickSmokeMesh=new THREE.Mesh(g,new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide,transparent:true,depthWrite:false}));
   wickSmokeMesh.frustumCulled=false;wickSmokeMesh.renderOrder=3;world.add(wickSmokeMesh);

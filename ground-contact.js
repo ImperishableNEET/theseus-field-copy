@@ -85,6 +85,7 @@ function groundContactProfile(x,z){
 }
 function fieldBootMaterial(x,z){return groundContactProfile(x,z).cue}
 // One batch of stepped, wind-carried cels. Contacts never allocate a mesh.
+/** @type {{until: number, x?: number, y?: number, z?: number, start?: number, life?: number, size?: number, vx?: number, vz?: number, alpha?: number, r?: number, g?: number, b?: number}[]} */
 const gritPool=Array.from({length:16},()=>({until:-1}));
 let gritMesh,gritNext=0,gritUntil=0;
 function resetGrit(){
@@ -103,7 +104,7 @@ function resetGrit(){
    const k=i*4;uv.push(0,0,1,0,0,1,1,1);indices.push(k,k+1,k+2,k+1,k+3,k+2);
   }
   g.setIndex(indices);g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
-  for(const [name,n] of [['position',3],['color',4]])
+  for(const [name,n] of /** @type {[string, number][]} */ ([['position',3],['color',4]]))
    g.setAttribute(name,new THREE.BufferAttribute(new Float32Array(gritPool.length*4*n),n).setUsage(THREE.DynamicDrawUsage));
   gritMesh=new THREE.Mesh(g,new THREE.MeshBasicMaterial({map,vertexColors:true,transparent:true,depthWrite:false}));
   gritMesh.frustumCulled=false;gritMesh.renderOrder=2;
@@ -335,7 +336,9 @@ function grassDetail(patch,x,z){
 }
 function plantGrass(parent,clumps){
  if(!clumps.length)return;
- const pos=[],colors=[],indices=[],blades=[],stands=[];
+ const pos=[],colors=[],indices=[],blades=[];
+ /** @type {{x: number, z: number, base: number, first: number, tier: number, season?: number}[]} */
+ const stands=[];
  for(const {x,z,h} of clumps){
  stands.push({x,z,base:pos.length/3,first:stands.length%9,tier:-1});
  for(let i=0;i<9;i++){

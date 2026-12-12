@@ -3,7 +3,7 @@ let lakeside=null,lakeHorizon=null,paintTexture=null;
 function makeLakeside(){
  const gate=reedGate(),yaw=Math.atan2(gate.x-peak.x,gate.z-peak.z);
  const frame=group(gate.x,0,gate.z);frame.rotation.y=yaw;
- lakeside={frame,gate,center:passagePoint(frame,3,-27),cosYaw:Math.cos(yaw),sinYaw:Math.sin(yaw)};
+ lakeside=/** @type {{frame: typeof frame, gate: typeof gate, center: FieldMotion, cosYaw: number, sinYaw: number, house?: THREE.Group, position?: FieldMotion, chop?: ReturnType<typeof buildLakeChop>}} */ ({frame,gate,center:passagePoint(frame,3,-27),cosYaw:Math.cos(yaw),sinYaw:Math.sin(yaw)});
  const house=group(-6.5,-.28,-48.8,frame);house.rotation.y=.3;
  const reflectionPieces=[];
  function timber(x,y,z,w,h,d,color=0x665642,blocking=false){

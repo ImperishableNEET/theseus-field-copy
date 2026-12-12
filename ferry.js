@@ -149,7 +149,7 @@ function buildFerry(){
  const memory=record.ferry??={met:false,side:0,rides:0};
  const side=memory.side===1?1:0;
  if(!Number.isFinite(memory.phase))memory.phase=side*ferryLeg;
- ferry={signal:makeLakeSignal(frame,docks),boat,pilot,elbow,pole,docks,memory,side,moving:false,passenger:false,reveal:memory.met?2:-1,crossTime:0,approach:0,away:0,saveIn:5,callTime:0,hails:[false,false]};
+ ferry=/** @type {{signal: ReturnType<typeof makeLakeSignal>, boat: typeof boat, pilot: typeof pilot, elbow: typeof elbow, pole: typeof pole, docks: typeof docks, memory: typeof memory, side: number, moving: boolean, passenger: boolean, reveal: number, crossTime: number, approach: number, away: number, saveIn: number, callTime: number, hails: boolean[], strokes?: ReturnType<typeof ferryStrokeTimes>[]}} */ ({signal:makeLakeSignal(frame,docks),boat,pilot,elbow,pole,docks,memory,side,moving:false,passenger:false,reveal:memory.met?2:-1,crossTime:0,approach:0,away:0,saveIn:5,callTime:0,hails:[false,false]});
  boat.visible=memory.met;
  ferry.strokes=docks.map((from,i)=>ferryStrokeTimes(from,docks[1-i]));
  const state=ferryTimetable(memory.phase,memory.waitingSide);

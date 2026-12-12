@@ -1,6 +1,10 @@
 // Local cartridge demo. Coordinates use +X east and -Z north.
 'use strict';
-const $ = id => document.getElementById(id);
+/** @template {string} Id
+ * @param {Id} id
+ * @returns {Id extends 'chart' ? HTMLDialogElement : Id extends 'mapcanvas' ? HTMLCanvasElement : HTMLElement}
+ */
+const $ = id => /** @type {Id extends 'chart' ? HTMLDialogElement : Id extends 'mapcanvas' ? HTMLCanvasElement : HTMLElement} */ (document.getElementById(id));
 const screenEl = $('screen');
 const renderer = window.fieldSurface || new THREE.WebGLRenderer({antialias:false,powerPreference:'low-power'});
 screenEl.prepend(renderer.domElement);
@@ -253,9 +257,11 @@ winterMenuButton.hidden=true;
 winterMenuButton.textContent='Weather trainer';
 cameraSettings.after(winterMenuButton);
 winterMenuButton.onclick=showWinterTrainer;
+/** @typedef {HTMLButtonElement & {adjust?(direction: number): void, refresh?(): void}} WinterControl */
+/** @type {WinterControl[]} */
 const winterControls=[];
 function winterRow(label,values,key){
- const row=document.createElement('button');
+ const row=/** @type {WinterControl} */ (document.createElement('button'));
  row.type='button';row.hidden=true;
  row.adjust=direction=>{
   const index=Math.max(0,values.findIndex(value=>value[0]===winterTrainer[key]));
@@ -306,8 +312,8 @@ fieldDateDialog.innerHTML=`<form>
  </form>`;
 $('screen').append(fieldDateDialog);
 const fieldDateForm=fieldDateDialog.querySelector('form');
-const fieldDateInput=fieldDateForm.elements.date,fieldTimeInput=fieldDateForm.elements.time;
-fieldDateForm.querySelector('[type=button]').onclick=()=>fieldDateDialog.close();
+const {date:fieldDateInput,time:fieldTimeInput}=/** @type {HTMLFormControlsCollection & {date: HTMLInputElement, time: HTMLInputElement}} */ (fieldDateForm.elements);
+;(/** @type {HTMLButtonElement} */ (fieldDateForm.querySelector('[type=button]'))).onclick=()=>fieldDateDialog.close();
 function openFieldDate(){
  const minutes=Math.floor(record.fieldMinutes);
  fieldDateInput.value=new Date(fieldEpoch+Math.floor(minutes/1440)*fieldDayMs).toISOString().split('T')[0];
@@ -420,7 +426,7 @@ consoleInput.addEventListener('keydown',event=>{
  consoleOutput.textContent=runFieldCommand(consoleInput.value);
  consoleInput.select();
 });
-fieldConsole.querySelector('.console-command').onsubmit=event=>{
+;/** @type {HTMLFormElement} */ (fieldConsole.querySelector('.console-command')).onsubmit=event=>{
  event.preventDefault();
  consoleOutput.textContent=runFieldCommand(consoleInput.value);
  consoleInput.select();
@@ -487,7 +493,8 @@ function resumePauseFromPad(){
 }
 $('start').onclick=play;
 $('level-select').addEventListener('pointerover',e=>{
- if(overlay==='title'&&e.pointerType==='mouse'&&e.target.tagName==='BUTTON')e.target.focus();
+ const target=/** @type {HTMLElement} */ (e.target);
+ if(overlay==='title'&&e.pointerType==='mouse'&&target.tagName==='BUTTON')target.focus();
 });
 if(savedDesert){
  // Reading a title label must not initialize a cartridge or migrate its save.
@@ -508,7 +515,12 @@ $('wander').onclick=()=>{
 };
 $('sound').onclick=()=>{soundOn=!soundOn;soundInit();audioMute.gain.setTargetAtTime(soundOn?1:0,audio.currentTime,.012);$('sound').setAttribute('aria-pressed',String(!soundOn));$('sound').setAttribute('aria-label',soundOn?'Mute sound':'Unmute sound')};
 const gameKeyboard=new window.FieldKeyboard();
-let pendingCut=false,pendingEvade=false,pendingThrustReach=0;
+/** @type {number | false} */
+let pendingCut=false;
+/** @typedef {{key: string, pressed: number, short: boolean, moonwalk: boolean, cutUntil: number, danceDirection?: number, danceBearing?: number, danceView?: number, forwardTap?: boolean}} EvadePress */
+/** @type {EvadePress | false} */
+let pendingEvade=false;
+let pendingThrustReach=0;
 let padNeutralTime=-Infinity,lateThrustUntil=-Infinity;
 let forwardKeyAt=-Infinity,thrustInput=null;
 function keyboardForward(){
@@ -537,7 +549,7 @@ function swordInputReach(input){
  return input==='pad'?padSwordReach():(moonwalking||moonwalkTurnaround?0:keyboardSwordReach());
 }
 function fieldMouseActive(event){
- return !overlay&&!yardTalk&&!benchRest&&!event.target.closest('button,dialog');
+ return !overlay&&!yardTalk&&!benchRest&&!(/** @type {Element} */ (event.target)).closest('button,dialog');
 }
 // Saved independently so either physical button can be held or clicked.
 const mouseOptions={swap:false,shieldToggle:false,lockHold:false};
@@ -567,6 +579,7 @@ const inputTrace=(()=>{
  diagram.style.cssText='position:static;display:block;width:19em;max-width:100%;height:auto;margin:0 auto .25em';
  panel.append(diagram,readout);
  const pen=diagram.getContext('2d');
+ /** @type {[string, string, number, number][]} */
  const caps=[
   ['L','L',20,10],['Z','Z',58,10],['R','R',219,10],
   ['D-pad Up','↑',22,27],['D-pad Left','←',8,42],['D-pad Right','→',36,42],['D-pad Down','↓',22,57],
@@ -597,7 +610,7 @@ const inputTrace=(()=>{
   history.length=Math.min(4,history.length);
  }
  for(const type of ['keydown','keyup','mousedown','mouseup']){
-  window.addEventListener(type,e=>{
+  window.addEventListener(type,/** @param {Event & Partial<Pick<KeyboardEvent, 'repeat' | 'code' | 'key'> & Pick<MouseEvent, 'button'>>} e */ e=>{
    if(!enabled||overlay||fieldPad.settingUp()||e.repeat)return;
    const name=type.startsWith('mouse')?['LMB','MMB','RMB'][e.button]:e.code||e.key;
    if(name)edge(name=== ' '?'Space':name.replace(/^Key/,''),type.endsWith('down'));
@@ -743,7 +756,7 @@ const mouseOptionButtons=['swap','shieldToggle','lockHold'].map(key=>{
 });
 screenEl.addEventListener('mousedown',event=>{
  fieldPad.keyboardInput();
- if(!overlay&&yardTalk&&event.button===0&&!event.target.closest('button,dialog')){
+ if(!overlay&&yardTalk&&event.button===0&&!(/** @type {Element} */ (event.target)).closest('button,dialog')){
   event.preventDefault();turnTalkPage();return;
  }
  if(!fieldMouseActive(event))return;
@@ -903,11 +916,11 @@ function fieldKeyDown(e){
    $(fieldNotebookOpen?'chart-notebook-tab':'chart-map-tab').focus();drawChart();
   }
   if(k==='m'||k==='escape'||(k==='i'&&equippedItem()==='Field map')){e.preventDefault();closeChart()}
-  if(k==='enter'){e.preventDefault();const control=document.activeElement;if(control?.tagName==='BUTTON')control.click();else closeChart()}
+  if(k==='enter'){e.preventDefault();const control=/** @type {HTMLElement} */ (document.activeElement);if(control?.tagName==='BUTTON')control.click();else closeChart()}
   return;
  }
  if(overlay==='winter'&&['arrowleft','arrowright'].includes(k)){
-  document.activeElement.adjust?.(k==='arrowleft'?-1:1);return;
+  (/** @type {Partial<WinterControl>} */ (document.activeElement)).adjust?.(k==='arrowleft'?-1:1);return;
  }
  if(overlay==='camera'&&document.activeElement===followSensitivity&&(k==='arrowleft'||k==='arrowright')){
   setFollowPercent(followPercent+(k==='arrowleft'?-10:10));
@@ -917,7 +930,7 @@ function fieldKeyDown(e){
   const titleSelect=overlay==='title'&&$('heading').querySelector('img');
   const controls=titleSelect?[...$('level-select').querySelectorAll('button')]:[...$('menu').querySelectorAll('button'),$('sound')];
   const choices=controls.filter(el=>!el.hidden);
-  const i=Math.max(0,choices.indexOf(document.activeElement));
+  const i=Math.max(0,choices.indexOf(/** @type {HTMLElement} */ (document.activeElement)));
   choices[(i+(k==='arrowup'?-1:1)+choices.length)%choices.length].focus();return;
  }
  if(!overlay&&iceFallActive()&&[' ','e','f','x','g','p'].includes(k))return;
@@ -951,7 +964,7 @@ function fieldKeyDown(e){
   return;
  }
  if(!overlay&&phase==='desert'&&!isPinned()&&k==='m'){openChart();return}
- if(overlay){if(k==='enter'&&document.activeElement===$('sound')){$('sound').click();return}if(k==='enter'&&$('menu').contains(document.activeElement)&&document.activeElement.tagName==='BUTTON'){document.activeElement.click();return}if(k==='enter'||((overlay==='pause'||overlay==='mouse'||overlay==='camera'||overlay==='winter'||overlay==='weather')&&k==='escape'))play();return}
+ if(overlay){if(k==='enter'&&document.activeElement===$('sound')){$('sound').click();return}if(k==='enter'&&$('menu').contains(document.activeElement)&&document.activeElement.tagName==='BUTTON'){(/** @type {HTMLElement} */ (document.activeElement)).click();return}if(k==='enter'||((overlay==='pause'||overlay==='mouse'||overlay==='camera'||overlay==='winter'||overlay==='weather')&&k==='escape'))play();return}
  if(k==='escape')return pause();
  if(phase==='desert'&&ferry?.passenger&&(k==='e'||k===' ')){
   leaveDockedFerry();return;
@@ -1003,7 +1016,7 @@ function queueForwardFlipTap(){
  if(targetLocked||shieldHeld())return;
   const flip=guardStep.phase===1&&guardStep.kind==='flip'&&guardStep.time<=.125?guardStep:null;
   if(flip?.press&&(flip.moonwalk||(!keys.has('s')&&!keys.has('arrowdown'))))flip.press.forwardTap=true;
-  else if(pendingEvade?.moonwalk)pendingEvade.forwardTap=true;
+  else if(pendingEvade&&pendingEvade.moonwalk)pendingEvade.forwardTap=true;
 }
 function fieldKeyUp(e){const key=gameKeyboard.edge(e,false);if(key===null)return;const k=key.toLowerCase();keys.delete(k);pivotKeys.delete(k);
  const press=pendingEvade||guardStep.press;
@@ -1341,7 +1354,7 @@ function move(dt){
   let heading=targetLocked?lockedMovementBearing():(guarding()||holdFacing||moonwalking)?hero.rotation.y:movementBearing(x,z);
   if(guarding()||holdFacing)strideBearing=null;
   const steerRun=z<0&&!gameKeyboard.padActive&&!moonwalkTurnaround&&fieldSteering()&&!targetLocked&&!shieldHeld()&&(!swing||(swordAction.running&&!swordAction.blocked&&!swordAction.spin))&&(!guardStep.phase||guardStep.kind==='roll');
-  if(pendingEvade?.cutUntil&&elapsed>pendingEvade.cutUntil)pendingEvade=false;
+  if(pendingEvade&&pendingEvade.cutUntil&&elapsed>pendingEvade.cutUntil)pendingEvade=false;
   if(pendingEvade&&swing&&!swordAction.jump&&!swordAction.blocked&&!swordAction.hold&&swordAction.time>=swordTiming.recover+.054){
    swing=0;sweptWorld=null;pendingCut=false;
   }
@@ -1649,7 +1662,7 @@ function frame(now){
  if(!$('compass').hidden){
  camera.updateMatrix();const bearing=Math.atan2(camera.matrix.elements[8],camera.matrix.elements[10]);
  $('dial').style.transform='rotate('+bearing+'rad)';
- $('dial').firstElementChild.style.transform='rotate('+(-bearing)+'rad)';
+ ;(/** @type {HTMLElement} */ ($('dial').firstElementChild)).style.transform='rotate('+(-bearing)+'rad)';
  }
  if(surveyLook){
   const visible=hero.visible;hero.visible=false;

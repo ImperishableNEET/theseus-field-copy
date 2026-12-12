@@ -1,5 +1,7 @@
 'use strict';
-let passages=[],doorOpen=false,openAmount=0,pond,lastPlant=[false,false];
+/** @type {{g: THREE.Group, wet: boolean, hinge: THREE.Group, body: ReturnType<typeof solid>, latch: FieldMotion, bodies: ReturnType<typeof solid>[], prompt?: typeof targets[number], taleReturned?: boolean}[]} */
+let passages=[];
+let doorOpen=false,openAmount=0,pond,lastPlant=[false,false];
 const passageSeam=-4,wetSill=-9,bootPoint=new THREE.Vector3();
 function localPoint(g,x,z){
  const dx=x-g.position.x,dz=z-g.position.z,c=Math.cos(g.rotation.y),s=Math.sin(g.rotation.y);

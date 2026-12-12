@@ -411,6 +411,7 @@ function buildQuarry(){
  for(const x of [-1.85,1.85])box(x,.51,0,.34,1.03,.53,iron,cradle);
  const dog=box(1.7,.77,.23,.67,.12,.19,0xc28c56,cradle);
  const gateBody=solid(65.8,20,3.27,.55,.42);
+ /** @type {{root: typeof root, carts: typeof carts, sheave: typeof sheave, hook: typeof hook, leaf: typeof leaf, dog: typeof dog, gateBody: typeof gateBody, travel: number, up: number, rest: number, open: number, hitUntil?: number, catchBeam?: ReturnType<typeof solid>}} */
  const q=quarryWorks={root,carts,sheave,hook,leaf,dog,gateBody,travel:0,up:1,rest:4,open:record.quarrySlabDown?1:0};
  q.hitUntil=-1;buildHeadgate(q);buildHeadraceEncounter(q);
  if(record.quarrySlabDown)obstacles=obstacles.filter(o=>o!==gateBody);

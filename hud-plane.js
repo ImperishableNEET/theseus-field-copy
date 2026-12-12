@@ -221,7 +221,7 @@ function paintHudPlane(ctx,w,h){
   const compass=hudNode('compass');if(!compass.hidden)hudCompass(ctx,compass);
   for(const item of hudNode('slots').children){
    const r=screenRect(item),size=hudType(ctx,item,'Register'),icon=size*1.70;
-   if(item.dataset.item==='Winding handle'){
+   if((/** @type {HTMLElement} */ (item)).dataset.item==='Winding handle'){
     ctx.save();ctx.translate(r.left,r.top+(r.height-icon)/2);ctx.scale(icon/16,icon/16);
     ctx.fillStyle='#38392e';ctx.fillRect(1,8,6,6);ctx.fillRect(5,4,6,8);ctx.fillRect(8,2,7,5);
     ctx.fillStyle='#d5ac69';ctx.fillRect(2,9,4,3);ctx.fillRect(6,5,3,6);ctx.fillRect(8,4,5,2);
@@ -229,7 +229,7 @@ function paintHudPlane(ctx,w,h){
    }else if(typeof screenIcons!=='undefined'&&screenIcons.naturalWidth){
     const tile=screenIcons.naturalWidth/2;
     ctx.imageSmoothingEnabled=false;
-    ctx.drawImage(screenIcons,item.dataset.item==='Charm'?tile:0,0,tile,screenIcons.naturalHeight,r.left,r.top+(r.height-icon)/2,icon,icon);
+    ctx.drawImage(screenIcons,(/** @type {HTMLElement} */ (item)).dataset.item==='Charm'?tile:0,0,tile,screenIcons.naturalHeight,r.left,r.top+(r.height-icon)/2,icon,icon);
    }
    ctx.textAlign='left';ctx.textBaseline='middle';
    hudInk(ctx,item.textContent,r.left+icon+size*.18,r.top+r.height/2,'#f1e2bd');

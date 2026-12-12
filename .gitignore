@@ -5,6 +5,7 @@ Thumbs.db
 debug-intro.*
 __pycache__/
 /dist/
+/node_modules/
 /.netlify/
 *.wad
 *.WAD

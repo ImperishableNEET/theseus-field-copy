@@ -123,7 +123,7 @@ function paintCartridgeChart(ctx,w,h,dialog){
  ctx.restore();
 }
 function paintMenuPlane(ctx,w,h){
- const menu=document.getElementById('menu'),chart=document.getElementById('chart');
+ const menu=document.getElementById('menu'),chart=$('chart');
  if(!chart.open&&menu.hidden)return;
  ctx.save();
  if(chart.open)paintCartridgeChart(ctx,w,h,chart);
@@ -131,13 +131,13 @@ function paintMenuPlane(ctx,w,h){
  ctx.restore();
 }
 function menuPlaneKey(){
- const menu=document.getElementById('menu'),chart=document.getElementById('chart');
+ const menu=document.getElementById('menu'),chart=$('chart');
  if(menu.hidden&&!chart.open)return '';
  const focus=document.activeElement?.id||'',hover=(chart.open?chart:menu).querySelector('button:hover,select:hover')?.id||'';
  if(chart.open){
   const name=document.getElementById('chartname');
   return ['chart',fieldNotebookOpen,fieldNotebookPage,name?.textContent,document.getElementById('maplegend').textContent,chart.scrollTop,focus,hover,innerWidth,innerHeight,document.fonts.status].join('|');
  }
- const title=menu.querySelector('#heading img');
+ const title=/** @type {HTMLImageElement} */ (menu.querySelector('#heading img'));
  return [menu.dataset.screen,menu.textContent,title?.complete,title?.naturalWidth,focus,hover,innerWidth,innerHeight,document.fonts.status].join('|');
 }

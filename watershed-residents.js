@@ -2,6 +2,7 @@
 
 // A single hand handles the rounds at an occupied ford. The village figures
 // at Lime Row and Kettle Bank keep their authored routines and dialogue.
+/** @type {[number, string][]} */
 const watershedRounds=[
  [0,'home'],[390,'weir'],[490,'spring'],[595,'delivery'],[715,'home'],
  [790,'weir'],[905,'delivery'],[1035,'spring'],[1115,'home']
@@ -20,6 +21,7 @@ function buildWatershedResidents(t,district){
  const a=Math.floor(route.site.x),b=Math.floor(route.site.z);
  const variant=Math.floor(tileNoise(a,b,9289)*watershedCoats.length);
  const figure=group(0,0,0,bank),rig=watershedResidentRig(figure,variant);
+ /** @type {typeof rig & {home: string, opposite: string, anchor: FieldMotion, place: string, leg: unknown, stride: number, delay: number, walking: boolean, timer: number, barriers: Map<string, number>, target?: typeof targets[number]}} */
  const resident=district.resident={
   ...rig,home,opposite,anchor:{x:p.x,z:p.z},place:home,leg:null,stride:0,
   delay:Math.floor(tileNoise(a,b,9290)*35),walking:false,timer:0,barriers:new Map()

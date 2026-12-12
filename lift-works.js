@@ -266,9 +266,9 @@ function enterLiftHouse(){
  if(phase!=='desert'||ferry?.passenger)return;
  const outside=parkOutdoorWorld('lift','The winding house',0x303530);
  const fitting=windingHousePlan();
- liftRoom={outside,fitting,stairX:fitting==='haul'?-4.33:4.33,
+ liftRoom=/** @type {{outside: typeof outside, fitting: typeof fitting, stairX: number, height: number, goal: number, cleared: boolean, turnLeft: number, turning: unknown, treadleDown: boolean, focus: THREE.Vector3, cameraAim: THREE.Vector3, shadow?: ReturnType<typeof rock>}} */ ({outside,fitting,stairX:fitting==='haul'?-4.33:4.33,
   height:0,goal:0,cleared:!!record.liftCleared,turnLeft:0,
-  turning:null,treadleDown:false,focus:new THREE.Vector3(),cameraAim:new THREE.Vector3()};
+  turning:null,treadleDown:false,focus:new THREE.Vector3(),cameraAim:new THREE.Vector3()});
  viewAngle=0;
  lights(0xcbccc0,1.32);
  buildLiftMachinery(liftRoom);buildWindingHouseArt(liftRoom);

@@ -837,7 +837,7 @@ function buildFrontierEcology(tile){
   ecology.userData.temporary=true;
   root.add(ecology);
   if(windSpans.length){
-   const attribute=geometry.attributes.position;
+   const attribute=/** @type {THREE.BufferAttribute} */ (geometry.attributes.position);
    attribute.setUsage(THREE.DynamicDrawUsage);
    for(const span of windSpans){
     span.rest=attribute.array.slice(span.start*3,span.end*3);
@@ -983,6 +983,7 @@ function frontierCanopyCover(x,z){
  return roof;
 }
 
+/** @type {{life: number, x?: number, y?: number, z?: number, angle?: number, fallen?: boolean}[]} */
 const seasonLeafPool=Array.from({length:24},()=>({life:0}));
 let leavesWorld,leavesMesh,nextSeasonLeaf,seasonLeafIndex;
 function tickSeasonLeaves(p,dt){

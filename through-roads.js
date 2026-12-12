@@ -333,6 +333,7 @@ function enterThroughRoad(road,side){
   return {...end,weather:conditions.rain,water:conditions.water};
  });
  const facing=side?Math.PI:0;
+ /** @type {{outside: typeof outside, throughRoad: boolean, road: typeof road, ends: typeof ends, points: typeof points, side: number, focus: THREE.Vector3, skyA: THREE.Color, skyB: THREE.Color, witness?: ReturnType<typeof makeThroughRoadWitness>}} */
  const room=regionalRoom={outside,throughRoad:true,road,ends,points,side,
   focus:new THREE.Vector3(),skyA:new THREE.Color(throughRoadSkies[ends[0].biome]??sky),
   skyB:new THREE.Color(throughRoadSkies[ends[1].biome]??sky)};
@@ -354,9 +355,9 @@ function tickThroughRoad(room,dt){
  advanceAwayFerry(dt);
  const p=hero.position;
  const f=blendAt(12-p.z,1,23);
- scene.background.copy(room.skyA).lerp(room.skyB,f);
- scene.fog.color.copy(scene.background);
- scene.fog.density=.052+.028*THREE.MathUtils.lerp(room.ends[0].weather,room.ends[1].weather,f);
+ (/** @type {THREE.Color} */ (scene.background)).copy(room.skyA).lerp(room.skyB,f);
+ scene.fog.color.copy(/** @type {THREE.Color} */ (scene.background));
+ (/** @type {THREE.FogExp2} */ (scene.fog)).density=.052+.028*THREE.MathUtils.lerp(room.ends[0].weather,room.ends[1].weather,f);
  room.seep=THREE.MathUtils.lerp(room.ends[0].water,room.ends[1].water,f);
  tickThroughRoadWitness(room);
  if(Math.abs(p.z)<11.95||Math.abs(p.x)>.98)return;

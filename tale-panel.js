@@ -113,7 +113,7 @@
   for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'wheel', 'contextmenu']) {
    panel.addEventListener(type, event => event.stopPropagation());
   }
-  for (const type of ['keydown', 'keyup']) {
+  for (const type of /** @type {const} */ (['keydown', 'keyup'])) {
    summary.addEventListener(type, event => {
     if (event.key === ' ' || event.key === 'Enter') event.stopPropagation();
    });

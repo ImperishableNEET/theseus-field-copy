@@ -184,6 +184,7 @@ function nearestFieldWater(x,z){
 }
 
 const icePitch=2.5,iceMinCover=.035,icePeople=.12,iceHorse=.23;
+/** @type {{key?: string, thickness: number, depth: number, level: number, covered: boolean, broken: boolean}} */
 const openFieldIce=Object.freeze({thickness:0,depth:0,level:0,covered:false,broken:false});
 const iceWeather=new Map(),iceCells=new Map(),brokenIce=new Map();
 let iceWorld,icePeriod,iceRevision=0,iceView,iceLoad,iceShore,iceMesh;

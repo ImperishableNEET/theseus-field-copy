@@ -31,6 +31,8 @@ const FieldPrims=(()=>{
   emit(base,a,spine,tint);emit(a,tip,spine,tint);
   emit(base,spine,b,tint);emit(b,spine,tip,tint);
  }
+ /** @param {(a: number[], b: number[], c: number[], tint: number) => void} emit
+  * @param {{x: number, y: number, z: number, width: number, depth: number, height: number, yaw?: number, angles?: number[], tiers: number[][], palette: number | number[], bands?: (number | number[])[], top?: number | number[], lean?: number, drift?: number, tilt?: number}} shape */
  function profile(emit,{x,y,z,width,depth,height,yaw=0,angles=hex,tiers,palette,bands,top=palette,
   lean=0,drift=0,tilt=0}){
   const c=Math.cos(yaw),s=Math.sin(yaw);
@@ -39,7 +41,7 @@ const FieldPrims=(()=>{
   for(let i=0;i<tiers.length;i++){
    const [at,scale]=tiers[i];
    center=[x+dx*at,y+height*at,z+dz*at];
-   const edge=ring(...center,width*scale,depth*scale,yaw,angles,tilt);
+   const edge=ring(.../** @type {[number, number, number]} */ (center),width*scale,depth*scale,yaw,angles,tilt);
    if(lower)band(emit,lower,edge,bands?.[i-1]??palette);
    lower=edge;
   }
@@ -72,6 +74,7 @@ const FieldPrims=(()=>{
   // Each station gives forward reach, rise and half-width. A zero-width
   // endpoint uses a single triangle instead of a degenerate quad.
   const u=Math.cos(yaw),v=Math.sin(yaw);
+  /** @type {{left: number[], right: number[], width: number, index: number} | undefined} */
   let previous;
   for(const [reach,rise,width] of stations){
    const center=[x+u*reach,y+rise,z+v*reach];

@@ -7,6 +7,7 @@ function buildLakeNavigation(){
  const nodes={house:lakeside.position,landing:ferry.docks[0].stop,jetty:ferry.docks[1].stop,
   shaft,quay:evaluationLand.pathAt(6.2),shelf};
  const memory=record.lakeNavigation??={log:[],tries:0};
+ /** @type {{nodes: typeof nodes, memory: typeof memory, origin: string, fork: unknown, sample: number, heardUntil: number, entered: unknown, chimney: THREE.Vector3, projection: THREE.Vector3, cover?: ReturnType<typeof box>}} */
  const nav=lakeside.navigation={nodes,memory,origin:'country',fork:null,sample:0,heardUntil:-1,entered:null,
   chimney:lakeside.house.localToWorld(new THREE.Vector3(-2.8,5.33,.85)),projection:new THREE.Vector3()};
  // A dogleg of old sleeper ends follows the high lip round the north end of the inlet.

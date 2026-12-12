@@ -176,7 +176,7 @@ function buildRegionalInteriorEntrances(tile){
  const exit=hasOutlet?(crossing??planRegionalEntrance(tile,style,entry)):null;
  const spec={id:'regional/'+site.id,site,style,crossing:Boolean(crossing),entry:entry.doorstep,exit:exit?.doorstep??null};
  tile.controls??=[];
- for(const [side,place] of [['entry',entry],['exit',exit]]){
+ for(const [side,place] of /** @type {['entry' | 'exit', typeof entry][]} */ ([['entry',entry],['exit',exit]])){
   if(!place)continue;
   makeRegionalEntrance(tile,place,style,side==='exit');
   if(crossing)markSluiceBankDoor(tile,place,side);

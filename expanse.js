@@ -828,6 +828,7 @@ function layTrail(t){
  stone.position.set(x,sandHeight(x,z)+.09,z);
  });
 }
+/** @type {[string, string, number, string][]} */
 const watershedSurveyFeatures=[
  ['spring','Spring',8,'spring'],['ford','Ford',7,'crossing'],['spill','Stepping stones',7,'spill']
 ];

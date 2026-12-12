@@ -55,7 +55,7 @@ function enterIntake(side){
  }
  if(side!=='shaft')rememberIntakeDoor(side);
  prepareLakeShaft();
- intakeVisit={entrySide:side,outside:parkOutdoorWorld('intake','Intake chamber',0x28302b)};
+ intakeVisit=/** @type {{entrySide: string, outside: ReturnType<typeof parkOutdoorWorld>, water?: THREE.Group, dryLevel?: number, pontoon?: THREE.Group, wheel?: THREE.Group}} */ ({entrySide:side,outside:parkOutdoorWorld('intake','Intake chamber',0x28302b)});
  lights(0xbac9c2,1.35);
  // Near wall is cut away for the fixed gallery camera. The high mineral stripe
  // continues across the exposed masonry after the level drops.

@@ -67,6 +67,7 @@ function fordPlan(route){
  const at=(x,z)=>({x:p.x+x*cs+z*sn,z:p.z-x*sn+z*cs});
  const along=(x,z)=>(x-p.x)*cs-(z-p.z)*sn;
  const offset=(x,z,u)=>(x-p.x)*sn+(z-p.z)*cs-line(u);
+ /** @type {{p: typeof p, at: typeof at, line: typeof line, along: typeof along, offset: typeof offset, lots: (FieldMotion & {yaw: number, ruined: boolean, replacement: boolean})[], worked: boolean, style?: string, high?: number, west?: number, east?: number, rebuilt?: boolean}} */
  const plan=route.plan={p,at,line,along,offset,lots:[],worked:workedFord(site)};
  const biome=groundBiome(p.x,p.z);
  const region=tileNoise(provinceAt(p.x),provinceAt(p.z),8712);
@@ -227,7 +228,7 @@ function buildFordSurveyStands(tile,district){
  const eastWest=Math.abs(far.x-near.x)>=Math.abs(far.z-near.z);
  const first=eastWest?(near.x<far.x?'West':'East'):(near.z<far.z?'North':'South');
  const second=eastWest?(first==='West'?'East':'West'):(first==='North'?'South':'North');
- for(const [side,name] of [[-1,first],[1,second]]){
+ for(const [side,name] of /** @type {[number, string][]} */ ([[-1,first],[1,second]])){
   let best=null;
   for(const distance of [9.8,11.6,8.6,13.2,15.3,17.4])for(const shoulder of [2.3,-2.3]){
    const u=side*distance,center=line(u);
@@ -438,6 +439,7 @@ function runningWaterNear(x,z){
   if(along<route.start-18||along>route.end+18||Math.abs(x-route.site.x)>45)continue;
   const cut=fordWashout(route);
   const offsets=[0,-4,4,-9,9,-15,15];
+  /** @type {{x: number, y?: number, z: number, d: number}[]} */
   const points=offsets.map(offset=>{
    const d=THREE.MathUtils.clamp(along+offset,route.start+2,route.end-2);
    return {...weirPoint(route,d),d};
