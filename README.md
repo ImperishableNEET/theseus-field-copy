@@ -6,11 +6,17 @@
 
 See the [full release notes](RELEASE-NOTES.md) for the frontier, surveying, weather and FS32 port changes.
 
-Open the downloaded HTML file in your browser to play offline. The game ships with a snapshot of the [Field Station 32 emulator](https://github.com/ImperishableNEET/field-station-32). [FS32 Doom](https://github.com/ImperishableNEET/fs32-doom) is available separately.
+Open the downloaded HTML file in your browser to play offline. It includes the [Field Station 32 emulator](https://github.com/ImperishableNEET/field-station-32).
 
 From the west landing you can just make out a chimney through the trees. Take the ferry and find the building it belongs to. The survey office wants three observations before you come home. How long you stay on the far bank is up to you.
 
 In the current source build, **Desert** leads to an inland freight yard. Look for the red brake wheel. The twin incline tracks near the yard carry empty stone tubs up to the quarry. Random field start places the surveyor near a landmark in the current save. Asa keeps the lift, Edda has a load to deliver, and the road stays open to anyone who wants to walk farther.
+
+## Field Station 32 and the N32
+
+Theseus Field Copy is presented as a field build for **Field Station 32**, the development kit for a fictional mid-1990s video game console that would have been sold as the **N32**. The N stands for nothing in particular.
+
+A few other projects show what the machine can do. [Doom](https://imperishableneet.github.io/fs32-doom/) brings Freedoom to the indexed display with enhanced impact effects. [Quake](https://github.com/ImperishableNEET/fs32-quake) uses the same 4:3 scanout for its 3D world. The [Another World motion study](https://github.com/ImperishableNEET/fs32-another-world#original-motion-study) uses FS32 surface tags to reveal the landscape between foreground silhouettes. Browse the [Field Station 32 cartridge catalog](https://imperishableneet.github.io/field-station-32/) for more.
 
 ## In the field
 
