@@ -1,6 +1,6 @@
 # Theseus Field Copy
 
-![Theseus Field Copy title screen over the lake, with a punt, a boathouse, and the credits Licensed by \[PLATFORM HOLDER\] and Filed by Torment Nexus, LLC](screenshots/title-lake.png)
+![Theseus Field Copy title screen over the lake, with a punt, a boathouse, and the credits Licensed by \[PLATFORM HOLDER\] and Filed by Torment Nexus, LLC](screenshots/title-lake-filing-credit.png)
 
 **[Play Theseus Field Copy in your browser](https://imperishableneet.github.io/theseus-field-copy/)** · [Download the offline game](https://github.com/ImperishableNEET/theseus-field-copy/releases/latest/download/Theseus-Field-Copy.html) · [Download the cartridge](https://github.com/ImperishableNEET/theseus-field-copy/releases/latest/download/theseus.fc32)
 
