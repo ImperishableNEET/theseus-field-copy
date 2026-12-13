@@ -9,6 +9,25 @@
  const Relief = commonJS ? require('./relief-plane.js').FieldReliefPlane : FieldReliefPlane;
  const alignedRange = (p, first, last) => !(p & 3) && p >= first && p <= last;
 
+ const WIDTH = 320, HEIGHT = 240;
+ const SCANOUT_CONTROL = 0x194, CLUT_BANK = 0x198, LINE_SELECT = 0x19c;
+ const littleEndian = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
+ const pack = littleEndian ? (r,g,b) => (0xff000000 | b<<16 | g<<8 | r)
+                           : (r,g,b) => (r<<24 | g<<16 | b<<8 | 255);
+ const unpack = littleEndian ? c => [c&255, c>>>8&255, c>>>16&255]
+                             : c => [c>>>24, c>>>16&255, c>>>8&255];
+ const expand5 = c => (c<<3)|(c>>>2);
+ const matrix = [0,8,2,10, 12,4,14,6, 3,11,1,9, 15,7,13,5];
+ const quantize = (c, max, threshold) => Math.floor((16*c*max + 255*threshold)/(16*255));
+ const paletteLevel = (level, max) => Math.round(level*255/max);
+ const houseLevels = [7,3].map(max => matrix.map(threshold =>
+  Uint8Array.from({length:32}, (_, c) => paletteLevel(quantize(expand5(c),max,threshold),max))));
+ const fogTarget = [104,120,136];
+ // Four transfer bands, with an identity table for the near band.
+ const fogTables = Array.from({length:4}, (_,band) =>
+  fogTarget.map(target => Uint8Array.from({length:256}, (_,input) =>
+   Math.round(((4-band)*input + band*target)/4))));
+
  class N32Video extends globalThis.FieldDevices {
   constructor(canvas) {
    super(canvas);
@@ -22,6 +41,15 @@
    this.reliefView = new Uint32Array(7);
    this.reliefView[4] = 0x02000200;
    this.indexedHeight = 200;
+   this.edgeDouble = true;
+   this.houseConversion = false;
+   this.clutBank = 0;
+   this.clutBanks = [this.colors, this.colors.slice(), this.colors.slice(), this.colors.slice()];
+   this.lineSelect = new Uint8Array(HEIGHT);
+   this.latchedLineSelect = new Uint8Array(HEIGHT);
+   this.latchedScrollLines = new Int16Array(HEIGHT);
+   this.latchedScrollEnabled = false;
+   this.scanoutLookup = Array.from({length:16}, () => new Uint32Array(256));
    this.pendingBank = this.pendingSheet = 0;
    this.inputEvents = new AbortController();
    const win = canvas.ownerDocument.defaultView;
@@ -99,7 +127,63 @@
    return this.relief.draw(this.raster, camera, fog, light, density);
   }
 
+  scanoutColor(r, g, b, fog) {
+   if (this.transferEnabled) {
+    r = this.transfer[r]>>>16;
+    g = this.transfer[g]>>>8&255;
+    b = this.transfer[b]&255;
+   }
+   const [red, green, blue] = fogTables[fog];
+   return pack(red[r], green[g], blue[b]);
+  }
+
+  mapScanout(sheet, bank, rgba) {
+   const lines = this.latchedLineSelect;
+   if ((!this.houseConversion || this.videoMode) &&
+       (!this.videoMode || this.clutBank===0) && !lines.some(Boolean)) {
+    super.mapScanout(sheet, bank, rgba);
+    return;
+   }
+   if (this.videoMode) {
+    const source = sheet || this.indices[this.frontBank];
+    for (const select of new Set(lines)) {
+     const colors = this.clutBanks[select&3];
+     const lookup = this.scanoutLookup[select];
+     for (let i=0; i<256; i++) lookup[i] = this.scanoutColor(...unpack(colors[i]), select>>>2);
+    }
+    for (let y=0; y<HEIGHT; y++) {
+     const row = Math.floor((y+.5)*this.indexedHeight/HEIGHT)*WIDTH;
+     const lookup = this.scanoutLookup[lines[y]];
+     for (let x=0; x<WIDTH; x++) rgba[y*WIDTH+x] = lookup[source[row+x]];
+    }
+    return;
+   }
+   for (let y=0; y<HEIGHT; y++) {
+    const fog = lines[y]>>>2;
+    for (let x=0; x<WIDTH; x++) {
+     const i = y*WIDTH+x, c = bank[i];
+     const red = c>>>10&31, green = c>>>5&31, blue = c&31;
+     let r = expand5(red), g = expand5(green), b = expand5(blue);
+     if (this.houseConversion) {
+      const phase = (y&3)*4+(x&3);
+      const rg = houseLevels[0][phase];
+      r = rg[red];
+      g = rg[green];
+      b = houseLevels[1][phase][blue];
+     }
+     rgba[i] = this.scanoutColor(r,g,b,fog);
+    }
+   }
+  }
+
+  applyScanoutScroll() {
+   if (this.latchedScrollEnabled) this.scrollScanout(this.latchedScrollLines);
+  }
+
   read(p) {
+   if (p===SCANOUT_CONTROL) return Number(this.houseConversion);
+   if (p===CLUT_BANK) return this.clutBank;
+   if (p===LINE_SELECT) return this.lineSelect[this.scrollIndex];
    if (alignedRange(p,0x210,0x21c)) return this.textureRegisters[(p-0x210)>>2];
    if (alignedRange(p,0x2b0,0x2c8)) return this.reliefView[(p-0x2b0)>>2];
    if (alignedRange(p,0x260,0x28c)) return this.relief.read(p);
@@ -112,6 +196,17 @@
   }
 
   write(p, value) {
+   if (p===SCANOUT_CONTROL) { this.houseConversion=!!(value&1); return; }
+   if (p===CLUT_BANK) {
+    this.clutBank=value&3;
+    this.colors=this.clutBanks[this.clutBank];
+    return;
+   }
+   if (p===LINE_SELECT) {
+    this.lineSelect[this.scrollIndex]=value&15;
+    this.scrollIndex=(this.scrollIndex+1)%HEIGHT;
+    return;
+   }
    if (alignedRange(p,0x210,0x21c)) {
     this.textureRegisters[(p-0x210)>>2]=value;
     return;
@@ -147,6 +242,9 @@
   }
 
   vblank() {
+   this.latchedLineSelect.set(this.lineSelect);
+   this.latchedScrollEnabled=this.scrollEnabled;
+   if (this.latchedScrollEnabled) this.latchedScrollLines.set(this.scrollLines);
    const drawBank=this.drawBank;
    this.drawBank=this.pendingBank;
    try { super.flip(this.sheets[this.pendingSheet]); }

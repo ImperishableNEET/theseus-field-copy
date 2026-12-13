@@ -475,9 +475,7 @@
    return littleEndian ? (0xff000000|b<<16|g<<8|r) : (r<<24|g<<16|b<<8|255);
   }
 
-  flip(sheet=null) {
-   this.frontBank = this.drawBank;
-   const bank = this.banks[this.frontBank], rgba = this.rgba;
+  mapScanout(sheet, bank, rgba) {
    if (this.videoMode) {
     const src = sheet || this.indices[this.frontBank], colors = this.transferEnabled ? this.mappedColors : this.colors;
     if(this.transferEnabled) for(let i=0;i<256;i++){
@@ -506,7 +504,12 @@
    } else {
     for (let i = 0; i < pixels; i++) rgba[i] = palette[bank[i] & 0x7fff];
    }
-   if (this.scrollEnabled) this.scrollScanout();
+  }
+
+  flip(sheet=null) {
+   this.frontBank = this.drawBank;
+   this.mapScanout(sheet, this.banks[this.frontBank], this.rgba);
+   this.applyScanoutScroll();
    if (this.loupeEnabled) this.drawLoupe();
    const scale=this.edgeDouble ? 2 : 1;
    if (this.nativeFrame.width!==width*scale || this.nativeFrame.height!==height*scale) {
@@ -518,10 +521,14 @@
    if (!this.canvas.hidden) this.present();
   }
 
+  applyScanoutScroll() {
+   if (this.scrollEnabled) this.scrollScanout();
+  }
+
   // Rotate each displayed row in place, after indexed-mode aspect correction.
-  scrollScanout() {
+  scrollScanout(lines=this.scrollLines) {
    for (let y=0; y<height; y++) {
-    let shift=this.scrollLines[y]%width;
+    let shift=lines[y]%width;
     if (!shift) continue;
     if (shift<0) shift+=width;
     const row=y*width;
