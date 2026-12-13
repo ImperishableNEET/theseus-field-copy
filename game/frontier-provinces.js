@@ -637,9 +637,29 @@ function fieldTerrainMaterials(){
    const surface=newFrontierBiomes[kind]?.surface;
    if(!surface)return grains[kind];
    return grains[{grass:'canopy',peat:'tidal',sand:'needle',grit:'needle',stone:'cirque'}[surface]];
-  }),frontierSoilMaterial('chalk')];
+  }),frontierSoilMaterial('chalk'),fordGravelMaterial()];
  }
  return fieldSoilMaterials;
+}
+
+function fordGravelMaterial(){
+ const size=32,image=document.createElement('canvas');
+ image.width=image.height=size;
+ const ctx=image.getContext('2d'),pixels=ctx.createImageData(size,size);
+ // Four shades in one small repeat. The terrain vertices carry the larger bar shape.
+ const shades=[202,224,240,255];
+ for(let z=0;z<size;z++)for(let x=0;x<size;x++){
+  const cell=(Math.floor(x/2)+Math.floor(z/2)*17)>>>0;
+  const pebble=Math.imul(cell^0x9e3779b9,0x45d9f3b);
+  const shade=shades[((pebble^pebble>>>16)+(x&1)-(z&1))&3];
+  pixels.data.set([shade,shade,shade,255],4*(z*size+x));
+ }
+ ctx.putImageData(pixels,0,0);
+ const map=new THREE.CanvasTexture(image);
+ map.wrapS=map.wrapT=THREE.RepeatWrapping;
+ map.repeat.set(46,48.8);
+ map.magFilter=THREE.NearestFilter;
+ return new THREE.MeshLambertMaterial({map,vertexColors:true,flatShading:true});
 }
 
 function frontierLandmarkKind(i,j,plot){

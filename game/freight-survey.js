@@ -2,6 +2,26 @@
 
 let freightSurvey=null;
 
+function paintFreightReceipt(pen,width,height){
+ const image=pen.createImageData(width,height);
+ // One channel advances per step. Sixteen warm paper tones occupy five RGB555
+ // steps per channel and survive the unlit texture path without dithering.
+ const palette=Array.from({length:16},(_,i)=>[22+Math.floor((i+2)/3),19+Math.floor((i+1)/3),14+Math.floor(i/3)]
+  .map(channel=>Math.round(channel*255/31)));
+ for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+  const edge=Math.min(x,width-1-x,y,height-1-y);
+  const fold=x-width*.65+.09*y;
+  const crease=2.9*Math.exp(-((fold-1.4)**2)/2.7)-3.9*Math.exp(-((fold+1)**2)/3.6);
+  // Broad sizing stains and the fold carry more contrast than the paper fibres.
+  const sizing=2.4*Math.sin(x*.087+y*.12)+1.8*Math.sin(y*.24-x*.13);
+  const fibre=1.5*Math.sin(x*.42+y*2.5)*Math.sin(x*.14-y*.22);
+  const tone=Math.max(0,Math.min(15,Math.round(10+sizing+fibre+crease-5*Math.exp(-edge/3))));
+  const [r,g,b]=palette[tone],i=(y*width+x)*4;
+  image.data[i]=r;image.data[i+1]=g;image.data[i+2]=b;image.data[i+3]=255;
+ }
+ pen.putImageData(image,0,0);
+}
+
 function buildFreightSurvey(){
  if(freightSurvey?.parent===world)return;
  const foundry=sites.find(site=>site.id==='bells');
@@ -15,14 +35,16 @@ function buildFreightSurvey(){
 
  function inscription(parent,x,y,z,width,height,lines,paper,ink){
   const card=document.createElement('canvas');
-  card.width=160;card.height=64;
+  card.width=paper?160:128;card.height=64;
   const pen=card.getContext('2d');
-  pen.fillStyle=paper;pen.fillRect(0,0,160,64);
+  if(paper){pen.fillStyle=paper;pen.fillRect(0,0,card.width,card.height)}
+  else paintFreightReceipt(pen,card.width,card.height);
   pen.font='bold 16px Register, serif';pen.fillStyle=ink;
-  for(const [i,line] of lines.entries())pen.fillText(line,7,i*18+17);
+  for(const [i,line] of lines.entries())pen.fillText(line,7,i*18+17,card.width-14);
   const map=new THREE.CanvasTexture(card);
   map.colorSpace=THREE.SRGBColorSpace;
   map.magFilter=THREE.NearestFilter;
+  if(!paper){map.minFilter=THREE.NearestFilter;map.generateMipmaps=false}
   const label=new THREE.Mesh(new THREE.PlaneGeometry(width,height),new THREE.MeshBasicMaterial({map}));
   label.position.set(x,y,z);
   label.rotation.x=-Math.PI/2;
@@ -59,7 +81,7 @@ function buildFreightSurvey(){
  rock(-.17,.043,-.059,.47,.070,.27,0xb79c71,sack).rotation.y=-.26;
  rock(.09,.04,-.183,.29,.056,.11,0x987a59,sack).rotation.y=.37;
  rock(.27,.035,-.035,.11,.055,.15,0xc8af83,sack).rotation.y=-.22;
- const receipt=inscription(sack,.20,.083,.133,.40,.173,['EMPTY SACK 2','M. FEN’S RULE','BELL FOUNDRY'],'#cfb78b','#4e3b30');
+ const receipt=inscription(sack,.20,.083,.133,.40,.173,['EMPTY SACK 2','M. FEN’S RULE','BELL FOUNDRY'],null,'#4e3b30');
  receipt.rotation.z=.17;
  const looseRule=rule(sack,-.25,.1,-.105,false);
  looseRule.rotation.y=-.72;

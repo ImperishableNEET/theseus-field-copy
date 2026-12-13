@@ -144,8 +144,9 @@ function sampleTerrain(t){
  t.tint=new Uint8Array(3*side*side);
  t.protectedGround=new Uint8Array(side*side);
  t.soil=new Uint8Array(side*side);
+ t.gravel=new Uint8Array(side*side);
  t.growthSoil=new Uint8Array(side*side);
- const color=new THREE.Color(),frontierTint=new THREE.Color(),cutInk=new THREE.Color(0xa47a54);
+ const color=new THREE.Color(),frontierTint=new THREE.Color(),cutInk=new THREE.Color(0xa47a54),gravelInk=new THREE.Color(0xc2ac87);
  for(let iz=0;iz<side;iz++)for(let ix=0;ix<side;ix++){
  const x=(t.i-.5)*tileSize+ix*groundPitch,z=(t.j-.5)*tileSize+iz*groundPitch;
  const stream=groundWeir(x,z,t.weirRoutes);
@@ -174,6 +175,14 @@ function sampleTerrain(t){
  if(stream){
   const bed=stream.influence*(1-blendAt(stream.r,stream.halfWidth,stream.halfWidth+3.0));
   color.lerp(wetPeatTint,bed*.74);
+  const along=(stream.d-stream.crossing)/15;
+  if(Math.abs(along)<1){
+   const bank=stream.side*stream.barSide;
+   const tongue=stream.halfWidth+1.1+along*.9;
+   const cover=(1-blendAt(Math.hypot(along,(bank-tongue)/6),.20,1))*stream.reach;
+   t.gravel[v]=Number(cover>.24);
+   color.lerp(gravelInk,cover*.80);
+  }
  }
  shadeRuinGround(color,x,z);
  for(const route of t.weirRoutes)color.lerp(cutInk,.82*blendAt(fordWashoutCut(fordWashout(route),x,z),.05,.66));
@@ -237,18 +246,23 @@ function terrainDetail(t,cx,cz){
   colors.push(t.tint[3*k],t.tint[3*k+1],t.tint[3*k+2]);mapping[k]=index;return index;
  }
  for(const [x,z,size] of leaves){
-  const indices=indexGroups[t.soil[sample(x+Math.floor(size/2),z+Math.floor(size/2))]];
-  const edge=[];
-  function add(i,j){const k=sample(i,j);if(corners[k])edge.push(vertex(k))}
+  const middleSample=sample(x+Math.floor(size/2),z+Math.floor(size/2));
+  const edge=[];let gravel=t.gravel[middleSample];
+  function add(i,j){
+   const k=sample(i,j);
+   if(corners[k]){edge.push(vertex(k));gravel|=t.gravel[k]}
+  }
   for(let n=0;n<size;n++)add(x,z+n);
   for(let n=0;n<size;n++)add(x+n,z+size);
   for(let n=0;n<size;n++)add(x+size,z+size-n);
   for(let n=0;n<size;n++)add(x+size-n,z);
-  if(edge.length===4)indices.push(edge[0],edge[1],edge[3],edge[1],edge[2],edge[3]);
-  else{
+  const indices=indexGroups[gravel?indexGroups.length-1:t.soil[middleSample]];
+  if(edge.length>4){
    // Neighbours left an extra vertex on this edge. Fan to every one of them.
-   const middle=vertex(sample(x+size/2,z+size/2));
+   const middle=vertex(middleSample);
    for(let n=0;n<edge.length;n++)indices.push(middle,edge[n],edge[(n+1)%edge.length]);
+  }else{
+   indices.push(edge[0],edge[1],edge[3],edge[1],edge[2],edge[3]);
   }
  }
  const g=new THREE.BufferGeometry();let offset=0;

@@ -36,4 +36,22 @@ for(const perspective of [0,1]){
  colors.setXYZ(0,.22,.4,.9);colors.needsUpdate=true;
  bytes[15]^=255;map.needsUpdate=true;
 }
+// A GLSL hook alone must never put a transparent mesh in the water depth plane.
+cube.visible=false;
+pane.material.onBeforeCompile=()=>{};
+for(const video of [reference,accelerated]){
+ const depthSamples=()=>{
+  video.draw(scene,camera,THREE,{groundMist:true});
+  return video.raster.waterDepth.filter(Boolean).length;
+ };
+ delete pane.userData.waterSurface;
+ delete pane.material.userData.waterSurface;
+ assert.equal(depthSamples(),0);
+ pane.userData.waterSurface=true;
+ const tagged=depthSamples();
+ assert.ok(tagged>0);
+ delete pane.userData.waterSurface;
+ pane.material.userData.waterSurface=true;
+ assert.equal(depthSamples(),tagged);
+}
 console.log('Compiled geometry matches the SDK for clipping, lighting, normalized color, texture filtering, transparency, depth and surface tags.');

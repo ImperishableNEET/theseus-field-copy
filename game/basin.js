@@ -196,7 +196,7 @@ function weirSection(route,x,z){
  const reach=blendAt(d,route.start,route.start+6)*(route.parent?1-blendAt(d,-3,route.end):1-blendAt(d,route.end-15,route.end));
  if(r>=bank||reach===0)return null;
  const influence=reach*(1-blendAt(r,p.halfWidth+1,bank));
- return {d,side,r,bank,reach,influence,y:p.y,halfWidth:p.halfWidth};
+ return {d,side,r,bank,reach,influence,y:p.y,halfWidth:p.halfWidth,crossing:route.crossing,barSide:route.sway<0?-1:1};
 }
 function groundWeir(x,z,routes){
  let best=null;

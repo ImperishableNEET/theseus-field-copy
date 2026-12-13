@@ -259,9 +259,38 @@ function buildFordSurveyStands(tile,district){
     fieldNote('ford-washout/'+route.site.id,{title:route.site.name,kind:'Bank survey',text});
     tell(text,4);
    }else if(reading)tell(fordReadingLevel(reading)+'. Entered in the notebook.',3);
+   sightFordFromStand(district,q,y,name);
   },1.9);
   (tile.controls??=[]).push(targets.at(-1));
  }
+}
+
+/** @typedef {{x:number,y:number,z:number}} FordSightPoint */
+/** @typedef {{eye:FordSightPoint, yaw:number, pitch:number, posts:FordSightPoint[], bank:FordSightPoint|null, offset:[number,number]}} FordSightPlate */
+/** @typedef {{key:string,plate:FordSightPlate,bank:FordSightPoint|null,bed:FordSightPoint|null}} FordSight */
+function sightFordFromStand(district,q,y,name){
+ const {route,p}=district,{at}=route.plan;
+ const cut=fordWashout(route),watched=record.fordWashWatch?.[route.site.id];
+ const key=route.site.id+'/'+name;
+ /** @type {Record<string,FordSightPlate>} */
+ const plates=record.fordSightPlates??={};
+ let plate=plates[key];
+ if(!plate){
+  const posts=watershedFordMarkers(route).slice(2).map(mark=>({...at(mark.x,mark.z),y:p.y}));
+  const eye={x:q.x,y:y+1.55,z:q.z};
+  const x=(posts[0].x+posts[1].x)/2-eye.x,z=(posts[0].z+posts[1].z)/2-eye.z;
+  const bank=cut??watched;
+  plate={eye,yaw:Math.atan2(-x,-z),pitch:Math.atan2(p.y-eye.y,Math.hypot(x,z)),posts,
+   bank:bank?{x:bank.x,y:bank.before,z:bank.z}:null,offset:[-.055,.04]};
+  plates[key]=plate;
+  const oldest=Object.keys(plates);
+  if(oldest.length>48)delete plates[oldest[0]];
+  saveBasin();
+ }
+ const bank=plate.bank??(cut?{x:cut.x,y:cut.before,z:cut.z}:null);
+ const bed=bank&&cut?{...bank,y:sandHeight(bank.x,bank.z)}:null;
+ surveyLook={yaw:plate.yaw,pitch:plate.pitch,ford:{key,plate,bank,bed}};
+ locomotion.speed=0;pendingEvade=false;pendingCut=false;gameKeyboard.resetStick();
 }
 function recordDistrictEvent(kind,place,outcome){
  fieldTales?.observe(kind,place,{outcome});

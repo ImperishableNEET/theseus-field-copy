@@ -107,7 +107,7 @@ Battery memory has 512 KiB. The lower 384 KiB holds the game's sorted key/value 
 
 The 24-byte little-endian header begins with ASCII `FC32`, followed by five 32-bit values giving version, firmware length, kernel length, boot artwork length and file count. Firmware, kernels and boot artwork follow in that order. Each file has a 16-bit UTF-8 path length, a 32-bit data length, path bytes and data bytes. A final CRC32 covers all preceding bytes.
 
-On reset, the CPU executes the independent FSBI monitor ROM in `machine/monitor.rom`. It paints a full RGB555 service card and holds it for 72 vertical blanks. The loader then validates the cartridge and transfers control to its entry program, which calls SYS 0 to mount the game. The boot-artwork field of a current cartridge is empty. SYS 1 and SYS 2 service frame and input dispatch. Player acceleration and braking and the director's random-number step execute on the same emulated CPU as the monitor. World generation, combat, collision and audio sequencing execute as cartridge scripts through the SDK. The implementation models functional behavior. Hardware timing, production cost and feasibility on physical silicon remain unmeasured.
+On reset, the CPU executes the independent FSBI monitor ROM in `machine/monitor.rom`. It paints a full RGB555 service card and holds it for 72 vertical blanks. The loader then validates the cartridge and transfers control to its entry program, which calls SYS 0 to mount the game. The boot-artwork field of a current cartridge is empty. SYS 1 and SYS 2 service frame and input dispatch. The monitor, the director's random-number step and ordinary on-foot locomotion run on the same emulated CPU. Guest kernels update heading and pace, test nearby solid and actor shapes, and commit each clear axis step. The SDK supplies terrain and water gates, nearby shape geometry and local projections. World generation, mounted and combat movement, the locked-target orbit, and audio sequencing execute as cartridge scripts through the SDK. The implementation models functional behavior. Hardware timing, production cost and feasibility on physical silicon remain unmeasured.
 
 The portable builder includes the checked-in geometry module. To rebuild it after changing its C source, run this from the release directory with a WebAssembly-targeting Clang and LLD (or substitute `zig cc` for `clang`).
 
@@ -115,6 +115,8 @@ The portable builder includes the checked-in geometry module. To rebuild it afte
 clang -target wasm32-freestanding -O3 -ffp-contract=off -fno-math-errno -nostdlib -Wl,--no-entry,--strip-all,--export=plane,--export=draw,--export=rasterCount,--export=shore,--export=shoreTable,--export=__heap_base,--initial-memory=33554432 machine/geometry-unit.c -o machine/geometry-unit.wasm
 node machine/test-geometry-unit.cjs
 ```
+
+The quarry headgate uses the same stock CPU. Its cartridge routines accept or reject a crank command, toggle the requested draw flag, advance the board, and test its oriented footprint. RAM words at `0x120` and `0x124` hold the draw flag and Q8.24 lift. The board clears its footprint at seven-eighths lift and pauses at that height if it is closing over the surveyor. The two guideposts stay solid. The SDK supplies crank inventory, animation eligibility, time and local projections. It mirrors an accepted draw command to the existing basin record and uses the returned lift for the board, water, and millwheel. The reference path runs the same behavior in the SDK. The quarry freight slab gate is a separate fixture.
 
 Rebuild the ROM with `python machine/build_cart.py` from the release directory. The Node checks in `machine/test-*.cjs` cover instruction execution, cartridge boot, native gameplay kernels, the triangle device and battery memory.
 
@@ -516,3 +518,48 @@ The cartridge issues an in-place horizontal span with the same destination tag m
 | 0x190 | W | Shade the location staged at 0x174. Length in bits 0–8, direct mode in bit 15, tag acceptance bits in 16–19. Read the accepted pixel count at 0x17c. |
 
 Indexed cartridges call `fieldIndexedShadeEntry(index,value)` and `fieldIndexedShadeSpan(to,length,acceptMask)`. The Theseus cartridge supplies three component curves and shades short spans on the wet-bed tag. Mortar, water and the face of each block retain different incoming shades. Append `?shade=off` to compare the millrace without the lighting pass. Cartridge code uses the same span and lookup device as the guest registers. The emulator does not enforce a per-frame memory bandwidth limit.
+
+### Transformed vertex slots (prototype)
+
+Write the twelve row-major model-view coefficients at 0x2b0 through 0x2dc as
+signed 16.16 words. Reset loads the 3-by-4 identity matrix. Stage packed signed
+8.8 XY at 0x220, signed 16.16 Z at 0x224 and RGB555 at 0x228. Write the slot
+index to 0x2e0 (low four bits). The unit transforms the staged vertex and rounds
+each eye coordinate to 16 fractional bits. Slots survive matrix writes and
+frame clears. All 16 start empty.
+
+Write three slot indices to the low three nibbles of 0x2e4, first vertex first.
+Bits 12-22 contain the ordinary triangle control word. An empty slot suppresses
+the draw. The camera looks down positive Z with positive Y up, a centered
+viewport and a 90-degree vertical field of view. The unit clips at Z = 1,
+interpolates colors at clip vertices and snaps projected XY to 1/16 pixel.
+One submission produces zero, one or two solid triangles. Visible slot
+projections are reused. Commands are synchronous and target the active draw bank.
+
+Run node machine/test-vertex-slots.cjs for a two-ring elbow driven through
+FieldCPU stores. Both drivers stream operands from RAM. The direct driver gets
+already transformed, clipped and projected coordinates. The benchmark reports
+actual guest dispatches with and without redundant operand writes and checks
+color, depth and surface tags at three bends and two camera distances. Device
+work includes two matrices, 16 transforms and 16 indexed submissions per pose,
+plus projection and clipping. Device cycles and bus contention are unmodeled.
+
+### Execution profile
+
+Append `?profile=1` in the Theseus station player to see the last blank's
+firmware and cartridge-kernel dispatch counts, the session peak and the
+number of blanks that used the full budget. Both streams spend from the same
+100,000-dispatch budget, including WAIT and SYS. The display also shows
+browser time inside SDK services, excluding native kernel calls and the
+software picture path, alongside the measured software picture time. The
+picture sample includes the browser submission of the final framebuffer.
+These host timings measure the browser session and do not model hardware
+cycles or memory bandwidth. The same measurements are available under
+`window.fieldStation.profile`.
+
+With profiling enabled, the same display counts submitted span operations,
+in-bounds span pixel candidates, VRAM aperture and SDK framebuffer uploads
+in pixels, and display presents for each blank. Span work includes fills,
+copies, tags and shade lookups. A candidate may be rejected by a key or tag.
+The display reports the software picture's rasterized triangle count
+separately from span pixel work. These counters describe work and do not assign device cycles to it.

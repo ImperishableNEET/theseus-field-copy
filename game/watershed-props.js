@@ -74,10 +74,12 @@ function buildWatershedProps(t){
     }
     // Water issues from a low seam in the rock before it spreads into the pool.
     const lip=hand*1.28;
-    if(biome==='wood'||biome==='canopy'||biome==='chalk'){
+    const cold=biome==='tundra'||biome==='cirque'||biome==='frost'||biome==='frostwood';
+    if(cold||biome==='wood'||biome==='canopy'||biome==='chalk'){
      prop('stone',lip,-3.48,point.y+1.16,2.0,1.93,1.37,palette.stone,-.22*hand);
-     prop('stone',lip,-3.32,point.y+2.04,1.44,.29,1.28,palette.cap,-.11*hand);
-     buildSpringFall(t,route,point,at(lip,-2.77));
+     // The cold cascade spills over the outer ledge, ahead of the lower rocks.
+     prop('stone',lip,cold?-2.63:-3.32,point.y+2.04,1.44,.29,1.28,palette.cap,-.11*hand);
+     buildSpringFall(t,route,point,at(lip,cold?-2.04:-2.77),cold);
     }
     prop('stone',lip,-3.1,point.y+.82,2.9,.68,1.55,palette.cap,-.24*hand,.075*hand);
     prop('stone',lip,-2.92,point.y+.34,2.48,.48,1.43,0x4a5552,.1*hand);
@@ -160,7 +162,7 @@ function buildWatershedProps(t){
  }
 }
 
-function buildSpringFall(tile,route,point,at){
+function buildSpringFall(tile,route,point,at,cold){
  const frame=group(at.x,point.y,at.z,tile.root);frame.rotation.y=point.yaw;
  const count=22,xyz=new Float32Array(count*18),color=new Float32Array(count*18),geometry=new THREE.BufferGeometry();
  geometry.setAttribute('position',new THREE.BufferAttribute(xyz,3).setUsage(THREE.DynamicDrawUsage));
@@ -169,7 +171,8 @@ function buildSpringFall(tile,route,point,at){
   side:THREE.DoubleSide,depthWrite:false});
  const curtain=new THREE.Mesh(geometry,material);
  curtain.userData.temporary=true;curtain.frustumCulled=false;curtain.renderOrder=2;frame.add(curtain);
- const shades=[0xa1bebb,0xd0d9c7,0x66898a,0x768f88].map(c=>new THREE.Color(c));
+ const shades=(cold?[0x93bcc2,0xcadcd9,0x628e97,0x79a8ab]:
+  [0xa1bebb,0xd0d9c7,0x66898a,0x768f88]).map(c=>new THREE.Color(c));
  for(let i=0;i<count;i++)for(let k=0;k<6;k++)shades[i%4].toArray(color,(i*6+k)*3);
  const fall={frame,curtain,xyz,route};
  (tile.springFalls??=[]).push(fall);poseSpringFall(fall,0);

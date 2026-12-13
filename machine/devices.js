@@ -308,6 +308,7 @@
    this.shadeIndices=Uint8Array.from({length:256},(_,i)=>i);
    this.shadeRGB=Uint16Array.from({length:32},(_,i)=>i*0x421);
    this.spanFrom=0;this.spanTo=0;this.spanInk=0;this.spanCount=0;
+   this.videoWork=options.videoWork??null;
    this.roomTaps=1|(1<<12);this.roomMix=0;this.roomNode=null;
    this.stemTrims=0x01000100;this.stemPeaks=new Uint16Array(4);this.cartridgeMixer=null;
    this.stemNodes=[];this.mixGains=0x404040;this.mixNode=null;
@@ -359,9 +360,11 @@
    if (this.videoMode) {
     const b = this.indices[this.drawBank];
     if (offset >= b.length) return;
+    if(this.videoWork)this.videoWork.uploadPixels+=4;
     b[offset]=value; b[offset+1]=value>>>8; b[offset+2]=value>>>16; b[offset+3]=value>>>24; return;
    }
    const bank = this.banks[this.drawBank], index = offset >>> 1;
+   if(this.videoWork)this.videoWork.uploadPixels+=2;
    bank[index] = value & 0x7fff;
    bank[index + 1] = (value >>> 16) & 0x7fff;
   }
@@ -372,9 +375,11 @@
   }
 
   tagSpan(to,length,tag) {
+   if(this.videoWork)this.videoWork.spans++;
    const y=to>>>16&255,x=to<<16>>16;
    const first=Math.max(0,x),last=Math.min(width,x+(length&511));
    if(y>=height||last<=first)return 0;
+   if(this.videoWork)this.videoWork.spanPixels+=last-first;
    for(let i=y*width+first,end=y*width+last;i<end;i++){
     const shift=(i&3)*2;
     this.surfaceTags[i>>2]=(this.surfaceTags[i>>2]&~(3<<shift))|((tag&3)<<shift);
@@ -388,10 +393,12 @@
   }
 
   shadeSpan(to,length,acceptMask,direct=false) {
+   if(this.videoWork)this.videoWork.spans++;
    const rows=direct?height:indexedHeight,pages=direct?this.banks:this.sheets;
    const target=pages[to>>>24&3],y=to>>>16&255,x=to<<16>>16;
    if(!target||y>=rows)return 0;
    const first=Math.max(0,x),last=Math.min(width,x+(length&511)),lut=this.shadeRGB;
+   if(this.videoWork)this.videoWork.spanPixels+=Math.max(0,last-first);
    let written=0;
    for(let i=y*width+first,end=y*width+last;i<end;i++){
     const tag=(this.surfaceTags[i>>2]>>((i&3)*2))&3;
@@ -409,6 +416,7 @@
 
   // Clip source and destination together. Coordinates pack page, row and signed X.
   span(op, from, to, length, ink, direct=false, mask=null) {
+   if(this.videoWork)this.videoWork.spans++;
    const pages=direct?this.banks:this.sheets, rows=direct?height:indexedHeight;
    const dstPage=to>>>24&3, srcPage=from>>>24&3;
    const dy=to>>>16&255, sy=from>>>16&255, dx=to<<16>>16, sx=from<<16>>16;
@@ -419,6 +427,7 @@
    const last=Math.min(length&511,width-dx,copy?width-sx:width);
    if(first>=last)return 0;
    const count=last-first, toAt=dy*width+dx+first, fromAt=sy*width+sx+first;
+   if(this.videoWork)this.videoWork.spanPixels+=count;
    const target=pages[dstPage], source=pages[srcPage];
    ink&=direct?32767:255;
    if(mask!==null){
@@ -461,7 +470,10 @@
    if ((!resident && indices.length !== width * indexedHeight) || rgb.length !== 768) throw Error('Expected 320x200 indexed display');
    this.videoMode = 1;
    this.drawBank = resident ? indices>>1 : 1-this.frontBank;
-   if(!resident)this.indices[this.drawBank].set(indices);
+   if(!resident){
+    this.indices[this.drawBank].set(indices);
+    if(this.videoWork)this.videoWork.uploadPixels+=indices.length;
+   }
    for (let i=0, j=0; i<256; i++, j+=3) this.setColor(i, rgb[j], rgb[j+1], rgb[j+2]);
    this.flip(resident?this.sheets[indices]:null);
    return this.nativeFrame;
@@ -476,6 +488,7 @@
   }
 
   flip(sheet=null) {
+   if(this.videoWork)this.videoWork.presents++;
    this.frontBank = this.drawBank;
    const bank = this.banks[this.frontBank], rgba = this.rgba;
    if (this.videoMode) {

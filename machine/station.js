@@ -83,7 +83,8 @@ function mountFieldCartridge(panel){
  });
 }
 async function startFieldStation(){
- const panel=document.getElementById('boot-screen'),devices=new FieldDevices(panel);
+ const panel=document.getElementById('boot-screen');
+ const devices=new FieldDevices(panel);
  const cpu=await powerOn(devices);
  const options=new URLSearchParams(location.search);
  const bundled=document.getElementById('bundled-cartridge');
@@ -103,6 +104,8 @@ async function startFieldStation(){
  const win=frame.contentWindow,doc=frame.contentDocument;
  win.fieldCartridgeId=cart.checksum.toString(16).toUpperCase().padStart(8,'0');
  const page=new DOMParser().parseFromString(cart.source('index.html'),'text/html');
+ const headgatePlaytest=!!document.querySelector('meta[name="fs32-headgate-playtest"]');
+ if(headgatePlaytest)page.documentElement.dataset.headgatePlaytest='true';
  const scripts=[...page.querySelectorAll('script[src]')].map(s=>{const path=s.getAttribute('src');s.remove();return path});
  const urls=[];
  function asset(path,type){
@@ -188,7 +191,7 @@ async function startFieldStation(){
    return devices.indexedFrame(indices,rgb);
   };
  }
- const save=new FieldSave(hostStorage,indexed?'field-station-iwad-v1':undefined);
+ const save=new FieldSave(hostStorage,headgatePlaytest?'field-station-headgate-playtest-v1':indexed?'field-station-iwad-v1':undefined);
  Object.defineProperty(win,'localStorage',{configurable:true,value:save});
  const queue=[],callbacks=new Map();let callbackId=0,portAddress=0,nextBlank=0,now=0,running=true;
  const keyNames=['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','w','s','a','d','e',' ','f','Escape','Enter','Shift','q','r','m','c','F8','z','x'];
@@ -226,15 +229,24 @@ async function startFieldStation(){
  win.cancelAnimationFrame=id=>callbacks.delete(id);
  // Kernel calls borrow the main CPU and its data RAM. The monitor context resumes after SYS.
  const serviceRegisters=new Uint32Array(16);
+ let kernelDispatches=0,kernelMs=0,serviceMs=0,pictureMs=0,pictureTriangles=0;
  function kernel(fn,...args){
   const pc=cpu.pc,code=cpu.program,halt=cpu.halted;
+  const budget=cpu.dispatchBudget,before=budget?.remaining??0,start=performance.now();
   serviceRegisters.set(cpu.r);cpu.program=cart.kernel;stats.kernelCalls++;
   try{return fn(cpu,...args)}
-  finally{cpu.program=code;cpu.pc=pc;cpu.halted=halt;cpu.r.set(serviceRegisters)}
+  finally{
+   kernelDispatches+=before-(budget?.remaining??0);
+   kernelMs+=performance.now()-start;
+   cpu.program=code;cpu.pc=pc;cpu.halted=halt;cpu.r.set(serviceRegisters);
+  }
  }
  win.fieldKernels={
   accelerate:(old,goal,dt)=>kernel(FieldKernels.accelerate,old,goal,dt),
-  random:seed=>kernel(FieldKernels.random,seed)
+  random:seed=>kernel(FieldKernels.random,seed),
+  walk:(operation,...args)=>kernel(FieldKernels.walk,operation,...args),
+  headgate:cart.kernel.length>=FieldKernels.program.length?
+   (operation,...args)=>kernel(FieldKernels.headgate,operation,...args):undefined
  };
  const raster=new FieldRaster(320,240,devices.surfaceTags);
  const relief=new FieldReliefPlane(cpu.ram);
@@ -270,6 +282,7 @@ async function startFieldStation(){
    domElement:output,setSize(){},
    shadeEntry:(index,rgb555)=>devices.shadeEntry(index,rgb555,true),
    picture(scene,camera,engine,ink,state){
+    const pictureStart=performance.now();
     devices.write(0x100,1-devices.frontBank);
     raster.pixels=devices.banks[devices.drawBank];
     const frozen=state.overlay==='pause'||state.overlay==='chart';
@@ -285,6 +298,7 @@ async function startFieldStation(){
      }
      const groundMist=options.get('mist')!=='off'&&state.groundMist;
      const result=video.draw(scene,camera,engine,{...state,groundMist,relief:mode?relief:null,background:()=>overlays.background(scene,camera,engine,state)});
+     pictureTriangles+=result.rasterized;
      result.surfacePixels=state.surfacePass?.((y,x,count,ink,mask,op=0)=>devices.taggedSpan(op,0,
       (devices.drawBank<<24)|(y<<16)|(x&65535),count,ink,mask,true),
       (y,x,count,mask)=>!shadeEnabled?0:devices.shadeSpan(
@@ -345,6 +359,7 @@ async function startFieldStation(){
     }
     ctx.imageSmoothingEnabled=true;
     ctx.drawImage(ink,left,0,inkWidth,height);
+    pictureMs+=performance.now()-pictureStart;
    }
   };
  }
@@ -369,7 +384,16 @@ async function startFieldStation(){
  win.addEventListener('error',e=>fault(e.error||e.message));
  const stats={blanks:0,sdkFrames:0,inputEdges:0,kernelCalls:0,video:indexed?'indexed':software?'software':'assisted',engine:reference?'reference':'accelerated'};
  const dispatchLimit=100000,dispatchBudget={remaining:dispatchLimit};
- const profile={limit:dispatchLimit,taleDispatches:0,peakTaleDispatches:0,averageTaleDispatches:0};
+ const profile={limit:dispatchLimit,firmwareDispatches:0,kernelDispatches:0,peakDispatches:0,
+  taleDispatches:0,peakTaleDispatches:0,averageTaleDispatches:0,
+  exhaustedBlanks:0,sdkHostMs:0,softwarePictureMs:0};
+ const profilePanel=options.get('profile')==='1'?document.createElement('pre'):null;
+ if(profilePanel){
+  devices.videoWork={spans:0,spanPixels:0,uploadPixels:0,presents:0};
+  profile.videoWork=devices.videoWork;
+  profilePanel.style.cssText='position:fixed;top:8px;right:8px;z-index:1000;margin:0;padding:8px;background:#111e;color:#fff;font:12px monospace;pointer-events:none';
+  document.body.appendChild(profilePanel);
+ }
  let interpreter;
  function mount(){
   frame.hidden=false;panel.hidden=true;
@@ -395,7 +419,7 @@ async function startFieldStation(){
    if(offset===0x28||offset===0x2c||offset===0x30)return save.read(offset);
    if(offset===0x10)return queue.length;
    if(offset===0x14)return queue.shift()||0;
-   if((offset>=0x200&&offset<0x250)||(offset>=0x290&&offset<0x2b0))return raster.read(offset);
+   if((offset>=0x200&&offset<0x250)||(offset>=0x290&&offset<0x2e8))return raster.read(offset);
    if(offset>=0x260&&offset<0x290&&!(offset&3))return relief.read(offset);
    return devices.read(offset);
   },
@@ -405,11 +429,16 @@ async function startFieldStation(){
    else if(offset===0x20)portAddress=value;
    else if(offset===0x24){devices.writeVRAM(portAddress,value);portAddress+=4}
    else if(offset>=0x200&&offset<0x250){raster.pixels=devices.banks[devices.drawBank];raster.write(offset,value)}
-   else if(offset>=0x290&&offset<0x2b0)raster.write(offset,value);
+   else if(offset>=0x290&&offset<0x2e8){raster.pixels=devices.banks[devices.drawBank];raster.write(offset,value)}
    else if(offset>=0x260&&offset<0x28c&&!(offset&3))relief.write(offset,value);
    else devices.write(offset,value);
   },
   service(id,unit){
+   const start=performance.now();
+   try{service(id,unit)}finally{serviceMs+=performance.now()-start}
+  }
+ };
+ function service(id,unit){
    if(id===0){mount();return}
    if(id===1){
     const jobs=[...callbacks.values()];callbacks.clear();
@@ -425,14 +454,16 @@ async function startFieldStation(){
     stats.inputEdges++;return;
    }
    throw Error('Unknown monitor service '+id);
-  }
- };
+ }
  cpu.ram.set(cart.boot);
  window.fieldStation={stats,profile,cpu,devices,frame};
  function clock(stamp){
   if(!running)return;
   if(stamp+.5>=nextBlank){
    now=stamp;nextBlank+=(1+Math.floor((stamp+.5-nextBlank)/(1000/60)))*(1000/60);stats.blanks++;
+   kernelDispatches=0;kernelMs=0;serviceMs=0;pictureMs=0;pictureTriangles=0;
+   const video=devices.videoWork;
+   if(video)video.spans=video.spanPixels=video.uploadPixels=video.presents=0;
    dispatchBudget.remaining=dispatchLimit;
    cpu.dispatchBudget=dispatchBudget;
    const talesBefore=taleGuest?.totalDispatches??0;
@@ -442,10 +473,27 @@ async function startFieldStation(){
    }catch(error){fault(error)}
    finally{
     cpu.dispatchBudget=null;
+    const used=dispatchLimit-dispatchBudget.remaining;
     const talesTotal=taleGuest?.totalDispatches??0;
     profile.taleDispatches=talesTotal-talesBefore;
     profile.peakTaleDispatches=Math.max(profile.peakTaleDispatches,profile.taleDispatches);
     profile.averageTaleDispatches=talesTotal/stats.blanks;
+    profile.firmwareDispatches=used-kernelDispatches-profile.taleDispatches;
+    profile.kernelDispatches=kernelDispatches;
+    profile.peakDispatches=Math.max(profile.peakDispatches,used);
+    if(dispatchBudget.remaining===0)profile.exhaustedBlanks++;
+    profile.sdkHostMs=Math.max(0,serviceMs-kernelMs-pictureMs);
+    profile.softwarePictureMs=pictureMs;
+    profile.softwarePictureTriangles=pictureTriangles;
+    if(profilePanel&&(stats.blanks%15===1||!running)){
+     profilePanel.textContent='Guest '+used+' / '+dispatchLimit+' per blank\n'+
+      'Firmware '+profile.firmwareDispatches+' · kernels '+kernelDispatches+' · tales '+profile.taleDispatches+'\n'+
+      'Tales peak '+profile.peakTaleDispatches+' · avg '+profile.averageTaleDispatches.toFixed(1)+' per blank\n'+
+      'Peak '+profile.peakDispatches+' · full blanks '+profile.exhaustedBlanks+'\n'+
+      'SDK '+profile.sdkHostMs.toFixed(2)+' ms · software picture '+pictureMs.toFixed(2)+' ms\n'+
+      pictureTriangles+' picture triangles · '+video.spans+' spans · '+video.spanPixels+' span pixels\n'+
+      video.uploadPixels+' uploaded pixels · '+video.presents+' presents';
+    }
    }
   }
   if(running)requestAnimationFrame(clock);

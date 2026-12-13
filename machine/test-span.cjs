@@ -46,4 +46,15 @@ assert.deepEqual(d.banks[0],d.banks[1]);
 assert.equal(issue(0,0,spot(1,239,319),511,123,true),1);
 assert.equal(d.banks[1].at(-1),123);
 assert.notEqual(d.banks[0].at(-1),123);
+// Counters report the clipped work even when a key rejects every pixel.
+d.videoWork={spans:0,spanPixels:0,uploadPixels:0,presents:0};
+assert.equal(issue(0,0,spot(0,0,-3),10,0),7);
+assert.equal(issue(3,spot(0,0,0),spot(1,0,319),6,0),1);
+assert.equal(d.tagSpan(spot(1,0,318),10,1),2);
+assert.equal(d.shadeSpan(spot(1,0,318),10,1),0);
+assert.equal(issue(0,0,spot(2,200,0),320,8),0);
+d.writeVRAM(0,0x04030201);
+d.writeVRAM(64000,0);
+d.write(0x180,1);
+assert.deepEqual(d.videoWork,{spans:5,spanPixels:12,uploadPixels:4,presents:1});
 console.log('FS32 indexed sheets, clipped and keyed row copies, RGB555 pause restore passed');

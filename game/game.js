@@ -67,6 +67,7 @@ function registerPassageBody(tile,body,round=false){
  return body;
 }
 function bodyContains(body,x,z,padding){
+ if(body.headgateBlocks)return body.headgateBlocks(x,z,padding,false);
  const dx=x-body.x,dz=z-body.z;
  const u=dx*body.cos-dz*body.sin,v=dx*body.sin+dz*body.cos;
  const w=body.w/2+padding,d=body.d/2+padding;
@@ -90,6 +91,7 @@ function lights(sky,power){
  world.add(new THREE.HemisphereLight(sky,0x514838,power));
  const l=new THREE.DirectionalLight(0xffe1ae,2);l.position.set(-8,14,-5);world.add(l);
 }
+/** @type {{yaw:number,pitch:number,loupe?:boolean,ford?:FordSight}|null} */
 let surveyLook=null;
 function reset(stage){
  clearFieldHorses();
@@ -947,6 +949,12 @@ function fieldKeyDown(e){
   if(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright','shift'].includes(k)){keys.add(k);return}
  }
  if(!overlay&&surveyLook){
+  if(surveyLook.ford){
+   if(['e',' ','v','escape','w','a','s','d','arrowup','arrowdown','arrowleft','arrowright'].includes(k)){
+    surveyLook=null;keys.clear();
+   }
+   return;
+  }
   if(window.fieldSurface&&(k==='e'||k===' ')){surveyLook.loupe=!surveyLook.loupe;return}
   if(k==='z'){requestTargetLock();return}
   if(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright','q','r'].includes(k)){keys.add(k);return}
@@ -1029,7 +1037,7 @@ function fieldKeyUp(e){const key=gameKeyboard.edge(e,false);if(key===null)return
  }
  if(!axis.x&&!axis.z)strideBearing=null}
 window.addEventListener('keydown',fieldKeyDown);window.addEventListener('keyup',fieldKeyUp);
-function canWalk(x,z,vaultBody=null,waterExit=false,hoofHeight=-Infinity){
+function walkTerrainAllows(x,z,waterExit=false){
  if(phase==='lift'&&!liftFloorAllows(x,z))return false;
  if(phase==='intake'&&!intakeFloorAllows(x,z))return false;
  if(phase==='regionalInterior'&&!regionalInteriorFloorAllows(x,z))return false;
@@ -1037,13 +1045,54 @@ function canWalk(x,z,vaultBody=null,waterExit=false,hoofHeight=-Infinity){
  if(bounds&&(Math.abs(x)>bounds[0]||z<bounds[1]||z>bounds[2]))return false;
  if(phase==='desert'&&!waterExit&&lakeDistance(x,z)<.74&&!fieldIceAt(x,z).covered)return false;
  if(phase==='pyramid'&&!onStair(x,z))return false;
+ return true;
+}
+function canWalk(x,z,vaultBody=null,waterExit=false,hoofHeight=-Infinity){
+ if(!walkTerrainAllows(x,z,waterExit))return false;
  return !obstacles.some(o=>{
  if(o===vaultBody||o.rockSurface||hoofHeight>o.horseJumpTop+.055)return false;
  return bodyContains(o,x,z,.29)
  })
 }
+function guestWalkSolidsClear(walk,x,z){
+ for(const body of obstacles){
+  if(body.rockSurface)continue;
+  if(body.headgateBlocks){
+   if(body.headgateBlocks(x,z,.29,false))return false;
+   continue;
+  }
+  const dx=x-body.x,dz=z-body.z,width=body.w/2+.29,length=body.d/2+.29;
+  // The sum of the two padded extents bounds every yaw of the footprint.
+  if(Math.abs(dx)>width+length||Math.abs(dz)>width+length)continue;
+  const u=Math.abs(dx*body.cos-dz*body.sin),v=Math.abs(dx*body.sin+dz*body.cos);
+  const clear=body.roundFootprint?walk('solidEllipse',u/width,v/length):
+    walk('solidBox',u,v,width,length);
+  if(!clear)return false;
+ }
+ return true;
+}
 // Keep a little push-off and plant time, while letting a new direction take effect immediately.
 const locomotion={actor:null,speed:0,dx:0,dz:0};
+// Mirrors of guest state. Scene changes, mounts, combat and scripted motion
+// can hand back a different pose or pace when on-foot walking resumes.
+const guestWalkPose={actor:null,x:0,z:0,yaw:0,speed:0,originX:0,originZ:0,originYaw:0};
+function syncGuestWalk(walk,p,speed){
+ const pose=guestWalkPose,yaw=hero.rotation.y;
+ // Keep the fixed-point guest in range throughout the procedural desert.
+ const rebase=Math.abs(p.x-pose.originX)>2048||Math.abs(p.z-pose.originZ)>2048||
+   Math.abs(yaw-pose.originYaw)>16384;
+ if(!rebase&&pose.actor===hero&&pose.x===p.x&&pose.z===p.z&&pose.yaw===yaw&&pose.speed===speed)return;
+ if(rebase){
+  pose.originX=Math.trunc(p.x);pose.originZ=Math.trunc(p.z);pose.originYaw=Math.trunc(yaw);
+ }
+ walk('seed',p.x-pose.originX,p.z-pose.originZ,yaw-pose.originYaw,speed);
+ pose.actor=hero;pose.x=p.x;pose.z=p.z;pose.yaw=yaw;pose.speed=speed;
+}
+function walkAxisClear(walk,p,x,z,axis){
+ if(!walk)return canWalk(x,z)&&fieldActorStepClear(p,x,z,.28);
+ return walkTerrainAllows(x,z)&&guestWalkSolidsClear(walk,x,z)&&
+   guestWalkActorStepClear(walk,p,x,z,axis);
+}
 function stepHero(dt,x,z,running,cornerSpeed=1,holdFacing=false){
  const m=locomotion,p=hero.position,input=Math.hypot(x,z);
  if(m.actor!==hero){m.actor=hero;m.speed=0;m.dx=m.dz=0}
@@ -1054,6 +1103,7 @@ function stepHero(dt,x,z,running,cornerSpeed=1,holdFacing=false){
  if(!swing&&swordCharge.time>=.18&&!guardStep.phase){m.speed=0;return}
  const guard=guarding();
  if(stepCombatMovement(dt,m,x,z))return;
+ const walk=window.fieldKernels?.walk;
  const gearStowed=swordStowed&&rig.shieldCarry===1;
  const runSpeed=(phase==='desert'?10:7)*(gearStowed?1.06:1);
  const footing=phase==='desert'?winterFooting(p.x,p.z):null;
@@ -1067,7 +1117,11 @@ function stepHero(dt,x,z,running,cornerSpeed=1,holdFacing=false){
   if(loss<.22&&m.dx*x+m.dz*z<-.35)m.speed=Math.min(m.speed,3.6);
   const angle=Math.atan2(-x,-z),turn=arcDelta(angle,hero.rotation.y);
   if(!guard&&!targetLocked&&!holdFacing&&!moonwalking){
-   hero.rotation.y+=Math.sign(turn)*Math.min(Math.abs(turn),(running?19:24)*dt);
+   const limit=(running?19:24)*dt;
+   if(walk){
+    syncGuestWalk(walk,p,m.speed);
+    hero.rotation.y=guestWalkPose.yaw=guestWalkPose.originYaw+walk('turn',turn,limit);
+   }else hero.rotation.y+=Math.sign(turn)*Math.min(Math.abs(turn),limit);
    m.dx=-Math.sin(hero.rotation.y);m.dz=-Math.cos(hero.rotation.y);
    if(loss<.22&&Math.abs(arcDelta(angle,hero.rotation.y))>Math.PI/2){m.speed=0;return}
   }else{m.dx=x;m.dz=z}
@@ -1093,9 +1147,16 @@ function stepHero(dt,x,z,running,cornerSpeed=1,holdFacing=false){
   footing?.sheet&&goal<old?1-.86*ice:1-.78*ice;
  const tractionTime=dt*longitudinal;
  const rollingOut=guardStep.kind==='roll'&&guardStep.phase===2&&input&&!guard&&m.speed>goal;
- m.speed=rollingOut?Math.max(goal,old-22*dt):window.fieldKernels?.accelerate(old,goal,tractionTime)??
-  (old+Math.sign(delta)*Math.min(Math.abs(delta),tractionTime*(delta>0?(old<5?40:27):80)));
- let stride=(old+m.speed)*.5*dt;
+ let stride;
+ if(walk){
+  syncGuestWalk(walk,p,old);
+  [m.speed,stride]=walk('pace',goal,tractionTime,dt,!!rollingOut);
+  guestWalkPose.speed=m.speed;
+ }else{
+  m.speed=rollingOut?Math.max(goal,old-22*dt):window.fieldKernels?.accelerate(old,goal,tractionTime)??
+   (old+Math.sign(delta)*Math.min(Math.abs(delta),tractionTime*(delta>0?(old<5?40:27):80)));
+  stride=(old+m.speed)*.5*dt;
+ }
  if(phase==='desert'&&stride>0){
   const windPace=fieldWindPace(fieldWindAt(p.x,p.z),m.dx,m.dz,guard);
   stride*=frontierSitePace(p)*frontierTravelPace(p)*windPace;
@@ -1132,11 +1193,21 @@ function stepHero(dt,x,z,running,cornerSpeed=1,holdFacing=false){
  const distance=currentTime?Math.hypot(moveX,moveZ):stride;
  if(!distance)return;
  const count=Math.ceil(distance/.24);
+ const stepX=moveX/count,stepZ=moveZ/count;
  for(let i=0;i<count;i++){
-  const cx=p.x+moveX/count,cz=p.z+moveZ/count;
   const oldX=p.x,oldZ=p.z;
-  if(canWalk(cx,p.z)&&fieldActorStepClear(p,cx,p.z,.28))p.x=cx;
-  if(canWalk(p.x,cz)&&fieldActorStepClear(p,p.x,cz,.28))p.z=cz;
+  if(stepX){
+   const cx=walk?guestWalkPose.originX+walk('probe',0,stepX):p.x+stepX;
+   if(walkAxisClear(walk,p,cx,p.z,0)){
+    p.x=walk?(guestWalkPose.x=guestWalkPose.originX+walk('accept',0)):cx;
+   }
+  }
+  if(stepZ){
+   const cz=walk?guestWalkPose.originZ+walk('probe',1,stepZ):p.z+stepZ;
+   if(walkAxisClear(walk,p,p.x,cz,1)){
+    p.z=walk?(guestWalkPose.z=guestWalkPose.originZ+walk('accept',1)):cz;
+   }
+  }
   if(footing?.rock&&testRockEdgeFall(footing,oldX,oldZ,p,m.speed,guard||!running&&old<5.2))return;
  }
 }
@@ -1300,8 +1371,10 @@ function move(dt){
  if(surveyLook){
   if(isPinned()||targetLocked)surveyLook=null;
   else{
-   surveyLook.yaw+=dt*1.8*(Number(keys.has('q'))-Number(keys.has('r'))-x);
-   surveyLook.pitch=THREE.MathUtils.clamp(surveyLook.pitch-z*dt*1.25,-1.10,1.10);
+   if(!surveyLook.ford){
+    surveyLook.yaw+=dt*1.8*(Number(keys.has('q'))-Number(keys.has('r'))-x);
+    surveyLook.pitch=THREE.MathUtils.clamp(surveyLook.pitch-z*dt*1.25,-1.10,1.10);
+   }else if(x||z){surveyLook=null;keys.clear()}
    x=0;z=0;
   }
  }
@@ -1460,7 +1533,9 @@ function move(dt){
 function updateInteractionHint(p){
  const previous=action,pad=fieldPad.usingPad();
  let hint='';action=null;
- if(phase==='desert'&&ferry?.passenger){
+ if(surveyLook?.ford){
+  hint='Space · Lower the sight';
+ }else if(phase==='desert'&&ferry?.passenger){
   hint=ferry.moving?'Ashore at the next landing':'Space · Step ashore';
  }else if(phase==='desert'&&riding){
   hint=riding.jump||riding.transfer?'':riding.pacing?'Matching cart':
@@ -1620,9 +1695,10 @@ function frame(now){
  titleWater.uniforms.time.value=elapsed;
  camera.position.set(-.85+.55*Math.sin(elapsed*.08),2.60,13.5);camera.lookAt(0,1.15,-3.1);
  }else if(surveyLook){
- const {yaw,pitch}=surveyLook,p=hero.position,eye=p.y+1.55;
- camera.position.set(p.x,eye,p.z);
- camera.lookAt(p.x-Math.sin(yaw)*Math.cos(pitch),eye+Math.sin(pitch),p.z-Math.cos(yaw)*Math.cos(pitch));
+ const {yaw,pitch,ford}=surveyLook,p=hero.position;
+ const eye=ford?.plate.eye??{x:p.x,y:p.y+1.55,z:p.z};
+ camera.position.set(eye.x,eye.y,eye.z);
+ camera.lookAt(eye.x-Math.sin(yaw)*Math.cos(pitch),eye.y+Math.sin(pitch),eye.z-Math.cos(yaw)*Math.cos(pitch));
  if(phase==='desert'){camera.updateMatrixWorld();evaluationFrame(dt)}
  }else if(phase==='lift'){liftCamera(dt);
  }else if(phase==='intake'){intakeCamera();
@@ -1669,6 +1745,17 @@ function frame(now){
   try{presentCartridge(now)}finally{hero.visible=visible}
  }else presentCartridge(now);
 }
+function startHeadgatePlaytest(){
+ loadBasin();
+ record.liftCrank=true;
+ inventory=record.items.slice();
+ overlay='';$('menu').hidden=true;$('hud').hidden=false;
+ const spawn=quarryRailPoint(43.4,-4.55),gate=quarryRailPoint(42,-6);
+ desert(false,spawn);
+ viewAngle=Math.atan2(spawn.x-gate.x,spawn.z-gate.z);
+ if(hero)hero.rotation.y=viewAngle;
+}
+if(document.documentElement.dataset.headgatePlaytest==='true')startHeadgatePlaytest();
 requestAnimationFrame(frame);
 
 

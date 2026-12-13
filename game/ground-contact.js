@@ -636,6 +636,7 @@ function reflectedStrips(parent,origin,angle,length,rows,widthAt,color,opacity,d
  m.renderOrder=3;m.userData.temporary=true;parent.add(m);return m;
 }
 function rippleMaterial(material){
+ material.userData.waterSurface=true;
  material.onBeforeCompile=shader=>{
   Object.assign(shader.uniforms,wakeUniforms);
   shader.vertexShader='varying vec2 wakeXZ;\n'+shader.vertexShader.replace('#include <project_vertex>','#include <project_vertex>\nwakeXZ=(modelMatrix*vec4(transformed,1.)).xz;');

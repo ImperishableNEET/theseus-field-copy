@@ -41,7 +41,15 @@ class FieldVideo {
   const result={width,height,pixels,repeat:map.wrapS===three.RepeatWrapping||map.wrapT===three.RepeatWrapping,version:map.version};
   // Three filtered map levels suffice to keep distant dune bands from
   // aliasing into stripes. Preserve masks and lettering at their original size.
-  if(result.repeat){
+  if(map.isDataTexture&&map.mipmaps.length>1&&map.mipmaps[0]===image){
+   // Cartridge-authored levels can preserve a symbol or remove fine marks
+   // altogether. The existing triangle sampler selects one projected level.
+   result.levels=[result];
+   for(const level of map.mipmaps.slice(1,4)){
+    if(level.width<=0||level.height<=0||level.data?.length!==level.width*level.height*4)break;
+    result.levels.push({width:level.width,height:level.height,pixels:level.data,repeat:result.repeat});
+   }
+  }else if(result.repeat){
    result.levels=[result];
    let source=result;
    while(result.levels.length<4&&source.width>1&&source.height>1){
@@ -257,7 +265,7 @@ class FieldVideo {
   const strips=!!at.rowMid;
   if(mat.isShaderMaterial&&!mirror&&!strips&&!titleWater)return;
   const map=mat.map,textured=map&&this.texture(map,T);
-  const water=node.userData.waterSurface||(!mat.isShaderMaterial&&Object.hasOwn(mat,'onBeforeCompile'));
+  const water=node.userData.waterSurface===true||mat.userData?.waterSurface===true;
   const tex=titleWater?this.titlePattern:water&&wake?wake:textured,warp=water&&wake?wakes.wakeBounds.value:null;
   if(map&&map.matrixAutoUpdate)map.updateMatrix();
   const uvMat=map?.matrix.elements;

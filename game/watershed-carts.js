@@ -20,34 +20,52 @@ function fieldActorCircleClear(from,x,z,radius,p,bodyRadius){
  return gap>=(radius+bodyRadius)**2||gap>(from.x-p.x)**2+(from.z-p.z)**2;
 }
 
-function fieldActorStepClear(from,x,z,radius,ignore=null){
+function fieldActorStepClear(from,x,z,radius,ignore=null,boxClear=fieldActorBoxClear,circleClear=fieldActorCircleClear){
  if(phase!=='desert'||(x===from.x&&z===from.z))return true;
  for(const h of fieldHorses){
   if(h===ignore||h===riding||!h.root.parent||!h.root.visible)continue;
-  if(!fieldActorBoxClear(from,x,z,radius,h.root,.41,1.18))return false;
+  if(!boxClear(from,x,z,radius,h.root,.41,1.18))return false;
  }
  if(quarrySettlements?.root.parent===world){
   for(const resident of quarrySettlements.residents){
    if(resident===ignore)continue;
    const figure=resident.rig.figure;
-   if(figure.visible&&!fieldActorCircleClear(from,x,z,radius,figure.position,.31))return false;
+   if(figure.visible&&!circleClear(from,x,z,radius,figure.position,.31))return false;
   }
  }
  const traveler=conductor?.throughRoadArrival;
  // A traveler taking optional cover yields this space to everyone else.
  if(traveler&&traveler!==ignore&&!traveler.shelterStop&&traveler.rig.figure.visible&&
     loadedTiles.get(traveler.key)===traveler.tile&&
-    !fieldActorCircleClear(from,x,z,radius,traveler.rig.figure.position,.31))return false;
+    !circleClear(from,x,z,radius,traveler.rig.figure.position,.31))return false;
  for(const tile of loadedTiles.values())for(const district of tile.districts??[]){
   if(!district.bank.visible)continue;
   const {cart,resident}=district;
   if(resident&&resident!==ignore&&resident.figure.visible&&
-     !fieldActorCircleClear(from,x,z,radius,resident.anchor,.31))return false;
+     !circleClear(from,x,z,radius,resident.anchor,.31))return false;
   if(cart&&cart!==ignore&&cart.active&&cart.carriage.visible&&(
-     !fieldActorBoxClear(from,x,z,radius,cart.carriage,.60,.66)||
-     !fieldActorCircleClear(from,x,z,radius,cart.handler.figure.position,.32)))return false;
+     !boxClear(from,x,z,radius,cart.carriage,.60,.66)||
+     !circleClear(from,x,z,radius,cart.handler.figure.position,.32)))return false;
  }
  return true;
+}
+
+function guestWalkActorStepClear(walk,from,x,z,axis){
+ return fieldActorStepClear(from,x,z,.28,null,(start,px,pz,radius,body,width,length)=>{
+  const p=body.position,dx=px-p.x,dz=pz-p.z;
+  const reach=width+length+radius;
+  if(Math.abs(dx)>reach||Math.abs(dz)>reach)return true;
+  const c=Math.cos(body.rotation.y),s=Math.sin(body.rotation.y);
+  const fromX=start.x-p.x,fromZ=start.z-p.z;
+  return walk('actorBox',Math.abs(dx*c-dz*s),Math.abs(dx*s+dz*c),
+   Math.abs(fromX*c-fromZ*s),Math.abs(fromX*s+fromZ*c),width,length,radius,
+   Math.abs(axis?fromZ:fromX),Math.abs(axis?dz:dx));
+ },(start,px,pz,radius,p,bodyRadius)=>{
+  const reach=radius+bodyRadius,dx=Math.abs(px-p.x),dz=Math.abs(pz-p.z);
+  if(dx>reach||dz>reach)return true;
+  return walk('actorCircle',dx/reach,dz/reach,
+   Math.abs(axis?start.z-p.z:start.x-p.x)/reach,(axis?dz:dx)/reach);
+ });
 }
 
 function fieldPlayerStepClear(from,x,z,radius){

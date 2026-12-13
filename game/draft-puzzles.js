@@ -19,10 +19,24 @@ function finishDraftPuzzle(room,message){
  tell(message,4);
 }
 
+// RGB555-era color choices for the same grate bars and raised stone lips.
+const firingGrateInks=[0x978173,0xb17b46,0xca7043,0xdd9156];
+const firingLipInks=[0x676051,0x8b623d,0xa5643e,0xbd794d];
+
 function installFiringTunnel(room,state,x,z){
  const vent=group(x,0,z+.38);
  box(0,.016,0,1.22,.034,1.72,0x4d403a,vent);
- for(let i=-3;i<=3;i++)box(i*.16,.042,0,.065,.04,1.62,0x978173,vent);
+ state.grate=Array.from({length:7},(_,i)=>{
+  const bar=box((i-3)*.16,.042,0,.065,.04,1.62,firingGrateInks[0],vent);
+  bar.material=bar.material.clone();
+  return bar.material.color;
+ });
+ state.lips=[-.68,.68].map(side=>{
+  const lip=box(side,.035,0,.085,.07,1.65,firingLipInks[0],vent,true);
+  lip.material=lip.material.clone();
+  return lip.material.color;
+ });
+ state.heatBand=-1;
  state.draft=[];
  for(let i=0;i<7;i++){
   const trail=box((i%3-1)*.37,.12,.77-i*.24,.085,.08,.32,0xfb9a55,vent);
@@ -83,6 +97,16 @@ function tickFiringTunnel(room,state,dt){
  if(state.cue!==stage&&Math.hypot(p.x-x,p.z-z)<7&&stage!=='quiet')
   regionalInteriorWorkSound(stage==='warning'?'gate':'kiln');
  state.cue=stage;
+ // The first glint starts at the inlet. It reaches the far lip as the blast
+ // begins, so the warning reads across the ground before the hot draft rises.
+ const band=stage==='quiet'?0:stage==='blast'?4:Math.min(3,1+Math.floor((state.time-quietUntil)/.3));
+ if(band!==state.heatBand){
+  state.heatBand=band;
+  for(const [i,color] of state.grate.entries())
+   color.setHex(firingGrateInks[band===4?3:Math.max(0,Math.min(2,band-Math.floor(i/3)))]);
+  state.lips[0].setHex(firingLipInks[Math.min(band,3)]);
+  state.lips[1].setHex(firingLipInks[band===4?3:0]);
+ }
  for(const [i,trail] of state.draft.entries()){
   trail.visible=stage==='blast'||stage==='warning'&&i%2===0;
   trail.position.y=.08+(state.time*1.5+i*.17)%1.2*(stage==='blast'?1:.25);

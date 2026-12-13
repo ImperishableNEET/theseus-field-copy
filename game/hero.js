@@ -26,6 +26,56 @@ function limbShell(parent,name,rings,depth){
   }
  });
 }
+// The sleeve spans two rigid display-list transforms. Its shoulder ring stays
+// in arm space and its cuff rings move as a unit with the forearm.
+function makeSurveyorSleeve(arm,elbow,side,moss){
+ const sides=8,positions=[],colors=[],indices=[],paint=new THREE.Color();
+ function ring(y,r,color){
+  const start=positions.length/3;paint.setHex(color);
+  for(let i=0;i<sides;i++){
+   const a=i*Math.PI*2/sides;positions.push(r*Math.sin(a),y,r*.92*Math.cos(a));
+   colors.push(paint.r,paint.g,paint.b);
+  }
+  return start;
+ }
+ function band(top,bottom){
+  for(let i=0;i<sides;i++){
+   const n=(i+1)%sides;indices.push(bottom+i,bottom+n,top+n,bottom+i,top+n,top+i);
+  }
+ }
+ const shoulder=ring(.04,.16,moss),upper=ring(-.105,.136,moss);
+ band(shoulder,upper);
+ // Rings below this point are authored in elbow space. Duplicate the seam
+ // vertices for the change of paint across the woven cuff.
+ const lower=ring(-.068,.107,moss),cuff=ring(-.068,.107,0xb6aa83);
+ const hem=ring(-.102,.105,0xb6aa83),inside=ring(-.102,.07,0xb6aa83);
+ band(upper,lower);band(cuff,hem);band(hem,inside);
+ for(let i=1;i<sides-1;i++)indices.push(shoulder,shoulder+i,shoulder+i+1);
+ const geometry=geo('surveyor articulated sleeve/'+side,()=>{
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3).setUsage(THREE.DynamicDrawUsage));
+  g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));g.setIndex(indices);
+  g.boundingSphere=new THREE.Sphere(new THREE.Vector3(0,-.17,0),.35);
+  return g;
+ });
+ const sleeve=new THREE.Mesh(geometry,carvedHeadMaterial),v=new THREE.Vector3();
+ const previous=new THREE.Quaternion(0,0,0,0);
+ sleeve.name='Sleeve and cuff';
+ // Tool IK and mounted poses can both run after the normal animation pass.
+ // Both renderers update scene matrices after all those poses have settled.
+ sleeve.updateMatrixWorld=function(force){
+  if(!previous.equals(elbow.quaternion)){
+   const attr=geometry.attributes.position;
+   for(let i=lower;i<attr.count;i++){
+    v.fromArray(positions,i*3).applyQuaternion(elbow.quaternion).add(elbow.position);
+    attr.setXYZ(i,v.x,v.y,v.z);
+   }
+   attr.needsUpdate=true;geometry.computeVertexNormals();previous.copy(elbow.quaternion);
+  }
+  THREE.Mesh.prototype.updateMatrixWorld.call(this,force);
+ };
+ arm.add(sleeve);
+}
 function kite(parent,w,h,thick,color,z){
  const geometry=geo(['kite',w,h,thick].join('/'),()=>{
  const s=new THREE.Shape();s.moveTo(0,h*.51);s.lineTo(-w*.5,h*.33);s.lineTo(-w*.45,-h*.13);s.quadraticCurveTo(-w*.3,-h*.33,0,-h*.5);s.quadraticCurveTo(w*.3,-h*.33,w*.45,-h*.13);s.lineTo(w*.5,h*.33);s.closePath();
@@ -91,7 +141,6 @@ function makeHero(x,z){
  box(0,-.076,-.064,.222,.056,.298,0x493328,boot);boots.push(boot);
  hips.push(hip);knees.push(knee);
  const arm=group(side*.34,.49,-.01,chest),elbow=group(0,-.255,0,arm);
- limbShell(arm,'Sleeve and cuff',[[-.24,.115,0xb6aa83],[-.17,.135,moss],[.04,.16]],.92);
  taper(elbow,0,-.13,0,.099,.085,.27,.92,0x82563a,6);rock(0,-.26,-.02,.105,.11,.108,skin,elbow);
  arms.push(arm);elbows.push(elbow);
  }
@@ -113,6 +162,7 @@ function makeHero(x,z){
  rock(0,.323,0,.064,.068,.052,0xab8751,hilt);
  packHeroJoints([body,chest,head,hat,pin,hem,...hips,...knees,...boots,...arms,...elbows,shield,sword,
   ...eyes.flatMap(eye=>[eye.socket,eye.iris]),hilt]);
+ for(let i=0;i<arms.length;i++)makeSurveyorSleeve(arms[i],elbows[i],i,moss);
  rig={hilt,shieldRest:0,shieldCarry:swordStowed?1:0,gearBeat:0,body,chest,head,hat,hem,panels,pin,hair,hips,knees,boots,arms,elbows,shield,eyes,
   contacts:hips.map(()=>({held:false,x:0,z:0,yaw:0,goal:new THREE.Vector3()})),cut:0,speed:0,capDrag:0,clothDrag:0,lastX:x,lastZ:z,forward:1,lateral:0,
   lastFacing:hero.rotation.y,neckTurn:0,hold:0,still:0,eyeAngle:0,blinkClock:0,blinkIndex:0};animateHero(0,0,false);

@@ -16,6 +16,8 @@ class FieldRaster {
   this.registers = new Uint32Array(12);
   this.boxRegisters = new Int32Array(7);
   this.boxResult = 1;
+  this.modelView = new Int32Array([65536,0,0,0, 0,65536,0,0, 0,0,65536,0]);
+  this.vertexSlots = new Array(16).fill(null);
   this.clearColor = 0;
   this.drawControl = 0;
   this.textureControl = 0;
@@ -185,6 +187,7 @@ class FieldRaster {
  // Guest command ports. XY are signed 12.4, Z is unsigned 16.16;
  // colour is RGB555, and UV are signed 8.8 (first coordinate in low half).
  read(offset) {
+  if(offset>=0x2b0&&offset<0x2e0&&!(offset&3))return this.modelView[(offset-0x2b0)>>2]>>>0;
   if(offset===0x2ac)return this.boxResult;
   if(offset>=0x290&&offset<0x2ac&&!(offset&3))return this.boxRegisters[(offset-0x290)>>2]>>>0;
   if (offset >= 0x220 && offset < 0x250 && (offset & 3) === 0) return this.registers[(offset - 0x220) >>> 2];
@@ -196,6 +199,9 @@ class FieldRaster {
  }
 
  write(offset, value) {
+  if(offset>=0x2b0&&offset<0x2e0&&!(offset&3)){this.modelView[(offset-0x2b0)>>2]=value;return}
+  if(offset===0x2e0){this.loadSlot(value&15);return}
+  if(offset===0x2e4){this.drawSlots(value);return}
   if(offset===0x2ac){this.boxResult=Number(this.boxVisible(this.boxRegisters));return;}
   if(offset>=0x290&&offset<0x2ac&&!(offset&3)){this.boxRegisters[(offset-0x290)>>2]=value;return;}
   if (offset >= 0x220 && offset < 0x250 && (offset & 3) === 0) {
@@ -215,6 +221,42 @@ class FieldRaster {
   return { x: ((xy << 16) >> 16) / 16, y: (xy >> 16) / 16, z: regs[i + 1] / 65536,
    r: ((color >> 10) & 31) / 31, g: ((color >> 5) & 31) / 31, b: (color & 31) / 31,
    u: ((uv << 16) >> 16) / 256, v: (uv >> 16) / 256 };
+ }
+
+ // Cache eye space for clipping and projected coordinates for repeated draws.
+ projectSlot(v) {
+  if(v.z<1)return null;
+  const scale=this.height/(2*v.z);
+  return {...v,x:Math.round((this.width/2+v.x*scale)*16)/16,
+   y:Math.round((this.height/2-v.y*scale)*16)/16};
+ }
+
+ loadSlot(slot) {
+  const regs=this.registers,m=this.modelView,packed=regs[0];
+  const x=(packed<<16>>16)/256,y=(packed>>16)/256,z=(regs[1]|0)/65536;
+  const component=i=>Math.round(m[i]*x+m[i+1]*y+m[i+2]*z+m[i+3])/65536;
+  const eye={...this.vertex(0),x:component(0),y:component(4),z:component(8)};
+  this.vertexSlots[slot]={eye,screen:this.projectSlot(eye)};
+ }
+
+ drawSlots(command) {
+  const slots=[this.vertexSlots[command&15],this.vertexSlots[(command>>>4)&15],this.vertexSlots[(command>>>8)&15]];
+  if(slots.some(slot=>!slot))return;
+  const polygon=[];
+  for(let i=0;i<3;i++){
+   const a=slots[i],b=slots[(i+1)%3];
+   if(a.screen)polygon.push(a.screen);
+   if(Boolean(a.screen)===Boolean(b.screen))continue;
+   const front=a.screen?a.eye:b.eye,back=a.screen?b.eye:a.eye;
+   if(front.z===1)continue;
+   const t=(1-back.z)/(front.z-back.z);
+   const mix=k=>back[k]+t*(front[k]-back[k]);
+   polygon.push(this.projectSlot({x:mix('x'),y:mix('y'),z:1,
+    r:mix('r'),g:mix('g'),b:mix('b'),u:mix('u'),v:mix('v')}));
+  }
+  const control=command>>>12;
+  for(let i=1;i+1<polygon.length;i++)
+   this.triangle(polygon[0],polygon[i],polygon[i+1],null,(control&255)/255,!!(control&256),null,false,(control>>>9)&3);
  }
 }
 

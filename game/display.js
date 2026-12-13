@@ -301,6 +301,13 @@ function fieldGroundMist(p,atmosphere){
 
 function drawCartridge(){
  updatePictureMode();
+ const fordSight=surveyLook?.ford;
+ if(fordSight){
+  const {width,height}=frameBounds,{offset}=fordSight.plate;
+  const view=camera.view,offsetX=width*offset[0],offsetY=height*offset[1];
+  if(!view?.enabled||view.width!==width||view.height!==height||view.offsetX!==offsetX||view.offsetY!==offsetY)
+   camera.setViewOffset(width,height,offsetX,offsetY,width,height);
+ }else if(camera.view?.enabled)camera.clearViewOffset();
  const farLandmarks=updateFarLandmarks();
  updateScreenInk();
  const frozen=overlay==='pause'||overlay==='chart';

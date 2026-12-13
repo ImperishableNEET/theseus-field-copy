@@ -15,8 +15,11 @@ function resetHeroTool(){
  a.temporary?.removeFromParent();
  heroTool=null;
 }
+function heroToolReady(){
+ return !!hero&&!!rig&&!!sword&&!heroToolBusy()&&!swing&&!isPinned();
+}
 function beginHeroTool(mode,x,z,handleModel){
- if((mode!=='take'&&mode!=='wind')||!hero||!rig||!sword||heroToolBusy()||swing||isPinned())return false;
+ if((mode!=='take'&&mode!=='wind')||!heroToolReady())return false;
  resetHeroTool();setSwordStowed(true);
  /** @type {{mode: string, actor: typeof hero, stage: typeof world, blade: typeof sword, bladeVisible: boolean, clock: number, x: number, z: number, mounted: THREE.Object3D, source: THREE.Object3D, temporary: THREE.Object3D, standX?: number, standZ?: number, startTurn?: number}} */
  const a=heroTool={mode,actor:hero,stage:world,blade:sword,bladeVisible:sword.visible,

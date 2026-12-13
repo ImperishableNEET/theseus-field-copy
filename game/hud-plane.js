@@ -85,7 +85,7 @@ function hudPlaneKey(){
  const sense=hudNode('compass'),hint=hudNode('hint'),minute=fieldClockMinute();
  return [innerWidth,innerHeight,horseGaugeState(),document.fonts.status,fieldConditionKey(),minute,fieldHudWeather(minute),fieldHudBiome(),yardTalk?.id,yardTalk?.index,yardTalk?.visible,
   borderCaption.ink,borderCaption.ink?borderCaption.name:'',hudNode('slots').textContent,sense.hidden?'':hudBearing(),
-  hint.hidden?'':hint.textContent,hudNode('notice').textContent,
+  hint.hidden?'':hint.textContent,hudNode('notice').textContent,surveyLook?.ford?.key,
   typeof screenIcons!=='undefined'&&screenIcons.complete].join('|');
 }
 // All measurements stay in CSS pixels. The caller supplies the transform into cartridge scanlines.
@@ -213,10 +213,43 @@ function paintHorseGauge(ctx,w,h){
  }
  ctx.restore();
 }
+function paintFordSight(ctx,w,h,ford){
+ const projected=new THREE.Vector3(),edge=Math.max(0,(w-h*4/3)/2)+16;
+ const size=Math.max(10,Math.min(h/54,16));
+ function point(mark){
+  if(!mark)return null;
+  projected.set(mark.x,mark.y,mark.z).project(camera);
+  const x=(1+projected.x)*w*.5,y=(1-projected.y)*h*.5;
+  return Math.abs(projected.z)<1&&x>edge&&x<w-edge&&y>16&&y<h-16?{x,y}:null;
+ }
+ function mark(at,color,label){
+  if(!at)return;
+  const {x,y}=at;
+  ctx.beginPath();ctx.moveTo(x-9,y);ctx.lineTo(x-3,y);ctx.moveTo(x+3,y);ctx.lineTo(x+9,y);
+  ctx.moveTo(x,y-9);ctx.lineTo(x,y-3);ctx.moveTo(x,y+3);ctx.lineTo(x,y+9);
+  ctx.strokeStyle='#30291c';ctx.lineWidth=3;ctx.stroke();
+  ctx.strokeStyle=color;ctx.lineWidth=1;ctx.stroke();
+  if(label){
+   ctx.textAlign=x>w*.55?'right':'left';
+   hudInk(ctx,label,x+(ctx.textAlign==='right'?-13:13),y-size*.72,color,Math.min(115,w*.19));
+  }
+ }
+ ctx.save();ctx.font=size+'px Register, sans-serif';ctx.textBaseline='middle';
+ const bank=point(ford.bank),bed=point(ford.bed);
+ if(bank&&bed&&Math.abs(bank.y-bed.y)>3){
+  ctx.beginPath();ctx.setLineDash([2,4]);ctx.moveTo(bank.x,bank.y);ctx.lineTo(bed.x,bed.y);
+  ctx.strokeStyle='#ebcd86';ctx.lineWidth=1;ctx.stroke();ctx.setLineDash([]);
+ }
+ for(const post of ford.plate.posts)mark(point(post),'#e6cf9d','Datum');
+ mark(bank,'#f3c471',ford.bed?'Old bank':'Bank');
+ mark(bed,'#c0e6d5','Bed today');
+ ctx.restore();
+}
 function paintHudPlane(ctx,w,h){
  ctx.save();
  const menu=!hudNode('menu').hidden;
  if(!menu&&overlay!=='chart'&&!hudNode('hud').hidden){
+  if(surveyLook?.ford)paintFordSight(ctx,w,h,surveyLook.ford);
   if(borderCaption.ink){ctx.save();ctx.globalAlpha*=borderCaption.ink/16;hudCaption(ctx,hudNode('area'),false,w*.72,'Survey',borderCaption.name);ctx.restore()}
   const compass=hudNode('compass');if(!compass.hidden)hudCompass(ctx,compass);
   for(const item of hudNode('slots').children){

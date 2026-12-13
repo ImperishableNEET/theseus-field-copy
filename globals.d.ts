@@ -89,8 +89,24 @@ interface Window {
   fieldCartridgeId?: string;
   fieldDecodePcm?(bytes: Uint8Array, format: string): Float32Array;
   fieldKernels?: {
+    headgate?: {
+      (operation: 'seed', drawn: boolean): number;
+      (operation: 'command', hasCrank: boolean, poseReady: boolean): number;
+      (operation: 'step', dt: number, occupied: boolean): number;
+      (operation: 'blocks', u: number, v: number, width: number, length: number, footprintOnly: boolean): boolean;
+    };
     accelerate(old: number, goal: number, dt: number): number;
     random(seed: number): number;
+    walk(operation: 'seed', x: number, z: number, yaw: number, speed: number): void;
+    walk(operation: 'turn', turn: number, limit: number): number;
+    walk(operation: 'pace', goal: number, tractionTime: number, dt: number, rollingOut: boolean): [number, number];
+    walk(operation: 'probe', axis: number, displacement: number): number;
+    walk(operation: 'accept', axis: number): number;
+    walk(operation: 'solidBox', u: number, v: number, width: number, length: number): boolean;
+    walk(operation: 'solidEllipse', u: number, v: number): boolean;
+    walk(operation: 'actorCircle', dx: number, dz: number, fromAxis: number, nextAxis: number): boolean;
+    walk(operation: 'actorBox', u: number, v: number, fromU: number, fromV: number,
+      width: number, length: number, radius: number, fromAxis: number, nextAxis: number): boolean;
   };
   fieldLineScroll?(table: Int32Array | Int16Array | null): void;
   fieldMachineReset?(): void;
