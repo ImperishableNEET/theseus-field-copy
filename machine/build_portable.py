@@ -1,16 +1,18 @@
-"""Build a double-clickable Field Station with its firmware, release cartridge and notices."""
+"""Build the N32 portable, or package an explicit legacy FC32 fixture."""
 import argparse
 import base64
 from html import escape
+import os
 from pathlib import Path
 import re
-from build_cart import GAME, MACHINE, make_cart, make_bios
+import runpy
+import subprocess
+from build_cart import GAME, MACHINE, make_bios
 
-def build(output, rom=None, extra_notices=''):
-    if rom is None:
-        rom = make_cart(GAME / 'index.html')
-        (GAME / 'theseus.fc32').write_bytes(rom)
-    html = (GAME / 'emulator.html').read_text(encoding='utf-8-sig')
+def build(output, rom, extra_notices='', headgate=False):
+    html = (MACHINE / 'legacy-emulator.html').read_text(encoding='utf-8-sig')
+    if headgate:
+        html = html.replace('<head>', '<head><meta name="fs32-headgate-playtest">', 1)
     def script(match):
         src = (GAME / match[1]).read_text(encoding='utf-8-sig')
         return '<script>' + re.sub(r'</script', r'<\\/script', src, flags=re.I) + '</script>'
@@ -35,6 +37,18 @@ def build(output, rom=None, extra_notices=''):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output',type=Path)
-    parser.add_argument('--launcher', action='store_true', help='Build a player that mounts a local cartridge')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--launcher', action='store_true', help='Build a player that mounts a local cartridge')
+    mode.add_argument('--headgate', action='store_true', help='Start beside the quarry crank with a separate battery save')
+    parser.add_argument('--sdk', type=Path, help='Rebuild with this production N32 station machine directory')
+    parser.add_argument('--zig', help='Zig 0.13.0 executable (defaults to ZIG or zig on PATH)')
     args = parser.parse_args()
-    build(args.output, b'' if args.launcher else None)
+    native = runpy.run_path(str(MACHINE / 'n32' / 'build-player.py'))
+    try:
+        sdk = args.sdk
+        zig = args.zig
+        if zig and Path(zig).is_file():
+            zig = str(Path(zig).resolve())
+        native['build_player'](args.output, sdk=sdk, zig=zig, headgate=args.headgate, launcher=args.launcher)
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        parser.exit(1, f'Theseus player build failed: {error}\n')

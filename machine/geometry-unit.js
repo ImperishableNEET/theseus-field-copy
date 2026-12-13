@@ -7,6 +7,7 @@ class FieldGeometryUnit {
   this.device=instance.exports;
   const buffer=this.device.memory.buffer,plane=this.device.plane;
   this.pixels=new Uint16Array(buffer,plane(0),320*240);
+  this.fixedDepth=new Uint16Array(buffer,plane(1),320*240);
   this.depth=new Float32Array(buffer,plane(1),320*240);
   this.tags=new Uint8Array(buffer,plane(2),320*240/4);
   this.water=new Uint16Array(buffer,plane(3),320*240);
@@ -18,12 +19,13 @@ class FieldGeometryUnit {
 
  begin(raster){
   this.bank=raster.pixels;this.tagBank=raster.surfaceTags;this.zBank=raster.depth;this.waterBank=raster.waterDepth;
-  raster.pixels=this.pixels;raster.depth=this.depth;raster.surfaceTags=this.tags;
+  this.u[300]=this.zBank.BYTES_PER_ELEMENT===2?1:0;
+  raster.pixels=this.pixels;raster.depth=this.u[300]?this.fixedDepth:this.depth;raster.surfaceTags=this.tags;
   if(this.waterBank)raster.waterDepth=this.water;
  }
 
  end(raster){
-  this.bank.set(this.pixels);this.tagBank.set(this.tags);this.zBank.set(this.depth);
+  this.bank.set(this.pixels);this.tagBank.set(this.tags);this.zBank.set(raster.depth);
   if(this.waterBank)this.waterBank.set(this.water);
   raster.pixels=this.bank;raster.surfaceTags=this.tagBank;raster.depth=this.zBank;raster.waterDepth=this.waterBank;
  }

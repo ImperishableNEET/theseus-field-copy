@@ -76,7 +76,7 @@ class FieldOverlays {
     if(!hasVolume)continue;
     for(let x=g*stride;x<Math.min(width,(g+1)*stride);x++){
      const index=y*width+x;
-     const stop=1/Math.max(depth[index],waterDepth?waterDepth[index]/65535:0,farDepth);
+     const stop=1/Math.max(depth[index]/(depth.BYTES_PER_ELEMENT===2?65535:1),waterDepth?waterDepth[index]/65535:0,farDepth);
      let optical=0;
      for(let i=0;i<bands;i++){
       const j=start+2*i;

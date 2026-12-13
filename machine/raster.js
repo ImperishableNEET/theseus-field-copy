@@ -94,8 +94,9 @@ class FieldRaster {
     for(let x=x0;x<=x1;x++,index++,ea+=dxA,eb+=dxB,ec+=dxC){
      if(ea<0||eb<0||ec<0||(ea===0&&!includeA)||(eb===0&&!includeB)||(ec===0&&!includeC))continue;
      const z=Math.fround(za+eb*zb+ec*zc);
-     if(z<depth[index])continue;
-     depth[index]=z;
+     const testZ=depth.BYTES_PER_ELEMENT===2?Math.min(65535,Math.round(z*65535)):z;
+     if(testZ<depth[index])continue;
+     depth[index]=testZ;
      output[index]=flat?solid:((ra+eb*rb+ec*rc+.5)<<10)|((ga+eb*gb+ec*gc+.5)<<5)|((ba+eb*bb+ec*bc+.5)|0);
      const shift=(index&3)*2,byte=index>>2;
      tags[byte]=(tags[byte]&~(3<<shift))|(tag<<shift);
@@ -109,7 +110,8 @@ class FieldRaster {
    for (let x = x0; x <= x1; x++, index++, ea += dxA, eb += dxB, ec += dxC) {
     if (ea < 0 || eb < 0 || ec < 0 || (ea === 0 && !includeA) || (eb === 0 && !includeB) || (ec === 0 && !includeC)) continue;
     const z = Math.fround(za + eb * zb + ec * zc);
-    if (z < depth[index]) continue;
+    const testZ=depth.BYTES_PER_ELEMENT===2?Math.min(65535,Math.round(z*65535)):z;
+    if (testZ < depth[index]) continue;
     if (coverage < 16 && fieldCoverageRank[(y & 3) * 4 + (x & 3)] >= coverage) continue;
     if (flat) {
      output[index] = solid;
@@ -167,7 +169,7 @@ class FieldRaster {
      output[index] = ((red + .5) << 10) | ((green + .5) << 5) | ((blue + .5) | 0);
     }
     if (writeDepth) {
-     depth[index] = z;
+     depth[index] = testZ;
      const shift=(index&3)*2,byte=index>>2;
      this.surfaceTags[byte]=(this.surfaceTags[byte]&~(3<<shift))|((surfaceTag&3)<<shift);
     }

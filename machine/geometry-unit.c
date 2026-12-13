@@ -12,7 +12,8 @@
 typedef struct { double x,y,z, sx,sy, r,g,b,a,u,v,haze; } Vertex;
 typedef struct { double x,y,z,nx,ny,nz,r,g,b,a,u,v; } Attribute;
 static uint16_t pixels[W*H], water[W*H];
-static float depth[W*H], srgb[4097];
+static union { float real[W*H]; uint16_t fixed[W*H]; } depth;
+static float srgb[4097];
 static uint8_t tags[W*H/4];
 static Vertex verts[VERTICES];
 /* Host register layout (double precision to match the SDK).
@@ -26,7 +27,7 @@ static unsigned rasterized,submitted;
 __attribute__((import_module("env"),import_name("exp"))) double js_exp(double x);
 #define OUT __attribute__((visibility("default")))
 OUT void *plane(int which){
- switch(which){case 0:return pixels;case 1:return depth;case 2:return tags;case 3:return water;case 4:return srgb;default:return u;}
+ switch(which){case 0:return pixels;case 1:return &depth;case 2:return tags;case 3:return water;case 4:return srgb;default:return u;}
 }
 static double encode(double v){return srgb[(int)fmin(4096,fmax(0,floor(v*4096+.5)))];}
 static void project(Vertex *v){
@@ -87,7 +88,8 @@ static void triangle(const Vertex *a,const Vertex *b,const Vertex *c){
   for(int x=x0,i=y*W+x0;x<=x1;x++,i++,ea+=dxA,eb+=dxB,ec+=dxC){
    if(ea<0||eb<0||ec<0||(ea==0&&!ia)||(eb==0&&!ib)||(ec==0&&!ic))continue;
    float z=(float)(za+eb*zb+ec*zc);
-   if(z<depth[i]||(fade<16&&ranks[(y&3)*4+(x&3)]>=fade))continue;
+   uint16_t fixedZ=(uint16_t)fmin(65535,fmax(0,z*65535.0+0.5));
+   if((u[300]?fixedZ<depth.fixed[i]:z<depth.real[i])||(fade<16&&ranks[(y&3)*4+(x&3)]>=fade))continue;
    double red=ra+eb*rb+ec*rc,green=ga+eb*gb+ec*gc,blue=ba+eb*bb+ec*bc;
    double alpha=opacity;
    if(texture){
@@ -117,7 +119,7 @@ static void triangle(const Vertex *a,const Vertex *b,const Vertex *c){
    if(alpha<1){int dst=pixels[i];double under=1-alpha;
     red=red*alpha+((dst>>10)&31)*under;green=green*alpha+((dst>>5)&31)*under;blue=blue*alpha+(dst&31)*under;}
    pixels[i]=((int)(red+.5)<<10)|((int)(green+.5)<<5)|(int)(blue+.5);
-   if(write){depth[i]=z;unsigned shift=(i&3)*2;tags[i>>2]=(tags[i>>2]&~(3<<shift))|(tag<<shift);}
+   if(write){if(u[300])depth.fixed[i]=fixedZ;else depth.real[i]=z;unsigned shift=(i&3)*2;tags[i>>2]=(tags[i>>2]&~(3<<shift))|(tag<<shift);}
    if(wet)water[i]=fmax(water[i],fmin(65535,floor(z*65535+.5)));
   }
  }
