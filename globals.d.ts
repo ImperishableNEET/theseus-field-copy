@@ -106,6 +106,18 @@ interface Window {
   fieldSurveyMap?: FieldReliefUpload;
   fieldSurveyMap555?: FieldReliefUpload;
   fieldTaleDebug?: boolean;
+  fieldTaleMode?: string;
+  makeFieldTaleGuest?: () => {
+    mount(bytes: Uint8Array): void;
+    observe(signal: number[], complete: (result: {
+      changed: boolean;
+      culled: number;
+      uses: number;
+    }) => void): void;
+    express(index: number): void;
+    snapshot(): Uint8Array;
+    model: { votes: { repeat: number; look: number; return: number }; total: number; linked: number };
+  };
   fieldToggleAudioPanel?(): void;
 }
 

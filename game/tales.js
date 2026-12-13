@@ -37,15 +37,20 @@
    time:v.getUint32(4,true),concepts:v.getUint16(8,true),base:v.getUint8(10),uses:v.getUint8(11),
    outcome:v.getUint16(12,true)};
  }
+ function forkSignal(f) {
+  return [Number(!!f.roofVisible) | (Number(!!f.looked)<<1) | (Number(!!f.ferryAudible)<<2) |
+   (Number(!!f.familiar)<<3), Math.max(0,['','north','east','south','west'].indexOf(f.exit)),
+   Math.max(0,places.indexOf(f.arrival)), Math.max(0,places.indexOf(f.origin))];
+ }
+ function forkDescription(f) {
+  return [f.origin||'?',f.exit||'?',f.arrival||'?'].join(' / ')+
+   ' · roof '+(+!!f.roofVisible)+' · looked '+(+!!f.looked)+' · audible '+(+!!f.ferryAudible)+' · familiar '+(+!!f.familiar);
+ }
  function observeFork(r,f) {
   if(f.looked)r.concepts |= tags.look;
   if(f.familiar)r.concepts |= tags.return;
-  const exit = ['','north','east','south','west'].indexOf(f.exit);
-  r.outcome = Number(!!f.roofVisible) | (Number(!!f.looked)<<1) | (Number(!!f.ferryAudible)<<2) |
-   (Number(!!f.familiar)<<3) | (Math.max(0,exit)<<4) |
-   (Math.max(0,places.indexOf(f.arrival))<<7) | (Math.max(0,places.indexOf(f.origin))<<11);
-  return [f.origin||'?',f.exit||'?',f.arrival||'?'].join(' / ')+
-   ' · roof '+(+!!f.roofVisible)+' · looked '+(+!!f.looked)+' · audible '+(+!!f.ferryAudible)+' · familiar '+(+!!f.familiar);
+  const [flags,exit,arrival,origin]=forkSignal(f);
+  r.outcome=flags|(exit<<4)|(arrival<<7)|(origin<<11);
  }
  // Relative evidence for observable behavior recurring. No claim about why it happened.
  function evidence(records) {
@@ -79,7 +84,7 @@
   return (votes/total).toFixed(2);
  }
  class TaleRecorder {
-  constructor(seed,save,debug=false) {
+  constructor(seed,save,debug=false,guest=null) {
    this.seed=seed>>>0;
    this.debug=debug;
    this.records=[];
@@ -121,7 +126,9 @@
     }
     this.persistent=save.persisted;
    } catch { this.save=null; }
-   this.model=evidence(this.records);
+   this.guest=guest;
+   if(this.guest)this.guest.mount(this.bankImage());
+   this.model=this.guest?.model??evidence(this.records);
   }
   inventory() {
    return this.records.map(r=>({
@@ -130,8 +137,7 @@
     uses:r.uses,interest:this.interest(r).toFixed(2),outcome:r.outcome
    }));
   }
-  persist() {
-   if(!this.save)return;
+  bankImage() {
    const next=new Uint8Array(this.bytes.length), v=new DataView(next.buffer);
    v.setUint32(0,magic,true);
    v.setUint8(4,version);
@@ -148,6 +154,24 @@
     v.setUint32(offset+4,latch.last,true);
     v.setUint8(offset+8,latch.category);
    });
+   return next;
+  }
+  readGuest(bytes) {
+   const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+   this.clock=v.getUint32(12,true);
+   this.records=Array.from({length:v.getUint8(5)},(_,i)=>({
+    ...unpack(bytes.subarray(header+i*stride)),previous:v.getUint32(linksOffset+i*4,true)
+   }));
+   this.latches.forEach((latch,i)=>{
+    const offset=latchesOffset+i*latchSize;
+    latch.first=v.getUint32(offset,true);
+    latch.last=v.getUint32(offset+4,true);
+    latch.category=v.getUint8(offset+8);
+   });
+  }
+  persist() {
+   if(!this.save)return;
+   const next=this.guest?.snapshot()??this.bankImage();
    try {
     this.persistent=this.save.writeTales(this.bytes,next);
     this.bytes=next;
@@ -182,6 +206,10 @@
    return {choices:[{id:MOTIF_ID??'debug stub',source:wait}],reason:'Matched return and wait · '+interval+' event spacing'};
   }
   observe(kind,place,data={}) {
+   if(this.guest){
+    this.observeGuest(kind,place,data);
+    return;
+   }
    const [category,entity,concepts,base,decay]=events[kind];
    const placeId=places.indexOf(place);
    const latch=entity===1?this.latches[placeId-1]:undefined;
@@ -200,7 +228,10 @@
     observation=kind==='journey'?['','Ivo arrived with board','Mara arrived with basket','Ivo returned'][r.outcome]:
      'crossed '+(r.outcome>>3)+' / '+['ordinary','low','high'][r.outcome&3]+' water';
    }
-   if(kind==='fork')observation=observeFork(r,data);
+   if(kind==='fork'){
+    observeFork(r,data);
+    observation=forkDescription(data);
+   }
    if(data.gap!==undefined) {
     r.outcome=Math.round(data.gap*1000);
     observation=kind+' · '+r.outcome+' ms';
@@ -211,8 +242,28 @@
     observation+=' · culled #'+lowest.time+' ('+lowest.uses+' uses)';
    }
    this.records.push(r);
+   this.finishObservation(kind,place,r.time,observation);
+  }
+  observeGuest(kind,place,data) {
+   const gap=data.gap===undefined?undefined:Math.round(data.gap*1000);
+   const outcome=gap??data.outcome??0;
+   const signal=kind==='fork'?[...forkSignal(data),Number(gap!==undefined)]:[];
+   let description=kind;
+   if(kind==='fork')description=forkDescription(data);
+   if(kind==='journey')description=['','Ivo arrived with board','Mara arrived with basket','Ivo returned'][outcome];
+   if(kind==='ford')description='crossed '+(outcome>>3)+' / '+['ordinary','low','high'][outcome&3]+' water';
+   if(gap!==undefined)description=kind+' · '+gap+' ms';
+   this.guest.observe([events[kind][0],places.indexOf(place),outcome,...signal],result=>{
+    if(!result.changed)return;
+    this.readGuest(this.guest.snapshot());
+    let observation=description;
+    if(result.culled)observation+=' · culled #'+result.culled+' ('+result.uses+' uses)';
+    this.finishObservation(kind,place,this.clock,observation);
+   });
+  }
+  finishObservation(kind,place,time,observation) {
    const before=this.model;
-   this.model=evidence(this.records);
+   this.model=this.guest?.model??evidence(this.records);
    const changes=[];
    for(const [key,votes] of Object.entries(this.model.votes)) {
     if(votes*before.total!==before.votes[key]*this.model.total) {
@@ -220,8 +271,11 @@
     }
    }
    const result=this.eligible(place,kind), choice=result.choices[0];
-   if(choice)choice.source.uses++;
-   this.trace.push({event:'#'+r.time+' '+place+' / '+kind,observation,hypothesis:changes.join(', ')||'—',
+   if(choice){
+    this.guest?.express(this.records.indexOf(choice.source));
+    choice.source.uses++;
+   }
+   this.trace.push({event:'#'+time+' '+place+' / '+kind,observation,hypothesis:changes.join(', ')||'—',
     association:this.model.linked===before.linked?'—':'retained repeat → wait '+before.linked+' → '+this.model.linked,
     eligibility:result.reason,expression:choice?.id??'—'});
    if(this.trace.length>32)this.trace.shift();

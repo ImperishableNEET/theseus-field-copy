@@ -182,6 +182,11 @@ def make_cart(entry):
         "node", "-e", "process.stdout.write(Buffer.from(require('./kernels.js').FieldKernels.program))"
     ], cwd=MACHINE)
     firmware, image, files = build_firmware(), b"", list(cartridge_files(entry))
+    if any(name == "game/tales.js" for name, _ in files):
+        tale_firmware = subprocess.check_output([
+            "node", "-e", "process.stdout.write(Buffer.from(require('./tale-firmware.js').FieldTaleFirmware.program))"
+        ], cwd=MACHINE)
+        files.append(("machine/tale-firmware.bin", tale_firmware))
     result = bytearray(HEADER.pack(b"FC32", 1, len(firmware), len(kernel), len(image), len(files)))
     result.extend(firmware + kernel + image)
     for name, data in files:

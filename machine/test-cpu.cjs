@@ -36,4 +36,29 @@ assert.throws(() => new FieldCPU(rom([255, 0, 0, 0])).run(1), /opcode 255/);
 const outside = new FieldCPU(rom([9, 0, 1, 0]));
 outside.r[1] = outside.ram.length - 2;
 assert.throws(() => outside.run(1), /unmapped word/);
+
+// A firmware SYS can invoke a cartridge kernel on the same CPU. Both runs
+// spend from the same blank, including the SYS and WAIT or HALT instructions.
+const firmware = rom([14, 0, 0, 0], [13, 0, 0, 0], [0, 0, 0, 0]);
+const kernel = rom([1, 0, 42, 0], [0, 0, 0, 0]);
+const nested = new FieldCPU(firmware, {
+  service(id, machine) {
+    const returnPC = machine.pc;
+    machine.program = kernel;
+    machine.pc = 0;
+    assert.equal(machine.run(40), 'halt');
+    machine.program = firmware;
+    machine.pc = returnPC;
+    machine.halted = false;
+  }
+});
+nested.dispatchBudget = { remaining: 3 };
+assert.equal(nested.run(100000), 'budget');
+assert.equal(nested.dispatchBudget.remaining, 0);
+assert.equal(nested.pc, 1);
+assert.equal(nested.r[0], 42);
+nested.dispatchBudget.remaining = 1;
+assert.equal(nested.run(100000), 'wait');
+assert.equal(nested.dispatchBudget.remaining, 0);
+assert.equal(nested.pc, 2);
 console.log('FieldCPU: all 16 opcodes, RAM, MMIO, instruction budgeting, vblank and faults passed');

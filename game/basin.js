@@ -27,11 +27,14 @@ function loadBasin(){
  initFieldConfluences();
  initCrossingGalleries();
  initWorkedFords();
- const debug=window.fieldTaleDebug??(new URLSearchParams(location.search).get('tales')==='1');
+ const tales=new URLSearchParams(location.search).get('tales');
+ const debug=window.fieldTaleDebug??(tales==='1');
+ const mode=window.fieldTaleMode??tales;
  let battery=null;
  try{battery=window.localStorage}catch{}
- fieldTales=new window.TaleRecorder(record.seed,battery,debug);
- if(debug)window.installTalePanel(fieldTales,()=>conductor);
+ const guest=mode==='host'?null:window.makeFieldTaleGuest?.();
+ fieldTales=new window.TaleRecorder(record.seed,battery,debug,guest);
+ if(debug||mode==='host'||mode==='guest')window.installTalePanel(fieldTales,()=>conductor);
  saveBasin();
 }
 function saveBasin(){try{localStorage.setItem(basinKey,JSON.stringify(record))}catch{}}

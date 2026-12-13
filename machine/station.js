@@ -150,7 +150,10 @@ async function startFieldStation(){
   }
   devices.write(0x13c,table==null?0:1);
  };
- win.fieldTaleDebug=options.get('tales')==='1';
+ win.fieldTaleMode=options.get('tales');
+ win.fieldTaleDebug=win.fieldTaleMode==='1';
+ let taleGuest;
+ win.makeFieldTaleGuest=()=>taleGuest??=new FieldTaleGuest(cpu,cart.files.get('machine/tale-firmware.bin'));
  if(indexed){
   frame.title=document.title=page.title;
   win.fieldResource=name=>cart.files.get(name);
@@ -365,11 +368,14 @@ async function startFieldStation(){
  }
  win.addEventListener('error',e=>fault(e.error||e.message));
  const stats={blanks:0,sdkFrames:0,inputEdges:0,kernelCalls:0,video:indexed?'indexed':software?'software':'assisted',engine:reference?'reference':'accelerated'};
+ const dispatchLimit=100000,dispatchBudget={remaining:dispatchLimit};
+ const profile={limit:dispatchLimit,taleDispatches:0,peakTaleDispatches:0,averageTaleDispatches:0};
  let interpreter;
  function mount(){
   frame.hidden=false;panel.hidden=true;
   if(reference){appendScript(referenceSource,'sval.js');interpreter=new win.Sval({sandBox:false});}
   for(const path of scripts){
+   if(['machine/cpu.js','machine/assembler.js','machine/tale-firmware.js','machine/tale-guest.js'].includes(path))continue;
    const source=cart.source(path);
    if(reference&&path!=='three.min.js'){
     interpreter.run(source);
@@ -422,12 +428,25 @@ async function startFieldStation(){
   }
  };
  cpu.ram.set(cart.boot);
- window.fieldStation={stats,cpu,devices,frame};
+ window.fieldStation={stats,profile,cpu,devices,frame};
  function clock(stamp){
   if(!running)return;
   if(stamp+.5>=nextBlank){
    now=stamp;nextBlank+=(1+Math.floor((stamp+.5-nextBlank)/(1000/60)))*(1000/60);stats.blanks++;
-   try{if(cpu.run(100000)==='halt')running=false}catch(error){fault(error)}
+   dispatchBudget.remaining=dispatchLimit;
+   cpu.dispatchBudget=dispatchBudget;
+   const talesBefore=taleGuest?.totalDispatches??0;
+   try{
+    taleGuest?.drain();
+    if(cpu.run(dispatchLimit)==='halt')running=false;
+   }catch(error){fault(error)}
+   finally{
+    cpu.dispatchBudget=null;
+    const talesTotal=taleGuest?.totalDispatches??0;
+    profile.taleDispatches=talesTotal-talesBefore;
+    profile.peakTaleDispatches=Math.max(profile.peakTaleDispatches,profile.taleDispatches);
+    profile.averageTaleDispatches=talesTotal/stats.blanks;
+   }
   }
   if(running)requestAnimationFrame(clock);
  }

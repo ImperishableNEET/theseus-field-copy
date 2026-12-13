@@ -14,6 +14,7 @@ class FieldCPU {
     this.data = new DataView(this.ram.buffer);
     this.pc = 0;
     this.halted = false;
+    this.dispatchBudget = null;
   }
 
   fault(message, pc) {
@@ -49,11 +50,13 @@ class FieldCPU {
     if (!Number.isSafeInteger(budget) || budget < 0) throw new RangeError('Invalid FieldCPU instruction budget');
     if (this.halted) return 'halt';
     const rom = this.program, r = this.r;
-    for (let used = 0; used < budget; used++) {
+    const shared = this.dispatchBudget;
+    for (let used = 0; used < budget && (!shared || shared.remaining > 0); used++) {
       const pc = this.pc, at = pc * 4;
       if (!Number.isSafeInteger(pc) || pc < 0 || at >= rom.length) this.fault('fetch outside program', pc);
       const op = rom[at], a = rom[at + 1], b = rom[at + 2], c = rom[at + 3];
       const imm16 = b | (c << 8);
+      if (shared) shared.remaining--;
       this.pc++;
       if (op >= 2 && op <= 8 || op === 15) {
         this.register(a, pc); this.register(b, pc); this.register(c, pc);
