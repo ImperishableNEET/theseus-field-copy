@@ -8,6 +8,7 @@
  const latchSize = 9;
  const bankSize = latchesOffset + 2 * latchSize;
  const unknownHead = 0xffffffff;
+ const decayTicks = [16,32,64,128];
  const tags = {knock:1, wait:2, return:4, listen:8, look:16, cross:32, drain:64};
  // Category, entity, mechanical tags, significance, decay class.
  const events = {
@@ -48,23 +49,34 @@
  }
  // Relative evidence for observable behavior recurring. No claim about why it happened.
  function evidence(records) {
-  const counts = {repeat:0,look:0,return:0};
+  const votes = {repeat:1,look:1,return:1};
   const retained = new Map(records.map(r=>[r.time,r]));
   let linked = 0;
   for(const r of records) {
-   if(r.category===events.repeat[0])counts.repeat++;
-   if(r.concepts & tags.look)counts.look++;
-   if(r.category===events.fork[0] && (r.concepts & tags.return))counts.return++;
+   if(r.category===events.repeat[0])votes.repeat++;
+   if(r.concepts & tags.look)votes.look++;
+   if(r.category===events.fork[0] && (r.concepts & tags.return))votes.return++;
    if(r.category===events.wait[0]) {
     const previous=retained.get(r.previous);
     if(previous?.category===events.repeat[0] && previous.place===r.place)linked++;
    }
   }
   // Give each prediction one initial vote. Several can have evidence at once.
-  const total=3+counts.repeat+counts.look+counts.return;
-  const weights={};
-  for(const [name,count] of Object.entries(counts))weights[name]=(count+1)/total;
-  return {weights,linked};
+  const total=votes.repeat+votes.look+votes.return;
+  return {votes,total,linked};
+ }
+ function compareInterest(a,b,clock) {
+  // Cancel the common power of two before cross-multiplying. With a 32-bit
+  // clock, byte-sized base and uses, and the four decay classes, each product
+  // fits in 51 bits and is represented exactly as a JavaScript number.
+  const left=(a.base << Math.max(0,a.decay-b.decay)) *
+   (1+b.uses) * (clock-b.time+decayTicks[b.decay]);
+  const right=(b.base << Math.max(0,b.decay-a.decay)) *
+   (1+a.uses) * (clock-a.time+decayTicks[a.decay]);
+  return left-right;
+ }
+ function displayWeight(votes,total) {
+  return (votes/total).toFixed(2);
  }
  class TaleRecorder {
   constructor(seed,save,debug=false) {
@@ -143,7 +155,7 @@
   }
   interest(r) {
    const age=this.clock-r.time;
-   return r.base/((1+r.uses)*(1+age/(16*2**r.decay)));
+   return r.base/((1+r.uses)*(1+age/decayTicks[r.decay]));
   }
   ferryRideFrom(place) {
    const destination=places.indexOf(place==='landing'?'jetty':'landing');
@@ -194,7 +206,7 @@
     observation=kind+' · '+r.outcome+' ms';
    }
    if(this.records.length===capacity) {
-    const lowest=this.records.reduce((a,b)=>this.interest(a)<=this.interest(b)?a:b);
+    const lowest=this.records.reduce((a,b)=>compareInterest(a,b,this.clock)<=0?a:b);
     this.records.splice(this.records.indexOf(lowest),1);
     observation+=' · culled #'+lowest.time+' ('+lowest.uses+' uses)';
    }
@@ -202,8 +214,10 @@
    const before=this.model;
    this.model=evidence(this.records);
    const changes=[];
-   for(const [key,value] of Object.entries(this.model.weights)) {
-    if(value!==before.weights[key])changes.push(key+' '+before.weights[key].toFixed(2)+' → '+value.toFixed(2));
+   for(const [key,votes] of Object.entries(this.model.votes)) {
+    if(votes*before.total!==before.votes[key]*this.model.total) {
+     changes.push(key+' '+displayWeight(before.votes[key],before.total)+' → '+displayWeight(votes,this.model.total));
+    }
    }
    const result=this.eligible(place,kind), choice=result.choices[0];
    if(choice)choice.source.uses++;

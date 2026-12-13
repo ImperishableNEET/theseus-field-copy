@@ -33,6 +33,49 @@ const evicted = before.filter(record => !retainedTimes.has(record.time));
 assert.equal(evicted.length, 1);
 assert(full.interest(evicted[0]) <= full.interest(lowest));
 
+// Compare every cull and normalized vote against the original host formulas.
+const baseline = new TaleRecorder(seed, null);
+const script = [
+ ['pair', 'wood'], ['leave', 'wood'], ['return', 'wood'], ['repeat', 'wood'], ['wait', 'wood'],
+ ['fork', 'quay', { looked: true }], ['fork', 'quay', { familiar: true }],
+ ['fork', 'quay', { looked: true, familiar: true }], ['ride', 'landing'],
+ ['fork', 'quay'], ['drain', 'intake'], ['shaft', 'shaft'], ['leave', 'sand']
+];
+const culls = [];
+for (let i = 0; i < 180; i++) {
+ const [kind, place, options] = script[i % script.length];
+ const nextClock = baseline.clock + 1;
+ const oldInterest = r => r.base / ((1 + r.uses) * (1 + (nextClock - r.time) / (16 * 2 ** r.decay)));
+ const retained = baseline.records.slice();
+ if (retained.length === capacity) {
+  const lowest = retained.reduce((a, b) => oldInterest(a) <= oldInterest(b) ? a : b);
+  retained.splice(retained.indexOf(lowest), 1);
+  culls.push(lowest.time);
+ }
+ baseline.observe(kind, place, options);
+ const observed = baseline.records.at(-1);
+ assert.deepEqual(baseline.records.map(r => r.time), [...retained, observed].map(r => r.time));
+ const counts = {
+  repeat: baseline.records.filter(r => r.category === 4).length,
+  look: baseline.records.filter(r => r.concepts & 16).length,
+  return: baseline.records.filter(r => r.category === 6 && (r.concepts & 4)).length
+ };
+ const total = 3 + counts.repeat + counts.look + counts.return;
+ for (const [name, count] of Object.entries(counts)) {
+  assert.equal(baseline.model.votes[name] / baseline.model.total, (1 + count) / total);
+ }
+}
+assert.equal(culls.length, 116);
+
+const tie = new TaleRecorder(seed, null);
+while (tie.records.length < capacity) tie.observe('drain', 'intake');
+// At the next event these two records have equal interest of 16.
+Object.assign(tie.records[62], { base: 18, decay: 0 });
+Object.assign(tie.records[63], { base: 17, decay: 0 });
+tie.observe('drain', 'intake');
+assert.match(tie.trace.at(-1).observation, /culled #63\b/);
+assert(tie.records.some(r => r.time === 64));
+
 const hostItems = new Map();
 const host = {
  getItem(key) { return hostItems.get(key) ?? null; },
