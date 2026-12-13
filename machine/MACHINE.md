@@ -165,6 +165,35 @@ base / ((1 + uses) × (1 + age / (16 × 2^decay))). Unused memories can disappea
 There is no periodic recorder tick. Observation, scoring and battery writes happen
 on events. Only an expanded debug panel polls, four times a second.
 
+### Tale recorder on the FieldCPU
+
+The guest recorder runs by default. Use `?tales=host` for the integer host
+reference or `?tales=guest` to select guest execution explicitly. Both modes
+can display the trace. The existing `?tales=1` mode also enables the debug
+expression stub.
+
+The existing 1,314-byte v2 bank lives in guest scratch RAM at
+`0x60000-0x60521`. The mailbox starts at `0x60580`, and a 32-slot ring of
+32-byte entries starts at `0x60600`. The assembled firmware is 2,208 bytes.
+The SDK sends sensed observations, supplies eligibility and expression
+selection, and mirrors completed bytes into battery storage. The FieldCPU
+packs and appends records, evaluates interest with exact integer cross
+products, culls and compacts, and updates evidence counts. It also records
+the use when the SDK selects an expression. The bridge resumes a partial
+event on the next blank and reserves 1,024 dispatches for other work in that
+blank. The total scheduler cap is 100,000 guest dispatches.
+
+| Stock CPU replay | Mean tale dispatches per measured blank | Peak |
+| --- | ---: | ---: |
+| 459 observations, one per blank | 11,732.3 | 15,674 |
+| 40-observation full-bank burst across six blanks | 81,945.2 | 98,976 |
+
+The burst begins with only 500 dispatches available to the tale recorder.
+The regular replay compares scratch bytes with the host after each event.
+The burst compares the final bank and trace after all events drain.
+`window.fieldStation.profile` reports the live tale dispatch count for the
+last blank, session peak and session average including idle blanks.
+
 Append **?tales=1** to the station or portable HTML address. Open **Tale trace**
 at lower left to see the last 32 observations, retained records and director log.
 The live trace resets on reload. At the wood latch knock twice about 640 ms apart,
